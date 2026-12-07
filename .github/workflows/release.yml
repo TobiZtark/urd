@@ -12,6 +12,11 @@ on:
   release:
     types: [published]
 
+# Publishing a release on GitHub can also count as pushing its tag; run one release at a time.
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
 jobs:
   test:
     strategy:
@@ -66,4 +71,5 @@ jobs:
       - name: Publish to npm
         # Provenance needs a public repository; until then the package is published without it.
         run: |
+          if npm view "@urd/urd@${GITHUB_REF_NAME#v}" version >/dev/null 2>&1; then echo "Already on npm"; exit 0; fi
           npm publish "release/$GITHUB_REF_NAME/urd-${GITHUB_REF_NAME#v}.tgz" --access public ${{ github.event.repository.private && ' ' || '--provenance' }}
