@@ -4,8 +4,8 @@
 # scripts/release.sh fills in the version, URL and sha256 for each release.
 class Urd < Formula
   desc "Checks, records and controls what AI coding agents do"
-  homepage "https://github.com/TobiZtark/thatsurd"
-  url "https://github.com/TobiZtark/thatsurd/releases/download/vVERSION/urd-VERSION.tgz"
+  homepage "https://github.com/TobiZtark/urd"
+  url "https://github.com/TobiZtark/urd/releases/download/vVERSION/urd-VERSION.tgz"
   sha256 "SHA256"
   license "Apache-2.0"
 

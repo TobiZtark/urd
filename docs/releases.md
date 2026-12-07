@@ -45,7 +45,7 @@ tar xzf urd-VERSION.tgz && cd package && npm install --omit=dev && sudo bash scr
    npm publish urd-VERSION.tgz --access public
    ```
 
-   Then on npmjs.com, open the package's **Settings → Trusted Publisher**, choose GitHub Actions, and enter the repository (`TobiZtark/thatsurd`) and the workflow file (`release.yml`). From then on the release workflow publishes without any npm token.
+   Then on npmjs.com, open the package's **Settings → Trusted Publisher**, choose GitHub Actions, and enter the repository (`TobiZtark/urd`) and the workflow file (`release.yml`). From then on the release workflow publishes without any npm token.
 
 3. **The Homebrew tap**: an empty public repository named `homebrew-urd`.
 

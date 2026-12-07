@@ -53,10 +53,10 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/TobiZtark/thatsurd.git"
+    "url": "git+https://github.com/TobiZtark/urd.git"
   },
-  "homepage": "https://github.com/TobiZtark/thatsurd#readme",
+  "homepage": "https://github.com/TobiZtark/urd#readme",
   "bugs": {
-    "url": "https://github.com/TobiZtark/thatsurd/issues"
+    "url": "https://github.com/TobiZtark/urd/issues"
   }
 }
