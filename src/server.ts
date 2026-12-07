@@ -3,7 +3,8 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { Ledger, type LedgerEntry } from "./ledger.js";
-import { evaluate, loadPolicy, PolicyError, type Policy } from "./policy.js";
+import { CheckPool } from "./checkPool.js";
+import { loadPolicy, PolicyError, type Policy } from "./policy.js";
 import { policyPath, resolveFrom, urdHome, userHome } from "./paths.js";
 import { collectSessionFacts, reviewSession, type SessionFacts } from "./session.js";
 import { takeSnapshot, type SnapshotRecord, type SnapshotRequest } from "./snapshot.js";
@@ -16,7 +17,7 @@ import { CURSOR_PERMISSION_EVENTS, cursorResponse, cursorToCall, type CursorInpu
 import { agentsAsRoot, findUnconnected, listProcesses, runHint, unconnectedText, type Proc, type Unconnected } from "./agents.js";
 import type { ToolCall, Verdict } from "./types.js";
 
-export const VERSION = "0.10.1";
+export const VERSION = "0.10.2";
 export type Mode = "auto" | "here" | "away";
 export const MODES: readonly Mode[] = ["auto", "here", "away"];
 
@@ -142,6 +143,10 @@ export interface DaemonOptions {
    * process list in tests. false turns the scan off.
    */
   agentScan?: false | { intervalMs?: number; list?: () => Proc[] };
+  /** Worker threads for policy checks (default 2). */
+  checkWorkers?: number;
+  /** How long one check may take before Urd stops it and asks (default 2 s). */
+  checkLimitMs?: number;
 }
 
 export interface RunningDaemon {
@@ -152,6 +157,13 @@ export interface RunningDaemon {
 
 /** Hook input from Claude Code, plus facts `urd hook` adds for session checks. */
 type HookInput = ToolCall & { tool_response?: unknown; urd_session?: SessionFacts; source?: string };
+
+/** Median and slowest of recent check times, for urd doctor. */
+function timeStats(times: number[]): { recent: number; median: number; slowest: number } | null {
+  if (!times.length) return null;
+  const sorted = [...times].sort((a, b) => a - b);
+  return { recent: times.length, median: sorted[Math.floor(sorted.length / 2)]!, slowest: sorted[sorted.length - 1]! };
+}
 
 /** Without a stated limit, assume Claude Code's old 30-second hook and answer within 25. */
 const DEFAULT_DEADLINE_MS = 25_000;
@@ -278,6 +290,9 @@ function isRecord(v: unknown): v is SnapshotRecord {
 export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   const log = opts.log ?? ((l: string) => process.stderr.write(`[urd] ${l}\n`));
   const policies = new PolicyHolder(opts.policyFile ?? policyPath(), log);
+  // Checks run off this thread with a time limit, so one slow check can't hold up every agent.
+  const checks = new CheckPool(opts.checkWorkers ?? 2, opts.checkLimitMs, log);
+  const checkTimes: number[] = [];
   const ledger = new Ledger(opts.ledgerFile, { keyDir: opts.keyDir ?? urdHome() });
   const snapshotsInDaemon = opts.snapshotsInDaemon ?? !opts.socket;
   const dataDir = opts.dataDir ?? opts.keyDir ?? urdHome();
@@ -730,7 +745,11 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     if (snapshotsInDaemon && call.urd_scripts === undefined && call.tool_name === "Bash" && typeof cmd === "string") {
       Object.assign(call, projectFacts(cmd, call.cwd ?? process.cwd()));
     }
-    const verdict = evaluate(call, policy);
+    const checked = await checks.check(call, policy);
+    const verdict = checked.verdict;
+    checkTimes.push(checked.ms);
+    if (checkTimes.length > 200) checkTimes.shift();
+    if (checked.problem) log(`check ${checked.problem} after ${checked.ms} ms: ${agent} ${call.tool_name}`);
     // Decoy credentials: nothing legitimate ever needs them.
     const bait = touchesBait(call, baits, verdict.paths ?? []);
     if (bait) {
@@ -990,6 +1009,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
               policyError: policies.lastError,
               entries: ledger.count(),
               keyId: ledger.keyId(),
+              checkMs: timeStats(checkTimes),
             });
           }
           case "/log": {
@@ -1410,6 +1430,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         close: () =>
           new Promise<void>((r) => {
             closed = true;
+            checks.close();
             clearInterval(digestTimer);
             clearTimeout(firstScan);
             if (scanTimer) clearInterval(scanTimer);

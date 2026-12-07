@@ -26,6 +26,8 @@ Urd never approves anything on its own: when it has no objection, your agent's o
 
 A few checks can't be set lower than Urd ships them, whatever the file says: getting root (`sudo`, `su`) always asks, and handing sudo a password, stopping Urd, and using decoy credentials are always blocked. With root an agent could switch Urd off, so these hold even against an old or edited policy.
 
+Checking also has limits, so one call can't hold up every agent. A shell command over 32 KB isn't analysed: Urd asks about it (`too-long`). A check that takes over 2 seconds, for example because a pattern in your own rules is slow, is stopped and asked about (`check-timeout`). Neither can be set lower than "ask". `urd doctor` shows how long checks take.
+
 ## Files
 
 ```yaml

@@ -17,6 +17,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { detectShell } from "./detectors.js";
+import { MAX_CHECKED_COMMAND } from "./limits.js";
 import { analyzeShell, scriptRun } from "./shell.js";
 
 /** The nearest package.json's scripts, or null. */
@@ -80,6 +81,8 @@ export interface ProjectFacts {
 
 /** Everything the hook adds to a shell call before Urd checks it. */
 export function projectFacts(command: string, cwd: string): ProjectFacts {
+  // The daemon won't analyse a command this long (it asks instead), so don't spend time on it here.
+  if (command.length > MAX_CHECKED_COMMAND) return { urd_scripts: null };
   const scripts = readScripts(cwd);
   const facts: ProjectFacts = { urd_scripts: scripts };
   if (isPublish(command, scripts, cwd)) facts.urd_publish = { files: packageFiles(cwd, command) };

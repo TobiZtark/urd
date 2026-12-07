@@ -18,6 +18,7 @@ import { controlTokenPath, snapshotSummary, startDaemon, VERSION } from "./serve
 import { loadE2EKey, readRelayConfig, relayConfigPath, e2eKeyPath, relayFetch, writeRelayConfig } from "./phoneLink.js";
 import { verificationCode } from "./urd-crypto.js";
 import { projectFacts } from "./publishCheck.js";
+import { CHECK_TIME_LIMIT_MS } from "./limits.js";
 import { prepareUndo, runUndo } from "./undo.js";
 import { runMcpProxy, wrapMcpConfig } from "./mcpProxy.js";
 import { BAIT_NAME, plantBait, readAdvisorConfig } from "./advisor.js";
@@ -736,6 +737,10 @@ async function main(argv: string[]): Promise<number> {
     case "doctor":
       return doctor(args);
 
+    // Does nothing: urd doctor times it to measure how long each hook call takes to start.
+    case "noop":
+      return 0;
+
     case undefined:
     case "help":
     case "--help":
@@ -1078,14 +1083,35 @@ async function doctor(args: string[]): Promise<number> {
   const ep = endpointFrom(args);
   try {
     const r = await request(ep, "GET", "/health", undefined, 2000);
-    const h = r.json as { version: string; policyError: string | null };
+    const h = r.json as { version: string; policyError: string | null; checkMs?: { recent: number; median: number; slowest: number } | null };
     ok(`Daemon is running on ${describe(ep)} (version ${h.version})`);
     if (h.policyError) bad(`Daemon kept an older policy because the file has an error: ${h.policyError}`);
+    if (h.checkMs) {
+      const t = h.checkMs;
+      const line = `Checks take ${t.median} ms typically, ${t.slowest} ms at most (last ${t.recent} calls)`;
+      if (t.slowest >= CHECK_TIME_LIMIT_MS) warn(`${line}; at least one hit the ${CHECK_TIME_LIMIT_MS / 1000}-second limit and was asked about instead. urd log shows which`);
+      else if (t.median > 100) warn(`${line}; slower than expected. A pattern in your own policy may be slow`);
+      else ok(line);
+    }
   } catch {
     bad(`Daemon is not answering on ${describe(ep)}; Claude Code will block tool calls until it runs`);
   }
   if (!ep.socket) {
     warn("Using a TCP port: if Urd stops, another program could take the port. Production installs use a socket.");
+  }
+
+  // Each tool call starts a new urd process, twice (before and after). Time one.
+  const startTimes: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    const t0 = Date.now();
+    const r = spawnSync(process.execPath, ["--no-warnings", process.argv[1]!, "noop"], { stdio: "ignore", timeout: 10_000 });
+    if (r.status === 0) startTimes.push(Date.now() - t0);
+  }
+  if (startTimes.length) {
+    const ms = Math.min(...startTimes);
+    const line = `Each hook call takes about ${ms} ms to start (twice per tool call)`;
+    if (ms > 250) warn(`${line}; that's slow enough for agents to feel. A busy or old Mac, or antivirus scanning Node, can cause it`);
+    else ok(line);
   }
 
   const hs = hookStatus();

@@ -134,6 +134,12 @@ function sentence(ruleId: string, reason: string, call: ToolCall): string {
       return "Undo an earlier change (urd undo)";
     case "unanalyzable":
       return "Run a command Urd can't fully read";
+    case "too-long":
+      return "Run a command too long for Urd to check";
+    case "check-timeout":
+      return "Do something Urd couldn't finish checking in time";
+    case "check-failed":
+      return "Do something Urd's check failed on";
     case "bait-touched":
       return "Use decoy credentials that no real task needs";
     default:

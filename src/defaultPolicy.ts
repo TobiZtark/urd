@@ -90,6 +90,9 @@ detectors:
   dynamic-command: high            # the program name is computed at run time
   inline-code-risky: high          # python -c / node -e that deletes or runs commands
   unanalyzable: high               # Urd can't tell what the command will do
+  too-long: high                   # a command over 32 KB, too long to check (can't be set lower)
+  check-timeout: high              # checking took over 2 seconds, so Urd stopped (can't be set lower)
+  check-failed: high               # the check itself failed (can't be set lower)
   unresolved-argument: high        # a file name held in a variable, xargs or find -exec that can't be worked out
   agent-config-write: high         # changing .mcp.json, ~/.claude.json and other agent settings, or claude mcp add/remove
   startup-file-write: high         # changing ~/.zshrc, login items, cron, git hooks: anything that runs automatically

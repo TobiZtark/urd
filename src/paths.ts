@@ -45,6 +45,19 @@ export function resolveFrom(p: string, cwd: string, home: string): string {
  * A pattern with no slash matches the file name anywhere, like .gitignore.
  */
 export function globToRegExp(glob: string): RegExp {
+  const cached = compiled.get(glob);
+  if (cached) return cached;
+  const re = compileGlob(glob);
+  // Policies hold tens of globs; the bound only matters if something feeds in endless new ones.
+  if (compiled.size >= 4096) compiled.clear();
+  compiled.set(glob, re);
+  return re;
+}
+
+/** Compiling a glob is the costly part of a match, and the same few globs are checked against every word of a command. */
+const compiled = new Map<string, RegExp>();
+
+function compileGlob(glob: string): RegExp {
   let g = glob;
   if (!g.includes("/")) g = "**/" + g;
   let re = "";

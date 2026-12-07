@@ -1,3 +1,4 @@
+import { MAX_CHECKED_COMMAND } from "./limits.js";
 import fs from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
@@ -148,7 +149,7 @@ let shippedTiers: Record<string, Tier> | null = null;
  * Checks a policy file can't rate lower than this. Getting root or switching Urd off would let
  * an agent undo every other protection, so these hold whatever an older or edited policy says.
  */
-const FLOORS: Record<string, Tier> = { "app-escape": "high", "admin-rights": "high", "sudo-password": "critical", "tamper-urd": "critical", "bait-touched": "critical" };
+const FLOORS: Record<string, Tier> = { "too-long": "high", "check-timeout": "high", "check-failed": "high", "app-escape": "high", "admin-rights": "high", "sudo-password": "critical", "tamper-urd": "critical", "bait-touched": "critical" };
 const ORDER: Tier[] = ["low", "medium", "high", "critical"];
 function atLeast(t: Tier, floor: Tier | undefined): Tier {
   return floor && ORDER.indexOf(floor) > ORDER.indexOf(t) ? floor : t;
@@ -161,6 +162,15 @@ function builtInTiers(): Record<string, Tier> {
 
 export function defaultPolicy(): Policy {
   return parsePolicy(DEFAULT_POLICY_YAML, "built-in default policy");
+}
+
+/**
+ * A verdict from one finding alone, for checks that couldn't run (too slow, or failed).
+ * Your policy can rate it higher, never below "ask".
+ */
+export function findingVerdict(detector: string, reason: string, policy: Policy): Verdict {
+  const tier = atLeast(policy.detectorTiers[detector] ?? builtInTiers()[detector] ?? "high", FLOORS[detector] ?? "high");
+  return { tier, decision: TIER_DECISION[tier], matches: [{ ruleId: detector, tier, reason }], summary: reason, paths: [] };
 }
 
 /** Load the policy file, or the built-in default if none exists yet. */
@@ -191,6 +201,10 @@ export function evaluate(call: ToolCall, policy: Policy, cwdOverride?: string): 
     const command = input.command;
     if (typeof command !== "string") {
       findings.push({ detector: "unanalyzable", detail: "Shell call has no command text" });
+    } else if (command.length > MAX_CHECKED_COMMAND) {
+      // Checking takes longer as a command grows, and while one call is checked every agent waits.
+      // A command this long is almost always generated, so ask instead of reading it.
+      findings.push({ detector: "too-long", detail: `The command is ${Math.round(command.length / 1024)} KB long, too long for Urd to check (the limit is ${MAX_CHECKED_COMMAND / 1024} KB). Write long content to a file with the agent's file tool instead` });
     } else {
       findings = detectShell(command, ctx);
     }
@@ -242,7 +256,8 @@ export function evaluate(call: ToolCall, policy: Policy, cwdOverride?: string): 
     if (rule.tool && !rule.tool.test(tool)) continue;
     if (rule.command) {
       const command = input.command;
-      if (typeof command !== "string" || !rule.command.test(command)) continue;
+      // Your own patterns see at most the part Urd would check; a longer command is asked about anyway.
+      if (typeof command !== "string" || !rule.command.test(command.slice(0, MAX_CHECKED_COMMAND))) continue;
     }
     if (rule.path) {
       const raw = input.file_path ?? input.notebook_path ?? input.path;
