@@ -1,8 +1,9 @@
 # Publishes a release when a version tag is pushed: git tag v0.9.0 && git push --tags
 #
-# Needs these repository secrets:
+# Needs one repository secret:
 #   RELEASE_SIGNING_KEY  the SSH private key used only for signing releases (see docs/releases.md)
-#   NPM_TOKEN            an npm automation token for the @urd scope
+# npm needs no token: the package trusts this workflow (npm "trusted publishing", set up once on
+# npmjs.com after the first version is published by hand).
 name: release
 on:
   push:
@@ -27,12 +28,12 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write   # create the GitHub release
-      id-token: write   # npm provenance: shows the package was built here, from this commit
+      id-token: write   # npm trusted publishing (and provenance, once the repository is public)
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: 24   # comes with npm 11, which trusted publishing needs
           registry-url: https://registry.npmjs.org
       - name: Check the tag matches package.json
         run: |
@@ -55,6 +56,6 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" release/$GITHUB_REF_NAME/* --title "Urd ${GITHUB_REF_NAME#v}" --notes "Check this release before installing: see docs/releases.md."
       - name: Publish to npm
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish "release/$GITHUB_REF_NAME/urd-${GITHUB_REF_NAME#v}.tgz" --provenance --access public
+        # Provenance needs a public repository; until then the package is published without it.
+        run: |
+          npm publish "release/$GITHUB_REF_NAME/urd-${GITHUB_REF_NAME#v}.tgz" --access public ${{ github.event.repository.private && ' ' || '--provenance' }}

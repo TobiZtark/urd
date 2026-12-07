@@ -27,20 +27,35 @@ tar xzf urd-VERSION.tgz && cd package && npm install --omit=dev && sudo bash scr
 
 ## Making a release (maintainers)
 
-Once, make a key used only for signing releases, and keep the private half offline or in the repository's secrets:
+### Once
 
-```sh
-ssh-keygen -t ed25519 -f ~/.ssh/urd-release -C releases@urd
-echo "releases@urd $(cut -d' ' -f1,2 ~/.ssh/urd-release.pub)" > packaging/allowed_signers
-```
+1. **A signing key**, used only for releases. On your Mac:
 
-Add two repository secrets: `RELEASE_SIGNING_KEY` (the contents of `~/.ssh/urd-release`) and `NPM_TOKEN` (an npm automation token for the `@urd` scope).
+   ```sh
+   ssh-keygen -t ed25519 -f ~/.ssh/urd-release -C releases@urd -N ""
+   echo "releases@urd $(cut -d' ' -f1,2 ~/.ssh/urd-release.pub)" > packaging/allowed_signers
+   ```
 
-For each release:
+   Commit `packaging/allowed_signers` (it's the public half). Copy the private half with `pbcopy < ~/.ssh/urd-release`, and on GitHub add it under **Settings → Secrets and variables → Actions → New repository secret**, named `RELEASE_SIGNING_KEY`. Keep a backup of `~/.ssh/urd-release` somewhere safe, such as your password manager, and never paste it anywhere else.
+
+2. **The npm package.** Create a free npm account with two-factor authentication, then an organization named `urd` (that's the `@urd` scope). Publish the first version by hand from the unpacked release, since npm can only trust a workflow for a package that exists:
+
+   ```sh
+   npm login
+   npm publish urd-VERSION.tgz --access public
+   ```
+
+   Then on npmjs.com, open the package's **Settings → Trusted Publisher**, choose GitHub Actions, and enter the repository (`TobiZtark/thatsurd`) and the workflow file (`release.yml`). From then on the release workflow publishes without any npm token.
+
+3. **The Homebrew tap**: an empty public repository named `homebrew-urd`.
+
+### Each release
 
 1. Update `version` in `package.json` and `VERSION` in `src/server.ts`.
 2. Commit, then `git tag vX.Y.Z && git push --tags`.
 3. The release workflow tests on macOS and Linux, packs, checksums, signs, checks the signature against `packaging/allowed_signers`, creates the GitHub release, and publishes to npm.
-4. Copy `urd.rb` from the release into the Homebrew tap (`TobiZtark/homebrew-urd`, as `Formula/urd.rb`).
+4. Copy `urd.rb` from the release into the tap as `Formula/urd.rb`.
+
+Releases and Homebrew installs only work for others once this repository is public: a private repository's release files can't be downloaded without access to it.
 
 To try it locally without publishing: `bash scripts/release.sh` (unsigned) or `bash scripts/release.sh --sign ~/.ssh/urd-release`.
