@@ -4,7 +4,7 @@ labels: [policy]
 body:
   - type: markdown
     attributes:
-      value: If an agent got around Urd to do something harmful, please report it privately on the Security tab instead.
+      value: If an agent got around Urd to do something harmful, please email it to adegbenrooluwatobiloba@gmail.com instead.
   - type: dropdown
     id: kind
     attributes:

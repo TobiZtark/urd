@@ -1,5 +1,5 @@
 blank_issues_enabled: false
 contact_links:
   - name: A way around Urd (security)
-    url: https://github.com/TobiZtark/thatsurd/security/advisories/new
-    about: Please report these privately, not in a public issue.
+    url: mailto:adegbenrooluwatobiloba@gmail.com?subject=Urd%20security%20report
+    about: Please email these privately, not in a public issue.
