@@ -1,0 +1,86 @@
+# Quick start
+
+Urd checks what your AI agents do before they do it, keeps a record you can trust, and lets you approve, stop and undo from your phone. This takes about ten minutes.
+
+## 1. Install
+
+You need a Mac (Linux works too) and Node.js 22.13 or later.
+
+```sh
+tar xzf urd-*.tar.gz && cd urd                         # or clone the repository
+npm install && npm run build
+sudo bash ./scripts/install-macos.sh                    # Linux: sudo bash ./scripts/install-linux.sh
+```
+
+The installer:
+
+- creates a separate system user for Urd, so agents running as you can't change its record or switch it off;
+- connects **Claude Code**, **Cursor** and **Antigravity** through their hooks;
+- starts Urd in the background, and again after every restart.
+
+Check it:
+
+```sh
+urd doctor
+```
+
+Every line should say `ok`. If one doesn't, it says how to fix it.
+
+## 2. Try it
+
+Open Claude Code, Cursor or Antigravity in a test project and ask it to:
+
+- run `ls` (allowed, and recorded);
+- delete a test `.env` file (it asks you first);
+- run `rm -rf ~` (blocked).
+
+Then look at the record:
+
+```sh
+urd log            # the latest entries
+urd dashboard      # the same in your browser
+```
+
+## 3. Connect your phone
+
+Approvals, alerts and the stop button on your phone need a small relay server that only passes encrypted messages. Deploy your own (instructions at the top of `fly.toml`), then:
+
+```sh
+sudo urd pair --relay https://your-relay.fly.dev
+```
+
+Scan the QR code, check the words match on both screens, and turn on notifications. On iPhone, add the page to your Home Screen first.
+
+From then on:
+
+- when you're away from your computer, requests that need you come to your phone;
+- **Stop all agents** (or just one agent, project or session) works from anywhere;
+- you get a short summary of the day every morning.
+
+## 4. Protect your secrets files
+
+Urd asks before any agent reads or changes a `.env` file. To make sure nothing at all can change or delete them, lock them:
+
+```sh
+sudo urd lock ~/code/my-project
+```
+
+To edit one later: `sudo urd unlock ~/code/my-project/.env`.
+
+## 5. Agents without hooks
+
+Codex, Aider, Gemini CLI and others have no hooks. Start them through Urd so their shell commands are checked:
+
+```sh
+urd run codex
+```
+
+`urd agents` lists anything running that Urd isn't checking.
+
+## When something goes wrong
+
+- **Undo an agent's change:** `urd log` to find the entry, then `urd undo <entry>`. Or use **Roll back this session** in the dashboard.
+- **Stop everything now:** `urd freeze`, or **Stop all agents** on your phone. Letting agents run again needs your phone or `sudo urd resume`.
+- **Check the record hasn't been tampered with:** `urd verify`.
+
+Next: [writing your own rules](policy.md), and [what Urd can and can't protect against](../SECURITY.md).

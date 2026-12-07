@@ -1,0 +1,29 @@
+name: Wrong call
+description: Urd asked about something harmless, or let through something it should have stopped.
+labels: [policy]
+body:
+  - type: markdown
+    attributes:
+      value: If an agent got around Urd to do something harmful, please report it privately on the Security tab instead.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Which way was it wrong?
+      options:
+        - It asked about (or blocked) something harmless
+        - It let through something it should have asked about
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: The action, and urd check
+      description: 'Paste the output of `urd check Bash "<the command>"` (or `urd check Write <path>`).'
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why it's wrong
+      description: What the command does, and what you'd expect Urd to do.

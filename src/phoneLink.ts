@@ -1,0 +1,407 @@
+/**
+ * The link between the daemon and your phone, through the Ratatoskr relay.
+ *
+ * Everything that crosses the relay is sealed with a key only your computer
+ * and your phone share (see urd-crypto.js). The relay stores and forwards
+ * ciphertext; it cannot read an approval request or forge an answer.
+ *
+ * Files, all in Urd's own folder, which only Urd's user (and root) can write:
+ *   e2e-key.json   this computer's private key for the phone link
+ *   relay.json     the relay address, this computer's relay login, and the trusted phones
+ * Pairing a phone means adding it to relay.json, which takes `sudo urd pair`,
+ * so an agent running as you cannot pair a phone of its own.
+ */
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import * as uc from "./urd-crypto.js";
+
+export interface TrustedPhone {
+  id: string;
+  pubkey: string;
+  name: string;
+  paired: string;
+}
+
+export interface RelayConfig {
+  relay: string;
+  deviceId: string;
+  deviceToken: string;
+  phones: TrustedPhone[];
+}
+
+export type PhoneAnswer = "allow" | "deny" | "timeout" | "unreachable" | "abandoned";
+
+export interface ApprovalRequest {
+  seq: number;
+  tool: string;
+  tier: string;
+  what: string;
+  summary: string;
+  /** What it would do, in plain words. */
+  explain?: string;
+  agent?: string;
+  project?: string;
+  cwd: string | null;
+  session?: string | null;
+  rules?: string[];
+}
+
+/** A sealed command from a trusted phone, already checked for freshness and replays. */
+export interface PhoneCommand {
+  type: "freeze" | "resume" | "hello" | "revoke" | "mode" | "stop" | "unstop" | "deny-all" | "remove-allowance" | "trust-site" | "mute";
+  scope?: string;
+  agent?: string;
+  session?: string;
+  cwd?: string;
+  id?: string;
+  host?: string;
+  minutes?: number;
+  /** For mode: here, auto or away. */
+  mode?: string;
+  /** For revoke: which time-limited approval to end ("all" for every one). */
+  grantId?: string;
+  phoneId: string;
+  phoneName: string;
+}
+
+const MAX_SKEW_MS = 5 * 60_000;
+
+export const relayConfigPath = (dir: string) => path.join(dir, "relay.json");
+export const e2eKeyPath = (dir: string) => path.join(dir, "e2e-key.json");
+
+export function readRelayConfig(dir: string): RelayConfig | null {
+  try {
+    const c = JSON.parse(fs.readFileSync(relayConfigPath(dir), "utf8")) as RelayConfig;
+    if (typeof c.relay !== "string" || typeof c.deviceId !== "string" || typeof c.deviceToken !== "string") return null;
+    return { ...c, phones: Array.isArray(c.phones) ? c.phones : [] };
+  } catch {
+    return null;
+  }
+}
+
+export function writeRelayConfig(dir: string, c: RelayConfig): void {
+  const file = relayConfigPath(dir);
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(c, null, 2) + "\n", { mode: 0o600 });
+  fs.renameSync(tmp, file);
+}
+
+/** Load this computer's phone-link key, creating it the first time. */
+export async function loadE2EKey(dir: string, create: boolean): Promise<{ privateKey: CryptoKey; pub: string } | null> {
+  const file = e2eKeyPath(dir);
+  try {
+    const saved = JSON.parse(fs.readFileSync(file, "utf8")) as { jwk: JsonWebKey; pub: string };
+    return { privateKey: await uc.importPrivateJwk(saved.jwk), pub: saved.pub };
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT" || !create) return null;
+  }
+  const kp = await uc.generateKeyPair(true);
+  const pub = await uc.exportPublic(kp.publicKey);
+  const jwk = await uc.exportPrivateJwk(kp.privateKey);
+  fs.writeFileSync(file, JSON.stringify({ jwk, pub }) + "\n", { mode: 0o600 });
+  return { privateKey: await uc.importPrivateJwk(jwk), pub };
+}
+
+/** Call the relay as this computer. */
+export async function relayFetch(
+  relay: string,
+  token: string | null,
+  method: string,
+  p: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+  const res = await fetch(new URL(p, relay), {
+    method,
+    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+    signal: signal ?? AbortSignal.timeout(15_000),
+  });
+  const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!res.ok) throw new Error(typeof json.error === "string" ? json.error : `relay answered ${res.status}`);
+  return json;
+}
+
+export interface PhoneLinkOptions {
+  dir: string;
+  log: (line: string) => void;
+  onCommand: (c: PhoneCommand) => void;
+  onPhonesChanged?: (added: TrustedPhone[], removed: TrustedPhone[]) => void;
+  /** How long to wait for an answer from the phone. */
+  approvalTimeoutMs?: number;
+}
+
+export class PhoneLink {
+  private config: RelayConfig | null = null;
+  private configMtime = -2;
+  private keys = new Map<string, CryptoKey>(); // phone id -> session key
+  private privateKey: CryptoKey | null = null;
+  private waiting = new Map<string, (a: "allow" | "deny", minutes?: number, always?: boolean) => void>();
+  private seenNonces = new Map<string, number>();
+  private running = false;
+  private abort: AbortController | null = null;
+  private anchorTimer: NodeJS.Timeout | null = null;
+  private loopDone: Promise<void> = Promise.resolve();
+  private loaded = false;
+  /** The newest relay message handled; confirmed to the relay on the next poll. */
+  private inboxCursor = 0;
+
+  constructor(private opts: PhoneLinkOptions) {}
+
+  /** Re-read relay.json if it changed. Returns whether a phone is paired. */
+  async refresh(): Promise<boolean> {
+    let m = -1;
+    try {
+      m = fs.statSync(relayConfigPath(this.opts.dir)).mtimeMs;
+    } catch {
+      // not set up
+    }
+    if (m === this.configMtime) return this.paired();
+    this.configMtime = m;
+    const before = this.config?.phones ?? [];
+    this.config = readRelayConfig(this.opts.dir);
+    this.keys.clear();
+    if (this.config && !this.privateKey) this.privateKey = (await loadE2EKey(this.opts.dir, false))?.privateKey ?? null;
+    if (this.config && this.privateKey) {
+      for (const p of this.config.phones) {
+        try {
+          this.keys.set(p.id, await uc.sessionKey(this.privateKey, p.pubkey));
+        } catch {
+          this.opts.log(`phone ${p.id} has an unusable key; ignoring it`);
+        }
+      }
+    }
+    const after = this.config?.phones ?? [];
+    const added = after.filter((p) => !before.some((b) => b.id === p.id));
+    const removed = before.filter((b) => !after.some((p) => p.id === b.id));
+    // The first read at startup only learns what was already there.
+    if (this.loaded && (added.length || removed.length) && this.opts.onPhonesChanged) this.opts.onPhonesChanged(added, removed);
+    this.loaded = true;
+    return this.paired();
+  }
+
+  paired(): boolean {
+    return !!this.config && this.keys.size > 0;
+  }
+
+  phones(): TrustedPhone[] {
+    return this.config?.phones ?? [];
+  }
+
+  relayUrl(): string | null {
+    return this.config?.relay ?? null;
+  }
+
+  private async sendAll(kind: string, obj: Record<string, unknown>, ttl: number): Promise<number> {
+    const c = this.config;
+    if (!c) return 0;
+    let sent = 0;
+    for (const p of c.phones) {
+      const key = this.keys.get(p.id);
+      if (!key) continue;
+      try {
+        const blob = await uc.seal(key, kind, obj);
+        await relayFetch(c.relay, c.deviceToken, "POST", "/v1/device/messages", { phoneId: p.id, kind, blob, ttl });
+        sent++;
+      } catch (e) {
+        this.opts.log(`could not reach phone ${p.id}: ${(e as Error).message}`);
+      }
+    }
+    return sent;
+  }
+
+  /** Ask the phone. Resolves with its answer, or "timeout" / "unreachable". */
+  async requestApproval(
+    r: ApprovalRequest,
+    o: { timeoutMs?: number; signal?: AbortSignal; cancel?: AbortSignal } = {},
+  ): Promise<{ answer: PhoneAnswer; minutes?: number; always?: boolean }> {
+    await this.refresh();
+    if (!this.paired()) return { answer: "unreachable" };
+    let minutes: number | undefined;
+    let always = false;
+    const id = crypto.randomUUID();
+    const timeout = Math.max(1000, Math.min(o.timeoutMs ?? Infinity, this.opts.approvalTimeoutMs ?? 120_000));
+    const expires = Date.now() + timeout;
+    const answer = new Promise<PhoneAnswer>((resolve) => {
+      const finish = (a: PhoneAnswer) => {
+        clearTimeout(timer);
+        o.signal?.removeEventListener("abort", onAbort);
+        o.cancel?.removeEventListener("abort", onCancel);
+        this.waiting.delete(id);
+        resolve(a);
+      };
+      const timer = setTimeout(() => finish("timeout"), timeout);
+      // The agent stopped waiting (its hook was killed): stop asking.
+      const onAbort = () => finish("abandoned");
+      // You stopped this agent, or denied everything waiting: no.
+      const onCancel = () => finish("deny");
+      o.signal?.addEventListener("abort", onAbort);
+      o.cancel?.addEventListener("abort", onCancel);
+      this.waiting.set(id, (a, m, al) => {
+        minutes = m;
+        always = !!al;
+        finish(a);
+      });
+    });
+    const sent = await this.sendAll("approval", { type: "approval", id, ...r, expires, sentAt: Date.now() }, Math.ceil(timeout / 1000) + 30);
+    if (sent === 0) {
+      this.waiting.get(id)?.("deny"); // settle the timer...
+      return { answer: "unreachable" }; // ...but report the truth
+    }
+    const result = await answer;
+    void this.sendAll("resolved", { type: "resolved", id, result }, 600);
+    return { answer: result, minutes: result === "allow" ? minutes : undefined, always: result === "allow" && always };
+  }
+
+  /** Send an alert or the daily digest to the phone (it makes the phone buzz). */
+  notify(kind: "alert" | "digest", obj: Record<string, unknown>): void {
+    void this.refresh().then(() => this.sendAll(kind, { type: kind, ...obj, at: Date.now() }, 86_400));
+  }
+
+  /** Answer "deny" to every request still waiting (used when agents are stopped). */
+  denyAllWaiting(): void {
+    for (const settle of [...this.waiting.values()]) settle("deny");
+  }
+
+  /** Tell the phone the current state (for example, that agents are stopped). */
+  notifyStatus(frozen: boolean, extra: Record<string, unknown> = {}): void {
+    void this.refresh().then(() => this.sendAll("status", { type: "status", frozen, ...extra, at: Date.now() }, 86_400));
+  }
+
+  /** Copy the record's latest fingerprint to the relay soon, so a truncated record can be noticed. */
+  anchorSoon(get: () => { seq: number; hash: string; sig: string | null } | null): void {
+    if (this.anchorTimer) return;
+    this.anchorTimer = setTimeout(() => {
+      this.anchorTimer = null;
+      const c = this.config;
+      const a = get();
+      if (!c || !a) return;
+      relayFetch(c.relay, c.deviceToken, "POST", "/v1/device/anchors", a).catch((e) =>
+        this.opts.log(`could not back up the record's fingerprint: ${(e as Error).message}`),
+      );
+    }, 2000);
+    this.anchorTimer.unref();
+  }
+
+  async latestAnchor(): Promise<{ seq: number; hash: string; created: string } | null> {
+    await this.refresh();
+    const c = this.config;
+    if (!c) return null;
+    const r = await relayFetch(c.relay, c.deviceToken, "GET", "/v1/device/anchors/latest");
+    return (r.anchor as { seq: number; hash: string; created: string } | null) ?? null;
+  }
+
+  /** Check, decrypt and act on one message from a phone. Exported for tests through handleInbox. */
+  async handleMessage(m: { phone_id: string; kind: string; blob: string }): Promise<string> {
+    const phone = this.config?.phones.find((p) => p.id === m.phone_id);
+    const key = this.keys.get(m.phone_id);
+    if (!phone || !key) return "ignored: not a trusted phone";
+    let msg: Record<string, unknown>;
+    try {
+      msg = (await uc.open(key, m.kind, m.blob)) as Record<string, unknown>;
+    } catch {
+      return "ignored: could not be opened (forged or altered)";
+    }
+    const now = Date.now();
+    const at = Number(msg.at);
+    const nonce = typeof msg.nonce === "string" ? msg.nonce : "";
+    if (!nonce || !Number.isFinite(at) || Math.abs(now - at) > MAX_SKEW_MS) return "ignored: stale or undated";
+    for (const [n, t] of this.seenNonces) if (now - t > 2 * MAX_SKEW_MS) this.seenNonces.delete(n);
+    if (this.seenNonces.has(nonce)) return "ignored: replayed";
+    this.seenNonces.set(nonce, now);
+
+    if (m.kind === "reply" && msg.type === "reply") {
+      const decision = msg.decision === "allow" ? "allow" : msg.decision === "deny" ? "deny" : null;
+      const settle = typeof msg.id === "string" ? this.waiting.get(msg.id) : undefined;
+      if (!decision || !settle) return "ignored: no such request waiting";
+      const minutes = Number(msg.minutes);
+      settle(decision, Number.isFinite(minutes) && minutes > 0 ? Math.min(minutes, 60) : undefined, msg.always === true);
+      return `answer: ${decision}`;
+    }
+    if (m.kind === "command" && ["freeze", "resume", "hello", "revoke", "mode", "stop", "unstop", "deny-all", "remove-allowance", "trust-site", "mute"].includes(String(msg.type))) {
+      const str = (k: string) => (typeof msg[k] === "string" ? (msg[k] as string) : undefined);
+      this.opts.onCommand({
+        type: msg.type as PhoneCommand["type"],
+        phoneId: phone.id,
+        phoneName: phone.name,
+        grantId: str("grantId"),
+        mode: str("mode"),
+        scope: str("scope"),
+        agent: str("agent"),
+        session: str("session"),
+        cwd: str("cwd"),
+        id: str("id"),
+        host: str("host"),
+        minutes: typeof msg.minutes === "number" ? msg.minutes : undefined,
+      });
+      return `command: ${String(msg.type)}`;
+    }
+    return "ignored: unknown message";
+  }
+
+  /** Start listening for answers from the phone. */
+  start(): void {
+    if (this.running) return;
+    this.running = true;
+    this.loopDone = this.loop();
+  }
+
+  /** Tell the relay Urd is stopping, so your phone hears about it if it doesn't come back. */
+  async goodbye(): Promise<void> {
+    const c = this.config;
+    if (!c || !this.paired()) return;
+    await Promise.race([
+      relayFetch(c.relay, c.deviceToken, "POST", "/v1/device/goodbye", {}).catch(() => {}),
+      new Promise((r) => setTimeout(r, 2000)),
+    ]);
+  }
+
+  async stop(): Promise<void> {
+    this.running = false;
+    this.abort?.abort();
+    if (this.anchorTimer) clearTimeout(this.anchorTimer);
+    await this.loopDone;
+  }
+
+  private async loop(): Promise<void> {
+    let backoff = 1000;
+    while (this.running) {
+      try {
+        if (!(await this.refresh())) {
+          await sleep(3000, () => !this.running);
+          continue;
+        }
+        const c = this.config!;
+        this.abort = new AbortController();
+        const timer = setTimeout(() => this.abort?.abort(), 40_000);
+        let r: Record<string, unknown>;
+        try {
+          r = await relayFetch(c.relay, c.deviceToken, "GET", `/v1/device/inbox?wait=25&ack=${this.inboxCursor}`, undefined, this.abort.signal);
+        } finally {
+          clearTimeout(timer);
+        }
+        for (const m of (r.messages as Array<{ id: number; phone_id: string; kind: string; blob: string }>) ?? []) {
+          if (m.id <= this.inboxCursor) continue;
+          const outcome = await this.handleMessage(m);
+          this.inboxCursor = Math.max(this.inboxCursor, m.id);
+          if (outcome.startsWith("ignored")) this.opts.log(`message from ${m.phone_id} ${outcome}`);
+        }
+        backoff = 1000;
+      } catch (e) {
+        if (!this.running) break;
+        this.opts.log(`relay unreachable (${(e as Error).message}); retrying`);
+        await sleep(backoff, () => !this.running);
+        backoff = Math.min(backoff * 2, 60_000);
+      }
+    }
+  }
+}
+
+function sleep(ms: number, cancelled: () => boolean): Promise<void> {
+  return new Promise((resolve) => {
+    const end = Date.now() + ms;
+    const tick = () => (cancelled() || Date.now() >= end ? resolve() : setTimeout(tick, Math.min(250, end - Date.now())));
+    tick();
+  });
+}

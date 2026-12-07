@@ -1,0 +1,58 @@
+# Publishes a release when a version tag is pushed: git tag v0.9.0 && git push --tags
+#
+# Needs these repository secrets:
+#   RELEASE_SIGNING_KEY  the SSH private key used only for signing releases (see docs/releases.md)
+#   NPM_TOKEN            an npm automation token for the @urd scope
+name: release
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # create the GitHub release
+      id-token: write   # npm provenance: shows the package was built here, from this commit
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: Check the tag matches package.json
+        run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
+      - name: Build, checksum and sign
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          umask 077
+          printf '%s\n' "$RELEASE_SIGNING_KEY" > "$RUNNER_TEMP/release-key"
+          bash scripts/release.sh --sign "$RUNNER_TEMP/release-key"
+          rm -f "$RUNNER_TEMP/release-key"
+      - name: Check the signature against the key in the repository
+        run: |
+          cd "release/$GITHUB_REF_NAME"
+          ssh-keygen -Y verify -f "$GITHUB_WORKSPACE/packaging/allowed_signers" -I releases@urd -n urd-release -s SHA256SUMS.sig < SHA256SUMS
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/$GITHUB_REF_NAME/* --title "Urd ${GITHUB_REF_NAME#v}" --notes "Check this release before installing: see docs/releases.md."
+      - name: Publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: npm publish "release/$GITHUB_REF_NAME/urd-${GITHUB_REF_NAME#v}.tgz" --provenance --access public

@@ -1,0 +1,58 @@
+/** The four risk tiers, lowest to highest. */
+export type Tier = "low" | "medium" | "high" | "critical";
+
+export const TIER_ORDER: readonly Tier[] = ["low", "medium", "high", "critical"];
+
+export function tierRank(t: Tier): number {
+  return TIER_ORDER.indexOf(t);
+}
+
+/**
+ * What Urd tells the agent's harness.
+ * - pass: Urd has no objection; the harness's own permission rules still apply.
+ *   Urd never auto-approves anything, so it can only tighten, never loosen.
+ * - ask: the user must approve.
+ * - deny: blocked.
+ */
+export type Decision = "pass" | "ask" | "deny";
+
+export const TIER_DECISION: Record<Tier, Decision> = {
+  low: "pass",
+  medium: "pass",
+  high: "ask",
+  critical: "deny",
+};
+
+/** A tool call as Claude Code sends it to a PreToolUse hook. */
+export interface ToolCall {
+  session_id?: string;
+  cwd?: string;
+  hook_event_name?: string;
+  tool_name: string;
+  tool_input: Record<string, unknown>;
+  tool_use_id?: string;
+  /** Added by Urd before a publish: every file the package would contain. */
+  urd_publish?: { files: string[] | null };
+  /** Added by Urd: the project's package.json scripts, so `npm run x` is checked by what x runs. */
+  urd_scripts?: Record<string, string> | null;
+  /** Added by Urd: the text of script files the command runs (bash x.sh, python x.py), read before it runs. */
+  urd_files?: Record<string, string> | null;
+  /** Added by Urd: secrets files inside the folder a command works in, for recursive searches. */
+  urd_nearby_secrets?: string[] | null;
+}
+
+export interface RuleMatch {
+  ruleId: string;
+  tier: Tier;
+  reason: string;
+}
+
+export interface Verdict {
+  tier: Tier;
+  decision: Decision;
+  matches: RuleMatch[];
+  /** One line a person can read. */
+  summary: string;
+  /** Files the findings are about (for decoy checks). */
+  paths?: string[];
+}

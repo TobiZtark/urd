@@ -1,0 +1,8 @@
+*.db
+*.tgz
+.DS_Store
+dist/
+node_modules/
+relay-data/
+release/
+urd-report-*.txt

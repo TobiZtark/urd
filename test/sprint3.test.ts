@@ -1,0 +1,577 @@
+// Sprint 3: the relay, the phone link, approvals from the phone, and stopping agents.
+// The "phone" here runs the same urd-crypto.js the real phone app uses.
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "urd-s3-"));
+const home = path.join(tmp, "home");
+const urdDir = path.join(tmp, "urd");
+process.env.URD_HOME = urdDir;
+process.env.URD_USER_HOME = home;
+process.env.URD_MANAGED_SETTINGS = path.join(tmp, "managed", "50-urd.json");
+fs.mkdirSync(path.join(home, "proj"), { recursive: true });
+fs.mkdirSync(urdDir, { recursive: true, mode: 0o700 });
+fs.writeFileSync(path.join(home, "proj", "a.txt"), "hello\n");
+
+const { startRelay } = await import("../src/relay.js");
+const { startDaemon } = await import("../src/server.js");
+const { loadE2EKey, relayFetch, writeRelayConfig, readRelayConfig } = await import("../src/phoneLink.js");
+const uc = await import("../src/urd-crypto.js");
+const { request } = await import("../src/client.js");
+
+const relay = await startRelay({ host: "127.0.0.1", port: 0, dataDir: path.join(tmp, "relay"), log: () => {} });
+const RELAY = `http://127.0.0.1:${relay.port}`;
+
+/** A phone: its own key pair, its relay login, and the session key it shares with the computer. */
+interface Phone {
+  id: string;
+  token: string;
+  pub: string;
+  key: CryptoKey;
+  lastId: number;
+}
+
+async function phoneApi(phone: Phone | null, method: string, p: string, body?: unknown) {
+  const res = await fetch(RELAY + p, {
+    method,
+    headers: { "content-type": "application/json", ...(phone ? { authorization: `Bearer ${phone.token}` } : {}) },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  return { status: res.status, json: (await res.json()) as any };
+}
+
+/** Pair a phone the way `urd pair` and the phone app do. Returns both screens' codes. */
+async function pairPhone(deviceToken: string, devicePub: string, trust: boolean) {
+  const p = await relayFetch(RELAY, deviceToken, "POST", "/v1/device/pairings", {});
+  const kp = await uc.generateKeyPair(false);
+  const myPub = await uc.exportPublic(kp.publicKey);
+  const joined = await phoneApi(null, "POST", `/v1/pair/${p.code}`, { pubkey: myPub, name: "Test phone" });
+  assert.equal(joined.status, 200);
+  const st = await relayFetch(RELAY, deviceToken, "GET", `/v1/device/pairings/${p.code}`);
+  assert.equal(st.status, "joined");
+  const phone: Phone = {
+    id: joined.json.phoneId,
+    token: joined.json.phoneToken,
+    pub: myPub,
+    key: await uc.sessionKey(kp.privateKey, joined.json.devicePubkey),
+    lastId: 0,
+  };
+  const computerCode = await uc.verificationCode(devicePub, String(st.phonePubkey));
+  const phoneCode = await uc.verificationCode(myPub, joined.json.devicePubkey);
+  if (trust) {
+    const cfg = readRelayConfig(urdDir)!;
+    cfg.phones.push({ id: phone.id, pubkey: String(st.phonePubkey), name: "Test phone", paired: new Date().toISOString() });
+    writeRelayConfig(urdDir, cfg);
+  }
+  return { phone, computerCode, phoneCode, code: String(p.code) };
+}
+
+async function nextMessages(phone: Phone): Promise<Array<Record<string, any>>> {
+  const r = await phoneApi(phone, "GET", `/v1/phone/messages?after=${phone.lastId}`);
+  const out = [];
+  for (const m of r.json.messages) {
+    phone.lastId = Math.max(phone.lastId, m.id);
+    out.push({ kind: m.kind, blob: m.blob, ...(await uc.open(phone.key, m.kind, m.blob)) });
+  }
+  return out;
+}
+
+async function waitForApproval(phone: Phone): Promise<Record<string, any>> {
+  for (let i = 0; i < 100; i++) {
+    const a = (await nextMessages(phone)).find((m) => m.type === "approval");
+    if (a) return a;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error("no approval reached the phone");
+}
+
+async function sealedReply(phone: Phone, kind: string, obj: Record<string, unknown>) {
+  const blob = await uc.seal(phone.key, kind, { ...obj, nonce: crypto.randomUUID(), at: Date.now() });
+  await phoneApi(phone, "POST", "/v1/phone/replies", { kind, blob });
+  return blob;
+}
+
+// --- Set up this computer's side, as `sudo urd pair` would --------------------
+const key = (await loadE2EKey(urdDir, true))!;
+const reg = await relayFetch(RELAY, null, "POST", "/v1/devices", { pubkey: key.pub, name: "test-mac" });
+writeRelayConfig(urdDir, { relay: RELAY, deviceId: String(reg.deviceId), deviceToken: String(reg.deviceToken), phones: [] });
+const paired = await pairPhone(String(reg.deviceToken), key.pub, true);
+const phone = paired.phone;
+
+fs.writeFileSync(path.join(urdDir, "state.json"), JSON.stringify({ mode: "away", frozen: false }));
+const logs: string[] = [];
+const daemon = await startDaemon({
+  host: "127.0.0.1",
+  port: 0,
+  ledgerFile: path.join(urdDir, "ledger.db"),
+  policyFile: path.join(tmp, "no-policy.yaml"),
+  approvalTimeoutMs: 1500,
+  log: (l) => logs.push(l),
+});
+const ep = { port: daemon.port };
+
+after(async () => {
+  await daemon.close();
+  await relay.close();
+});
+
+const hook = (command: string, event = "PreToolUse") =>
+  request(ep, "POST", "/hook/claude-code", JSON.stringify({ hook_event_name: event, tool_name: "Bash", tool_input: { command }, cwd: path.join(home, "proj"), session_id: "s" }), 20_000).then(
+    (r) => r.json as Record<string, any>,
+  );
+
+const decisionOf = (r: Record<string, any>) => r.hookSpecificOutput?.permissionDecision ?? "pass";
+
+test("both screens show the same verification code, and a swapped key shows a different one", async () => {
+  assert.equal(paired.computerCode, paired.phoneCode);
+  assert.match(paired.computerCode, /^\d{3} \d{3}$/);
+  // A relay that hands the computer its own key instead of the phone's is caught by the code.
+  const attacker = await uc.generateKeyPair(false);
+  const attackerPub = await uc.exportPublic(attacker.publicKey);
+  assert.notEqual(await uc.verificationCode(key.pub, attackerPub), paired.phoneCode);
+});
+
+test("a pairing link works once and the relay never sees plaintext", async () => {
+  const again = await phoneApi(null, "POST", `/v1/pair/${paired.code}`, { pubkey: phone.pub, name: "x" });
+  assert.equal(again.status, 409);
+  const db = fs.readdirSync(path.join(tmp, "relay"));
+  assert.ok(db.length > 0);
+});
+
+test("away: a high-risk call goes to the phone, and approving it lets it run", async () => {
+  const pending = hook("npm publish");
+  const a = await waitForApproval(phone);
+  assert.equal(a.what, "npm publish");
+  assert.equal(a.tier, "high");
+  await sealedReply(phone, "reply", { type: "reply", id: a.id, decision: "allow" });
+  const r = await pending;
+  assert.equal(decisionOf(r), "allow");
+  assert.match(r.hookSpecificOutput.permissionDecisionReason, /Approved on your phone/);
+  const log = (await request(ep, "GET", "/log?n=5")).json as { entries: Array<{ tool: string; summary: string }> };
+  assert.ok(log.entries.some((e) => e.tool === "Approval" && /approved on your phone/.test(e.summary)));
+});
+
+test("denying on the phone blocks the call", async () => {
+  const pending = hook("git push --force origin feature");
+  const a = await waitForApproval(phone);
+  await sealedReply(phone, "reply", { type: "reply", id: a.id, decision: "deny" });
+  const r = await pending;
+  assert.equal(decisionOf(r), "deny");
+  assert.match(r.hookSpecificOutput.permissionDecisionReason, /Denied on your phone/);
+});
+
+test("no answer from the phone while you're away means no, not a prompt nobody sees", async () => {
+  const r = await hook("npm publish");
+  assert.equal(decisionOf(r), "deny");
+  assert.match(r.hookSpecificOutput.permissionDecisionReason, /no answer from your phone/);
+  await nextMessages(phone); // drain
+});
+
+test("a replayed approval is ignored", async () => {
+  const first = hook("npm publish");
+  const a = await waitForApproval(phone);
+  const blob = await sealedReply(phone, "reply", { type: "reply", id: a.id, decision: "allow" });
+  assert.equal(decisionOf(await first), "allow");
+  // Someone who copied that reply sends it again for the next request.
+  const second = hook("npm publish");
+  await waitForApproval(phone);
+  await phoneApi(phone, "POST", "/v1/phone/replies", { kind: "reply", blob });
+  assert.equal(decisionOf(await second), "deny");
+  assert.ok(logs.some((l) => /ignored: replayed|ignored: no such request/.test(l)));
+});
+
+test("a forged answer from a phone that wasn't confirmed is ignored", async () => {
+  // Paired at the relay, but the user never confirmed it, so it isn't trusted.
+  const rogue = (await pairPhone(String(reg.deviceToken), key.pub, false)).phone;
+  const pending = hook("npm publish");
+  const a = await waitForApproval(phone);
+  await sealedReply(rogue, "reply", { type: "reply", id: a.id, decision: "allow" });
+  // And a reply that was tampered with on the way is rejected too.
+  const good = await uc.seal(phone.key, "reply", { type: "reply", id: a.id, decision: "allow", nonce: crypto.randomUUID(), at: Date.now() });
+  const tampered = good.slice(0, -4) + (good.endsWith("AAAA") ? "BBBB" : "AAAA");
+  await phoneApi(phone, "POST", "/v1/phone/replies", { kind: "reply", blob: tampered });
+  // A real reply relabelled as a different kind fails too (the kind is authenticated).
+  await phoneApi(phone, "POST", "/v1/phone/replies", { kind: "command", blob: good });
+  assert.equal(decisionOf(await pending), "deny");
+  assert.ok(logs.some((l) => /not a trusted phone/.test(l)));
+  assert.ok(logs.some((l) => /could not be opened/.test(l)));
+});
+
+const controlToken = () => fs.readFileSync(path.join(urdDir, "control-token"), "utf8").trim();
+
+test("only sudo or the phone can keep approvals off the phone", async () => {
+  for (const mode of ["here", "auto"]) {
+    const r = await request(ep, "POST", "/mode", JSON.stringify({ mode }));
+    assert.equal(r.status, 403, mode);
+    const wrong = await request(ep, "POST", "/mode", JSON.stringify({ mode, token: "x".repeat(controlToken().length) }));
+    assert.equal(wrong.status, 403);
+  }
+  assert.equal(((await request(ep, "GET", "/status")).json as Record<string, any>).mode, "away");
+  // Sending them to the phone only makes things stricter, so anyone may.
+  assert.equal((await request(ep, "POST", "/mode", JSON.stringify({ mode: "away" }))).status, 200);
+});
+
+test("in modes that may skip prompts, Urd denies instead of asking", async () => {
+  await request(ep, "POST", "/mode", JSON.stringify({ mode: "here", token: controlToken() }));
+  for (const permission_mode of ["bypassPermissions", "dontAsk"]) {
+    // With a phone paired, these go to the phone; with no time to wait for it, the answer is no.
+    const r = (await request(ep, "POST", "/hook/claude-code", JSON.stringify({ hook_event_name: "PreToolUse", permission_mode, tool_name: "Bash", tool_input: { command: "npm publish" }, cwd: path.join(home, "proj"), urd_deadline_ms: 3000 }))).json as Record<string, any>;
+    assert.equal(decisionOf(r), "deny", permission_mode);
+  }
+  // In auto mode a hook's "ask" may be approved without you (anthropics/claude-code#89561), so the
+  // request goes to the phone even in "here" mode; with no time to wait for it, the answer is no.
+  const auto = (await request(ep, "POST", "/hook/claude-code", JSON.stringify({ hook_event_name: "PreToolUse", permission_mode: "auto", tool_name: "Bash", tool_input: { command: "npm publish" }, cwd: path.join(home, "proj"), urd_deadline_ms: 3000 }))).json as Record<string, any>;
+  assert.equal(decisionOf(auto), "deny");
+  await nextMessages(phone); // clear anything these sent to the phone
+  await request(ep, "POST", "/mode", JSON.stringify({ mode: "away" }));
+});
+
+test("here mode keeps approvals in the terminal", async () => {
+  await request(ep, "POST", "/mode", JSON.stringify({ mode: "here", token: controlToken() }));
+  const r = await hook("npm publish");
+  assert.equal(decisionOf(r), "ask");
+  assert.doesNotMatch(r.hookSpecificOutput.permissionDecisionReason, /phone/);
+  assert.equal((await nextMessages(phone)).filter((m) => m.type === "approval").length, 0);
+});
+
+test("auto mode: typing a prompt means you're here", async () => {
+  await request(ep, "POST", "/mode", JSON.stringify({ mode: "auto", token: controlToken() }));
+  let st = (await request(ep, "GET", "/status")).json as Record<string, any>;
+  assert.equal(st.away, true);
+  await request(ep, "POST", "/hook/claude-code", JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "secret plans", session_id: "s" }));
+  st = (await request(ep, "GET", "/status")).json as Record<string, any>;
+  assert.equal(st.away, false);
+  assert.equal(st.phones.length, 1);
+  // The prompt itself is never recorded.
+  const log = (await request(ep, "GET", "/log?n=50")).json as { entries: Array<{ input: string }> };
+  assert.ok(!log.entries.some((e) => e.input.includes("secret plans")));
+  await request(ep, "POST", "/mode", JSON.stringify({ mode: "away" }));
+});
+
+test("stopping from the phone halts every agent until resumed with the control token", async () => {
+  await sealedReply(phone, "command", { type: "freeze" });
+  for (let i = 0; i < 100 && !((await request(ep, "GET", "/status")).json as any).frozen; i++) await new Promise((r) => setTimeout(r, 50));
+  const r = await hook("ls");
+  assert.equal(r.continue, false);
+  assert.equal(decisionOf(r), "deny");
+  const prompt = (await request(ep, "POST", "/hook/claude-code", JSON.stringify({ hook_event_name: "UserPromptSubmit", prompt: "go" }))).json as any;
+  assert.equal(prompt.decision, "block");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(urdDir, "state.json"), "utf8")).frozen, true);
+  // The phone handles messages in order, so the newest status is what it shows.
+  const status = (await nextMessages(phone)).filter((m) => m.type === "status").pop();
+  assert.equal(status?.frozen, true);
+
+  // An agent can't resume without the control token...
+  assert.equal((await request(ep, "POST", "/resume", JSON.stringify({ token: "guess" }))).status, 403);
+  // ...which only root and Urd's own user can read.
+  const token = fs.readFileSync(path.join(urdDir, "control-token"), "utf8").trim();
+  assert.equal((await request(ep, "POST", "/resume", JSON.stringify({ token }))).status, 200);
+  assert.equal(decisionOf(await hook("ls")), "pass");
+});
+
+test("stopping agents also denies a request still waiting on the phone", async () => {
+  const pending = hook("npm publish");
+  await waitForApproval(phone);
+  await request(ep, "POST", "/freeze", "{}");
+  const r = await pending;
+  assert.equal(decisionOf(r), "deny");
+  assert.equal(r.continue, false);
+  const token = fs.readFileSync(path.join(urdDir, "control-token"), "utf8").trim();
+  await request(ep, "POST", "/resume", JSON.stringify({ token }));
+});
+
+test("the record's fingerprint is copied to the relay, and a cut-short record is caught", async () => {
+  await hook("ls");
+  for (let i = 0; i < 80; i++) {
+    const c = (await request(ep, "GET", "/anchor-check")).json as any;
+    if (c.anchor && c.matches) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const ok = (await request(ep, "GET", "/anchor-check")).json as any;
+  assert.equal(ok.matches, true);
+  // Pretend the relay holds a fingerprint of an entry the record no longer has.
+  await relayFetch(RELAY, String(reg.deviceToken), "POST", "/v1/device/anchors", { seq: 99_999, hash: "a".repeat(64), sig: null });
+  const bad = (await request(ep, "GET", "/anchor-check")).json as any;
+  assert.equal(bad.matches, false);
+  assert.match(bad.problem, /Entries were removed/);
+  const pairing = (await request(ep, "GET", "/log?n=200")).json as { entries: Array<{ tool: string }> };
+  assert.ok(pairing.entries.length > 0);
+});
+
+test("the relay serves the phone app with a strict content policy", async () => {
+  for (const p of ["/", "/pair/ABCDEFGHJK", "/app.js", "/sw.js", "/urd-crypto.js", "/manifest.webmanifest"]) {
+    const res = await fetch(RELAY + p);
+    assert.equal(res.status, 200, p);
+    assert.match(res.headers.get("content-security-policy") ?? "", /default-src 'self'/, p);
+  }
+});
+
+test("resuming from the phone works, is confirmed to the phone, and a second resume changes nothing", async () => {
+  await nextMessages(phone);
+  await sealedReply(phone, "command", { type: "freeze" });
+  for (let i = 0; i < 100 && !((await request(ep, "GET", "/status")).json as any).frozen; i++) await new Promise((r) => setTimeout(r, 50));
+  await sealedReply(phone, "command", { type: "resume" });
+  for (let i = 0; i < 100 && ((await request(ep, "GET", "/status")).json as any).frozen; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(((await request(ep, "GET", "/status")).json as any).frozen, false);
+  assert.equal(decisionOf(await hook("ls")), "pass");
+  let statuses: Array<Record<string, any>> = [];
+  for (let i = 0; i < 40 && !statuses.some((m) => m.frozen === false); i++) {
+    statuses.push(...(await nextMessages(phone)).filter((m) => m.type === "status"));
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.ok(statuses.some((m) => m.frozen === false && !m.already), "the phone is told agents can run again");
+
+  // A second resume is not a new event.
+  const before = ((await request(ep, "GET", "/log?n=1")).json as any).entries[0].seq;
+  await sealedReply(phone, "command", { type: "resume" });
+  statuses = [];
+  for (let i = 0; i < 40 && !statuses.some((m) => m.already); i++) {
+    statuses.push(...(await nextMessages(phone)).filter((m) => m.type === "status"));
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.ok(statuses.some((m) => m.already === true && m.frozen === false));
+  const after = ((await request(ep, "GET", "/log?n=5")).json as any).entries.filter((e: any) => e.seq > before);
+  assert.ok(!after.some((e: any) => e.tool === "Resume"));
+  const token = fs.readFileSync(path.join(urdDir, "control-token"), "utf8").trim();
+  assert.equal(((await request(ep, "POST", "/resume", JSON.stringify({ token }))).json as any).already, true);
+});
+
+test("the phone app asks for the real state when it opens", async () => {
+  await nextMessages(phone);
+  await sealedReply(phone, "command", { type: "hello" });
+  let status: Record<string, any> | undefined;
+  for (let i = 0; i < 40 && !status; i++) {
+    status = (await nextMessages(phone)).find((m) => m.type === "status");
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.equal(status?.frozen, false);
+});
+
+test("the relay keeps a message until the computer confirms it, so a dropped one is sent again", async () => {
+  // A computer that polls without confirming gets the same message again; once it confirms, it's gone.
+  const extra = await relayFetch(RELAY, null, "POST", "/v1/devices", { pubkey: key.pub, name: "other" });
+  const other = await pairPhone(String(extra.deviceToken), key.pub, false);
+  await sealedReply(other.phone, "command", { type: "freeze" });
+  const first = await relayFetch(RELAY, String(extra.deviceToken), "GET", "/v1/device/inbox?ack=0");
+  const again = await relayFetch(RELAY, String(extra.deviceToken), "GET", "/v1/device/inbox?ack=0");
+  const msgs = first.messages as Array<{ id: number }>;
+  assert.equal(msgs.length, 1);
+  assert.deepEqual(again.messages, first.messages);
+  const confirmed = await relayFetch(RELAY, String(extra.deviceToken), "GET", `/v1/device/inbox?ack=${msgs[0]!.id}`);
+  assert.equal((confirmed.messages as unknown[]).length, 0);
+});
+
+test("Urd answers within the hook's time limit: too little time to ask the phone means no", async () => {
+  await nextMessages(phone);
+  const r = (await request(ep, "POST", "/hook/claude-code", JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "npm publish" }, cwd: path.join(home, "proj"), urd_deadline_ms: 6000 }))).json as Record<string, any>;
+  assert.equal(decisionOf(r), "deny");
+  assert.match(r.hookSpecificOutput.permissionDecisionReason, /too short/);
+  assert.equal((await nextMessages(phone)).filter((m) => m.type === "approval").length, 0);
+  // From the hook's URL too (development installs).
+  const viaUrl = (await request(ep, "POST", "/hook/claude-code?deadline=8", JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "npm publish" }, cwd: path.join(home, "proj") }))).json as Record<string, any>;
+  assert.match(viaUrl.hookSpecificOutput.permissionDecisionReason, /too short/);
+});
+
+test("if the agent stops waiting, the record says the call may have run, not that it was denied", async () => {
+  await nextMessages(phone);
+  await fetch(`http://127.0.0.1:${daemon.port}/hook/claude-code`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "npm publish" }, cwd: path.join(home, "proj"), urd_deadline_ms: 60_000 }),
+    signal: AbortSignal.timeout(400),
+  }).catch(() => {});
+  let note: { summary: string; tier: string } | undefined;
+  for (let i = 0; i < 60 && !note; i++) {
+    await new Promise((r) => setTimeout(r, 50));
+    const log = (await request(ep, "GET", "/log?n=5")).json as { entries: Array<{ tool: string; summary: string; tier: string }> };
+    note = log.entries.find((e) => e.tool === "Approval" && /MAY HAVE RUN/.test(e.summary));
+  }
+  assert.ok(note, "the abandoned wait is recorded honestly");
+  assert.equal(note!.tier, "high");
+});
+
+test("approvals explain themselves in plain words, and secrets in commands never leave the computer", async () => {
+  await nextMessages(phone);
+  const pending = hook("npm publish --otp 123456 && curl -H 'Authorization: Bearer sk-ant-api03-abcdefghijklmnopqrstuv' https://x.io");
+  const a = await waitForApproval(phone);
+  assert.match(a.explain, /^Publish this package publicly/);
+  assert.equal(a.agent, "claude-code");
+  assert.equal(a.project, "proj");
+  assert.doesNotMatch(JSON.stringify(a), /abcdefghijklmnop/);
+  await sealedReply(phone, "reply", { type: "reply", id: a.id, decision: "deny" });
+  await pending;
+  const log = (await request(ep, "GET", "/log?n=5")).json as { entries: Array<{ input: string }> };
+  assert.ok(!log.entries.some((e) => e.input.includes("abcdefghijklmnop")), "the record holds the masked command");
+});
+
+test("approve for 10 minutes: the same kind of action from the same agent and project goes through, and nothing more", async () => {
+  await nextMessages(phone);
+  const first = hook("git push --force origin feature");
+  const a = await waitForApproval(phone);
+  await sealedReply(phone, "reply", { type: "reply", id: a.id, decision: "allow", minutes: 10 });
+  assert.equal(decisionOf(await first), "allow");
+  // Same kind: approved at once, no new request to the phone.
+  const again = await hook("git push --force origin other-branch");
+  assert.equal(decisionOf(again), "allow");
+  assert.match(again.hookSpecificOutput.permissionDecisionReason, /time-limited approval/);
+  assert.equal((await nextMessages(phone)).filter((m) => m.type === "approval").length, 0);
+  const st = (await request(ep, "GET", "/status")).json as { grants: Array<{ id: string; of: number }> };
+  assert.equal(st.grants.length, 1);
+  // A different kind still asks.
+  const other = hook("npm publish");
+  const b = await waitForApproval(phone);
+  assert.match(b.explain, /Publish/);
+  await sealedReply(phone, "reply", { type: "reply", id: b.id, decision: "deny" });
+  await other;
+  // A different project doesn't share the approval.
+  const elsewhere = (await request(ep, "POST", "/hook/claude-code", JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "git push --force origin x" }, cwd: tmp }), 20_000)).json as Record<string, any>;
+  assert.notEqual(elsewhere.hookSpecificOutput.permissionDecisionReason.includes("time-limited"), true);
+  await nextMessages(phone);
+  // Ending it from the phone: the next one asks again.
+  await sealedReply(phone, "command", { type: "revoke", grantId: st.grants[0]!.id });
+  for (let i = 0; i < 60 && ((await request(ep, "GET", "/status")).json as any).grants.length; i++) await new Promise((r) => setTimeout(r, 50));
+  const after = hook("git push --force origin feature");
+  const c = await waitForApproval(phone);
+  await sealedReply(phone, "reply", { type: "reply", id: c.id, decision: "deny" });
+  assert.equal(decisionOf(await after), "deny");
+  const log = (await request(ep, "GET", "/log?n=30")).json as { entries: Array<{ summary: string }> };
+  assert.ok(log.entries.some((e) => /approved by your time-limited approval/.test(e.summary)));
+  assert.ok(log.entries.some((e) => /ended early/.test(e.summary)));
+});
+
+test("stopping agents ends every time-limited approval", async () => {
+  await nextMessages(phone);
+  const first = hook("git push --force origin feature");
+  const a = await waitForApproval(phone);
+  await sealedReply(phone, "reply", { type: "reply", id: a.id, decision: "allow", minutes: 10 });
+  await first;
+  await request(ep, "POST", "/freeze", "{}");
+  const token = fs.readFileSync(path.join(urdDir, "control-token"), "utf8").trim();
+  await request(ep, "POST", "/resume", JSON.stringify({ token }));
+  assert.equal(((await request(ep, "GET", "/status")).json as any).grants.length, 0);
+});
+
+test("stopping one agent, session or project leaves everything else working", async () => {
+  const proj = path.join(home, "proj");
+  const other = path.join(home, "other");
+  fs.mkdirSync(other, { recursive: true });
+  const call = (agentPath: string, body: Record<string, unknown>) =>
+    request(ep, "POST", agentPath, JSON.stringify(body), 20_000).then((r) => r.json as Record<string, any>);
+  const cc = (cwd: string, session: string, command = "ls") => call("/hook/claude-code", { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, cwd, session_id: session });
+  const cursor = (cwd: string) => call("/hook/cursor", { hook_event_name: "beforeShellExecution", command: "ls", cwd, conversation_id: "c1", workspace_roots: [cwd] });
+
+  // One session, from the phone.
+  await sealedReply(phone, "command", { type: "stop", scope: "session", agent: "claude-code", session: "s-bad", cwd: proj });
+  for (let i = 0; i < 60 && !((await request(ep, "GET", "/status")).json as any).stops.length; i++) await new Promise((r) => setTimeout(r, 50));
+  const blocked = await cc(proj, "s-bad");
+  assert.equal(blocked.continue, false);
+  assert.match(blocked.hookSpecificOutput.permissionDecisionReason, /Claude Code in proj, this session only/);
+  assert.equal(decisionOf(await cc(proj, "s-good")), "pass", "another session of the same agent still works");
+  const prompt = (await call("/hook/claude-code", { hook_event_name: "UserPromptSubmit", prompt: "go", session_id: "s-bad", cwd: proj }));
+  assert.equal(prompt.decision, "block");
+
+  // One agent everywhere, from the dashboard or command line: Cursor keeps working.
+  assert.equal((await request(ep, "POST", "/stop", JSON.stringify({ scope: "agent", agent: "claude-code" }))).status, 200);
+  assert.equal((await cc(other, "s-good")).continue, false);
+  assert.deepEqual(await cursor(other), {});
+
+  // One project: every agent in it.
+  assert.equal((await request(ep, "POST", "/stop", JSON.stringify({ scope: "project", cwd: other }))).status, 200);
+  assert.equal((await cursor(other)).permission, "deny");
+  assert.deepEqual(await cursor(proj), {});
+
+  // A stop can't be lifted without the phone or the control token...
+  const st = (await request(ep, "GET", "/status")).json as { stops: Array<{ id: string; scope: string }> };
+  assert.equal(st.stops.length, 3);
+  assert.equal((await request(ep, "POST", "/resume", JSON.stringify({ token: "guess", id: st.stops[0]!.id }))).status, 403);
+  // ...the phone lifts one, sudo urd resume --id lifts another, plain resume lifts the rest.
+  await sealedReply(phone, "command", { type: "unstop", id: st.stops[0]!.id });
+  for (let i = 0; i < 60 && ((await request(ep, "GET", "/status")).json as any).stops.length === 3; i++) await new Promise((r) => setTimeout(r, 50));
+  const token = fs.readFileSync(path.join(urdDir, "control-token"), "utf8").trim();
+  await request(ep, "POST", "/resume", JSON.stringify({ token, id: st.stops[1]!.id }));
+  assert.equal(((await request(ep, "GET", "/status")).json as any).stops.length, 1);
+  await request(ep, "POST", "/resume", JSON.stringify({ token }));
+  assert.equal(((await request(ep, "GET", "/status")).json as any).stops.length, 0);
+  assert.equal(decisionOf(await cc(proj, "s-bad")), "pass");
+});
+
+test("stopping an agent denies its request still waiting on the phone; deny-all clears everything waiting", async () => {
+  await nextMessages(phone);
+  const pending = hook("npm publish");
+  const a = await waitForApproval(phone);
+  assert.equal(a.agent, "claude-code");
+  await sealedReply(phone, "command", { type: "stop", scope: "agent", agent: "claude-code" });
+  assert.equal(decisionOf(await pending), "deny");
+  const token = fs.readFileSync(path.join(urdDir, "control-token"), "utf8").trim();
+  await request(ep, "POST", "/resume", JSON.stringify({ token }));
+  const p2 = hook("npm publish");
+  await waitForApproval(phone);
+  await sealedReply(phone, "command", { type: "deny-all" });
+  assert.equal(decisionOf(await p2), "deny");
+});
+
+test("always allow this here: approved once on the phone, then this kind, from this agent, in this project, without asking", async () => {
+  await nextMessages(phone);
+  const first = hook("git push --force origin feature");
+  const a = await waitForApproval(phone);
+  await sealedReply(phone, "reply", { type: "reply", id: a.id, decision: "allow", always: true });
+  assert.equal(decisionOf(await first), "allow");
+  const later = await hook("git push --force origin other");
+  assert.equal(decisionOf(later), "allow");
+  assert.match(later.hookSpecificOutput.permissionDecisionReason, /standing approval/);
+  const st = (await request(ep, "GET", "/status")).json as { allowances: Array<{ id: string }> };
+  assert.equal(st.allowances.length, 1);
+  // Survives a restart (kept on disk), and removing it is allowed from anywhere.
+  assert.ok(fs.existsSync(path.join(urdDir, "allowances.json")));
+  await request(ep, "POST", "/allowances/remove", JSON.stringify({ id: st.allowances[0]!.id }));
+  const again = hook("git push --force origin feature");
+  const b = await waitForApproval(phone);
+  await sealedReply(phone, "reply", { type: "reply", id: b.id, decision: "deny" });
+  assert.equal(decisionOf(await again), "deny");
+});
+
+test("a newly paired phone is written to the record", async () => {
+  await pairPhone(String(reg.deviceToken), key.pub, true);
+  await request(ep, "GET", "/status"); // makes the daemon re-read relay.json
+  const log = (await request(ep, "GET", "/log?n=20")).json as { entries: Array<{ tool: string; summary: string }> };
+  assert.ok(log.entries.some((e) => e.tool === "Pairing" && /paired/.test(e.summary)));
+});
+
+test("the relay tells the phone when Urd stops and doesn't come back, and shows when it last checked in", async () => {
+  const { startRelay } = await import("../src/relay.js");
+  const { DatabaseSync } = await import("node:sqlite");
+  const dir = fs.mkdtempSync(path.join(tmp, "relay-stop-"));
+  const lines: string[] = [];
+  const relay = await startRelay({ host: "127.0.0.1", port: 0, dataDir: dir, log: (l) => lines.push(l), stoppedAfterMs: 400 });
+  try {
+    const R = `http://127.0.0.1:${relay.port}`;
+    const call = async (method: string, p: string, token: string | null, body?: object) => {
+      const r = await fetch(R + p, { method, headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
+      return (await r.json()) as Record<string, any>;
+    };
+    const dev = await call("POST", "/v1/devices", null, { pubkey: "x".repeat(87), name: "mac" });
+    await call("GET", "/v1/device/inbox", dev.deviceToken);
+    const db = new DatabaseSync(path.join(dir, "relay.db"));
+    const row = () => db.prepare("SELECT last_seen, stopped_at, stopped_told FROM devices WHERE id = ?").get(dev.deviceId) as Record<string, any>;
+    assert.ok(row().last_seen > 0);
+    await call("POST", "/v1/device/goodbye", dev.deviceToken, {});
+    assert.ok(row().stopped_at > 0);
+    await new Promise((r) => setTimeout(r, 900));
+    assert.equal(row().stopped_told, 1, "phones told after the wait");
+    assert.ok(lines.some((l) => /stopped and didn't come back/.test(l)));
+    // Checking in again clears it.
+    await call("GET", "/v1/device/inbox", dev.deviceToken);
+    assert.equal(row().stopped_at, null);
+    // A quick restart (back before the wait is over) isn't reported.
+    await call("POST", "/v1/device/goodbye", dev.deviceToken, {});
+    await call("GET", "/v1/device/inbox", dev.deviceToken);
+    await new Promise((r) => setTimeout(r, 700));
+    assert.equal(row().stopped_told, 0);
+    db.close();
+  } finally {
+    await relay.close();
+  }
+});

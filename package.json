@@ -1,0 +1,63 @@
+{
+  "name": "@urd/urd",
+  "version": "0.10.1",
+  "description": "Urd: a local control layer for AI coding agents. Checks every tool call against your policy, keeps a tamper-evident record, and fails closed.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "bin": {
+    "urd": "dist/src/cli.js"
+  },
+  "files": [
+    "dist/src",
+    "relay/public",
+    "dashboard",
+    "scripts",
+    "docs",
+    "README.md",
+    "SECURITY.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --no-warnings --test dist/test/*.test.js",
+    "start": "node --no-warnings dist/src/cli.js daemon",
+    "prepublishOnly": "npm test",
+    "release": "bash scripts/release.sh"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "web-push": "^3.6.7",
+    "yaml": "^2.6.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/qrcode": "^1.5.6",
+    "@types/web-push": "^3.6.4",
+    "typescript": "^5.7.2"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "keywords": [
+    "ai",
+    "agents",
+    "claude-code",
+    "cursor",
+    "antigravity",
+    "security",
+    "guardrails",
+    "mcp"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TobiZtark/thatsurd.git"
+  },
+  "homepage": "https://github.com/TobiZtark/thatsurd#readme",
+  "bugs": {
+    "url": "https://github.com/TobiZtark/thatsurd/issues"
+  }
+}

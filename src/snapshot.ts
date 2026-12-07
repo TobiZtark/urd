@@ -1,0 +1,418 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { userHome } from "./paths.js";
+
+/**
+ * Snapshots of files before an agent changes them.
+ *
+ * Snapshots are taken by a process running as the user (the `urd hook`
+ * command, or the daemon in development mode), because only the user can read
+ * all their files and write them back. They live in ~/.urd/snapshots, which the
+ * policy protects from agents. Each snapshot's manifest is fingerprinted and
+ * the fingerprint is written to Urd's signed record, so `urd undo` can tell if
+ * a snapshot was altered before restoring it.
+ *
+ * Files are copied with copy-on-write clones where the disk supports them
+ * (APFS on macOS, Btrfs and XFS on Linux): near-instant, and they take no extra
+ * space until the original changes.
+ */
+
+export interface SnapshotSettings {
+  exclude: string[];
+  maxBytes: number;
+  maxFiles: number;
+  keepDays: number;
+  /** Give up on a folder snapshot that takes longer than this. */
+  timeBudgetMs: number;
+}
+
+export const DEFAULT_SNAPSHOT_SETTINGS: SnapshotSettings = {
+  exclude: ["node_modules", ".venv", "venv", "__pycache__", ".cache", ".next", ".turbo", "target", ".gradle", ".DS_Store"],
+  maxBytes: 2 * 1024 * 1024 * 1024,
+  maxFiles: 100_000,
+  keepDays: 14,
+  timeBudgetMs: 15_000,
+};
+
+/** What the daemon asks the snapshotting process to save. */
+export interface SnapshotRequest {
+  /** One-time token proving the request came from the daemon. */
+  token: string;
+  /** The record entry this snapshot belongs to. */
+  for: number;
+  kind: "file" | "folder";
+  /** The file about to change, or the folder the command runs in. */
+  target: string;
+  settings: SnapshotSettings;
+}
+
+export interface ManifestEntry {
+  path: string;
+  type: "file" | "symlink";
+  size?: number;
+  mode?: number;
+  sha256?: string;
+  link?: string;
+}
+
+export interface Manifest {
+  version: 1;
+  id: string;
+  for: number;
+  kind: "file" | "folder";
+  root: string;
+  created: string;
+  entries: ManifestEntry[];
+  /** Paths that did not exist when the snapshot was taken (a new file about to be written). */
+  absent: string[];
+}
+
+/** What goes into the record. */
+export interface SnapshotRecord {
+  for: number;
+  id: string | null;
+  kind: "file" | "folder";
+  root: string;
+  /** For file snapshots: the file's name inside root. */
+  file?: string;
+  files: number;
+  bytes: number;
+  manifestHash: string | null;
+  skipped?: string;
+}
+
+export function snapshotDir(): string {
+  return process.env.URD_SNAPSHOTS ?? path.join(userHome(), ".urd", "snapshots");
+}
+
+const CLONE = fs.constants.COPYFILE_FICLONE;
+
+function sha256File(file: string): string {
+  return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+}
+
+export function sha256(data: string | Buffer): string {
+  return crypto.createHash("sha256").update(data).digest("hex");
+}
+
+/** The folder to snapshot for a command run in `cwd`: its git repository, or the folder itself. */
+export function projectRoot(cwd: string): string {
+  let d = path.resolve(cwd);
+  for (let i = 0; i < 40; i++) {
+    if (fs.existsSync(path.join(d, ".git"))) return d;
+    const parent = path.dirname(d);
+    if (parent === d) break;
+    d = parent;
+  }
+  return path.resolve(cwd);
+}
+
+function tooBroad(root: string): string | null {
+  const r = path.resolve(root);
+  const home = path.resolve(userHome());
+  if (r === "/" || r === home || r === path.dirname(home)) return `won't snapshot ${r}: too broad`;
+  return null;
+}
+
+class Abort extends Error {}
+
+function newId(forSeq: number): string {
+  return `${new Date().toISOString().replace(/[:.]/g, "-")}-${forSeq}-${crypto.randomBytes(3).toString("hex")}`;
+}
+
+/** Take the snapshot a request asks for. Never throws: failures come back as `skipped`. */
+export function takeSnapshot(req: SnapshotRequest): SnapshotRecord {
+  const base = { for: req.for, kind: req.kind };
+  try {
+    prune(req.settings.keepDays);
+  } catch {
+    // pruning is best effort
+  }
+  try {
+    return req.kind === "file" ? fileSnapshot(req) : folderSnapshot(req);
+  } catch (e) {
+    return { ...base, id: null, root: req.target, files: 0, bytes: 0, manifestHash: null, skipped: (e as Error).message };
+  }
+}
+
+function writeManifest(dir: string, manifest: Manifest): string {
+  const text = JSON.stringify(manifest);
+  fs.writeFileSync(path.join(dir, "manifest.json"), text, { mode: 0o600 });
+  return sha256(text);
+}
+
+function fileSnapshot(req: SnapshotRequest): SnapshotRecord {
+  const file = path.resolve(req.target);
+  const root = path.dirname(file);
+  const name = path.basename(file);
+  const id = newId(req.for);
+  const dir = path.join(snapshotDir(), id);
+  fs.mkdirSync(path.join(dir, "data"), { recursive: true, mode: 0o700 });
+  const manifest: Manifest = { version: 1, id, for: req.for, kind: "file", root, created: new Date().toISOString(), entries: [], absent: [] };
+  let bytes = 0;
+  let st: fs.Stats | null = null;
+  try {
+    st = fs.lstatSync(file);
+  } catch {
+    st = null;
+  }
+  if (!st) {
+    manifest.absent.push(name);
+  } else if (st.isFile()) {
+    if (st.size > 200 * 1024 * 1024) throw new Error("file is over 200 MB, not saved");
+    fs.copyFileSync(file, path.join(dir, "data", name), CLONE);
+    manifest.entries.push({ path: name, type: "file", size: st.size, mode: st.mode & 0o7777, sha256: sha256File(file) });
+    bytes = st.size;
+  } else if (st.isSymbolicLink()) {
+    manifest.entries.push({ path: name, type: "symlink", link: fs.readlinkSync(file) });
+  } else {
+    throw new Error("not a regular file");
+  }
+  const manifestHash = writeManifest(dir, manifest);
+  return { for: req.for, id, kind: "file", root, file: name, files: manifest.entries.length, bytes, manifestHash };
+}
+
+function folderSnapshot(req: SnapshotRequest): SnapshotRecord {
+  const root = projectRoot(req.target);
+  const broad = tooBroad(root);
+  if (broad) throw new Error(broad);
+  const id = newId(req.for);
+  const dir = path.join(snapshotDir(), id);
+  const data = path.join(dir, "data");
+  fs.mkdirSync(data, { recursive: true, mode: 0o700 });
+  const manifest: Manifest = { version: 1, id, for: req.for, kind: "folder", root, created: new Date().toISOString(), entries: [], absent: [] };
+  const exclude = new Set(req.settings.exclude);
+  const started = Date.now();
+  let bytes = 0;
+
+  const walk = (rel: string) => {
+    const abs = path.join(root, rel);
+    let names: string[];
+    try {
+      names = fs.readdirSync(abs);
+    } catch {
+      return; // unreadable folder: skip
+    }
+    for (const name of names) {
+      if (exclude.has(name)) continue;
+      const relPath = rel ? path.join(rel, name) : name;
+      const src = path.join(root, relPath);
+      let st: fs.Stats;
+      try {
+        st = fs.lstatSync(src);
+      } catch {
+        continue;
+      }
+      if (Date.now() - started > req.settings.timeBudgetMs) throw new Abort("folder snapshot took too long");
+      if (st.isDirectory()) {
+        fs.mkdirSync(path.join(data, relPath), { recursive: true });
+        walk(relPath);
+      } else if (st.isFile()) {
+        bytes += st.size;
+        if (bytes > req.settings.maxBytes) throw new Abort(`folder is over ${Math.round(req.settings.maxBytes / 1048576)} MB`);
+        if (manifest.entries.length >= req.settings.maxFiles) throw new Abort(`folder has over ${req.settings.maxFiles} files`);
+        try {
+          fs.copyFileSync(src, path.join(data, relPath), CLONE);
+        } catch {
+          continue; // unreadable file: skip it
+        }
+        manifest.entries.push({ path: relPath, type: "file", size: st.size, mode: st.mode & 0o7777 });
+      } else if (st.isSymbolicLink()) {
+        manifest.entries.push({ path: relPath, type: "symlink", link: fs.readlinkSync(src) });
+      }
+    }
+  };
+
+  try {
+    walk("");
+  } catch (e) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    throw e;
+  }
+  const manifestHash = writeManifest(dir, manifest);
+  return { for: req.for, id, kind: "folder", root, files: manifest.entries.length, bytes, manifestHash };
+}
+
+export function loadManifest(id: string): { manifest: Manifest; hash: string; dataDir: string } {
+  if (!/^[\w.-]+$/.test(id)) throw new Error(`invalid snapshot id: ${id}`);
+  const dir = path.join(snapshotDir(), id);
+  const text = fs.readFileSync(path.join(dir, "manifest.json"), "utf8");
+  return { manifest: JSON.parse(text) as Manifest, hash: sha256(text), dataDir: path.join(dir, "data") };
+}
+
+/** Remove snapshots older than `keepDays`. */
+export function prune(keepDays: number): number {
+  const dir = snapshotDir();
+  if (!fs.existsSync(dir)) return 0;
+  const cutoff = Date.now() - keepDays * 86_400_000;
+  let removed = 0;
+  for (const name of fs.readdirSync(dir)) {
+    const full = path.join(dir, name);
+    try {
+      if (fs.statSync(full).mtimeMs < cutoff) {
+        fs.rmSync(full, { recursive: true, force: true });
+        removed++;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return removed;
+}
+
+// ---------------------------------------------------------------------------
+// Restoring
+// ---------------------------------------------------------------------------
+
+export interface RestorePlan {
+  root: string;
+  restore: string[];
+  recreate: string[];
+  remove: string[];
+  /** Files that appeared after the snapshot. Left alone unless `exact`. */
+  newer: string[];
+  unchanged: number;
+  /** Snapshot copies that no longer match their manifest. */
+  damaged: string[];
+}
+
+function sameContent(a: string, b: string, expectedSize?: number): boolean {
+  try {
+    const sa = fs.statSync(a);
+    const sb = fs.statSync(b);
+    if (sa.size !== sb.size) return false;
+    if (expectedSize !== undefined && sa.size !== expectedSize) return false;
+    return sha256File(a) === sha256File(b);
+  } catch {
+    return false;
+  }
+}
+
+export function planRestore(manifest: Manifest, dataDir: string, exclude: string[] = DEFAULT_SNAPSHOT_SETTINGS.exclude): RestorePlan {
+  const plan: RestorePlan = { root: manifest.root, restore: [], recreate: [], remove: [], newer: [], unchanged: 0, damaged: [] };
+  const known = new Set<string>();
+  for (const e of manifest.entries) {
+    known.add(e.path);
+    const current = path.join(manifest.root, e.path);
+    const saved = path.join(dataDir, e.path);
+    if (e.type === "file") {
+      let savedStat: fs.Stats | null = null;
+      try {
+        savedStat = fs.statSync(saved);
+      } catch {
+        savedStat = null;
+      }
+      if (!savedStat || savedStat.size !== e.size || (e.sha256 && sha256File(saved) !== e.sha256)) {
+        plan.damaged.push(e.path);
+        continue;
+      }
+      if (!fs.existsSync(current)) plan.recreate.push(e.path);
+      else if (sameContent(current, saved, e.size)) plan.unchanged++;
+      else plan.restore.push(e.path);
+    } else {
+      let link: string | null = null;
+      try {
+        link = fs.readlinkSync(current);
+      } catch {
+        link = null;
+      }
+      if (link === null) plan.recreate.push(e.path);
+      else if (link === e.link) plan.unchanged++;
+      else plan.restore.push(e.path);
+    }
+  }
+  for (const a of manifest.absent) {
+    if (fs.existsSync(path.join(manifest.root, a))) plan.remove.push(a);
+  }
+  if (manifest.kind === "folder") {
+    const skip = new Set(exclude);
+    const walk = (rel: string) => {
+      let names: string[];
+      try {
+        names = fs.readdirSync(path.join(manifest.root, rel));
+      } catch {
+        return;
+      }
+      for (const name of names) {
+        if (skip.has(name)) continue;
+        const relPath = rel ? path.join(rel, name) : name;
+        let st: fs.Stats;
+        try {
+          st = fs.lstatSync(path.join(manifest.root, relPath));
+        } catch {
+          continue;
+        }
+        if (st.isDirectory()) walk(relPath);
+        else if (!known.has(relPath)) plan.newer.push(relPath);
+      }
+    };
+    walk("");
+  }
+  return plan;
+}
+
+/** The paths a restore will touch, for taking a backup before undoing. */
+export function touchedPaths(plan: RestorePlan, exact: boolean): string[] {
+  return [...plan.restore, ...plan.recreate, ...plan.remove, ...(exact ? plan.newer : [])];
+}
+
+export function executeRestore(manifest: Manifest, dataDir: string, plan: RestorePlan, exact: boolean): void {
+  if (plan.damaged.length > 0) throw new Error(`the snapshot is damaged (${plan.damaged.length} files don't match), so nothing was restored`);
+  const byPath = new Map(manifest.entries.map((e) => [e.path, e]));
+  for (const rel of [...plan.restore, ...plan.recreate]) {
+    const e = byPath.get(rel)!;
+    const dest = path.join(manifest.root, rel);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    if (e.type === "symlink") {
+      fs.rmSync(dest, { force: true });
+      fs.symlinkSync(e.link!, dest);
+      continue;
+    }
+    // If something else (a folder, a link) now sits there, move it aside rather than lose it.
+    try {
+      const st = fs.lstatSync(dest);
+      if (!st.isFile()) fs.renameSync(dest, `${dest}.urd-moved-${Date.now()}`);
+    } catch {
+      // nothing there
+    }
+    const tmp = `${dest}.urd-restore-${process.pid}`;
+    fs.copyFileSync(path.join(dataDir, rel), tmp, CLONE);
+    if (e.mode !== undefined) fs.chmodSync(tmp, e.mode);
+    fs.renameSync(tmp, dest);
+  }
+  for (const rel of [...plan.remove, ...(exact ? plan.newer : [])]) {
+    fs.rmSync(path.join(manifest.root, rel), { force: true });
+  }
+}
+
+/** Snapshot a set of paths under one root before an undo, so the undo can be undone. */
+export function backupPaths(root: string, rels: string[], forSeq: number): SnapshotRecord {
+  const id = newId(forSeq);
+  const dir = path.join(snapshotDir(), id);
+  const data = path.join(dir, "data");
+  fs.mkdirSync(data, { recursive: true, mode: 0o700 });
+  const manifest: Manifest = { version: 1, id, for: forSeq, kind: "file", root, created: new Date().toISOString(), entries: [], absent: [] };
+  let bytes = 0;
+  for (const rel of rels) {
+    const src = path.join(root, rel);
+    let st: fs.Stats | null;
+    try {
+      st = fs.lstatSync(src);
+    } catch {
+      st = null;
+    }
+    if (!st) {
+      manifest.absent.push(rel);
+    } else if (st.isFile()) {
+      fs.mkdirSync(path.dirname(path.join(data, rel)), { recursive: true });
+      fs.copyFileSync(src, path.join(data, rel), CLONE);
+      manifest.entries.push({ path: rel, type: "file", size: st.size, mode: st.mode & 0o7777, sha256: sha256File(src) });
+      bytes += st.size;
+    } else if (st.isSymbolicLink()) {
+      manifest.entries.push({ path: rel, type: "symlink", link: fs.readlinkSync(src) });
+    }
+  }
+  const manifestHash = writeManifest(dir, manifest);
+  return { for: forSeq, id, kind: "file", root, files: manifest.entries.length, bytes, manifestHash };
+}

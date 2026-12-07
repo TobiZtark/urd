@@ -1,0 +1,1295 @@
+#!/usr/bin/env -S node --no-warnings
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+import { DEFAULT_POLICY_YAML } from "./defaultPolicy.js";
+import { commandHandler, hookStatus, httpHandler, installHook, installManagedHook, uninstallHook } from "./hookConfig.js";
+import { describe, endpointFrom, request } from "./client.js";
+import type { LedgerEntry, VerifyResult } from "./ledger.js";
+import { Ledger } from "./ledger.js";
+import { DEFAULT_PORT, ledgerPath, policyPath, urdHome, userHome } from "./paths.js";
+import { evaluate, loadPolicy } from "./policy.js";
+import { agentsAsRoot, findUnconnected, listProcesses, runHint } from "./agents.js";
+import { antigravityHookStatus, antigravityHooksPath, installAntigravityHooks, uninstallAntigravityHooks } from "./antigravity.js";
+import { runMain, shellMain, writeShims } from "./urdShell.js";
+import { lockFiles, lockStatus, secretsIn, unlockFiles } from "./lock.js";
+import { controlTokenPath, snapshotSummary, startDaemon, VERSION } from "./server.js";
+import { loadE2EKey, readRelayConfig, relayConfigPath, e2eKeyPath, relayFetch, writeRelayConfig } from "./phoneLink.js";
+import { verificationCode } from "./urd-crypto.js";
+import { projectFacts } from "./publishCheck.js";
+import { prepareUndo, runUndo } from "./undo.js";
+import { runMcpProxy, wrapMcpConfig } from "./mcpProxy.js";
+import { BAIT_NAME, plantBait, readAdvisorConfig } from "./advisor.js";
+import { CURSOR_PERMISSION_EVENTS, cursorHookStatus, cursorManagedPath, cursorUserPath, installCursorHooks, uninstallCursorHooks } from "./cursor.js";
+import os from "node:os";
+import QRCode from "qrcode";
+import { collectSessionFacts } from "./session.js";
+import {
+  backupPaths,
+  executeRestore,
+  loadManifest,
+  planRestore,
+  takeSnapshot,
+  touchedPaths,
+  type SnapshotRecord,
+  type SnapshotRequest,
+} from "./snapshot.js";
+import readline from "node:readline/promises";
+
+const HELP = `Urd ${VERSION}: a local control layer for AI coding agents
+
+Usage:
+  sudo urd install              Install Urd as its own system user and connect your agents
+  urd report                    Write a file with what's needed to look into a problem (read it before sending)
+  urd init                      Write the default policy to ${policyPath()}
+  urd daemon [--port N | --socket PATH]
+                                Run the checker (normally started by launchd or systemd)
+  urd install-hook [--port N]   Connect Claude Code to Urd (edits ~/.claude/settings.json)
+  urd install-hook --command "CMD" [--managed]
+                                Connect using a hook command, e.g. "urd hook --socket PATH".
+                                --managed writes a root-owned Claude Code managed setting (needs sudo)
+  urd hook [--socket PATH]      Used by Claude Code: checks one tool call read from stdin
+  urd uninstall-hook            Disconnect Claude Code from Urd
+  urd install-hook --cursor [--managed] [--command "CMD"]
+                                Connect Cursor (--managed: its system-wide hooks file, needs sudo)
+  urd uninstall-hook --cursor [--managed]
+  urd check <tool> <value>      Test the policy, e.g.  urd check Bash "rm -rf build"
+                                                       urd check Write ./.env
+  urd log [-n N] [--all]        Show the latest N entries (--all also lists the "ran" notes)
+  urd snapshots [-n N]          List the snapshots Urd has taken
+  urd undo <entry> [--dry-run] [--exact] [--yes]
+                                Put files back as they were before entry <entry> ran
+  urd verify                    Check that the record hasn't been altered
+  urd dashboard [--no-open]     Open a live view of what your agents did, in your browser
+  urd bait add [FOLDER]         Plant decoy credentials; any agent touching them sets off an alarm
+  urd digest [--send]           What your agents did in the last 24 hours, in plain words
+  urd advisor [--key-file F] [--hour H] [--off]
+                                Daily digest settings (needs sudo); with an API key, Claude writes it
+  urd run [--name N] AGENT ...  Start an agent that has no hooks (Codex, Aider, Gemini CLI…)
+                                with Urd's checked shell: its commands are checked and recorded
+  urd agents                    List agents that are running without Urd checking them
+  urd mcp --name NAME -- CMD... Run an MCP server behind Urd: every tool call is checked first
+  urd mcp wrap FILE             Put Urd in front of every local server in an MCP config file
+  urd pair --relay URL          Pair your phone (needs sudo). Shows a QR code to scan
+  urd unpair [--all]            Remove paired phones (needs sudo)
+  urd away | here | auto        Send approvals to your phone, keep them in the terminal,
+                                or switch automatically when you stop typing (default)
+  urd freeze                    Stop all agents now
+  sudo urd lock [FOLDER|FILE]   Lock secrets files so nothing can delete or change them (--list shows locks)
+  sudo urd unlock FILE|FOLDER|--all
+  urd stop --agent NAME | --project DIR | --session ID --agent NAME
+                                Stop just one agent, project or session
+  urd resume [--id ID]          Let agents run again: all, or one stop (needs sudo)
+  urd status                    Show the mode, paired phones and whether agents are stopped
+  urd relay [--port N] [--data DIR] [--public-url URL] [--contact mailto:you@example.com]
+                                Run the relay server (you normally deploy this, see fly.toml)
+  urd doctor                    Check that everything is set up and safe
+`;
+
+/** Your home folder, also when running under sudo. */
+function sudoUserHome(): string {
+  const u = process.env.SUDO_USER;
+  if (process.env.URD_USER_HOME || !u) return userHome();
+  try {
+    if (process.platform === "darwin") return execFileSync("dscl", [".", "-read", `/Users/${u}`, "NFSHomeDirectory"], { encoding: "utf8" }).split(/\s+/)[1]!;
+    return execFileSync("getent", ["passwd", u], { encoding: "utf8" }).split(":")[5]!;
+  } catch {
+    return userHome();
+  }
+}
+
+/** Record a root action in Urd's record (best effort: the action is done either way). */
+async function noteToDaemon(args: string[], summary: string, detail: Record<string, unknown>): Promise<void> {
+  try {
+    const token = fs.readFileSync(controlTokenPath(urdHome()), "utf8").trim();
+    await request(endpointFrom(args), "POST", "/note", JSON.stringify({ token, summary, detail }), 3000);
+  } catch {
+    // Urd isn't running or this isn't an installed Urd: nothing to record in
+  }
+}
+
+/** The hook command for this install: the installed urd and its socket, or this copy and its port. */
+function defaultHookCommand(args: string[]): string {
+  const bin = path.resolve(path.dirname(process.argv[1] ?? ""), "..", "..", "bin", "urd");
+  const socket = flag(args, "--socket") ?? process.env.URD_SOCKET;
+  if (socket && fs.existsSync(bin)) return `${bin} hook --socket ${socket}`;
+  return `${process.execPath} --no-warnings ${process.argv[1]} hook --port ${port(args)}`;
+}
+
+function flag(args: string[], name: string): string | undefined {
+  const i = args.indexOf(name);
+  return i >= 0 ? args[i + 1] : undefined;
+}
+
+function port(args: string[]): number {
+  const raw = flag(args, "--port") ?? process.env.URD_PORT;
+  const n = raw ? Number(raw) : DEFAULT_PORT;
+  if (!Number.isInteger(n) || n < 1 || n > 65535) throw new Error(`Invalid port: ${raw}`);
+  return n;
+}
+
+const DECISION_LABEL: Record<string, string> = { pass: "ALLOW", ask: "ASK", deny: "BLOCK", ran: "RAN", recorded: "NOTE" };
+
+async function main(argv: string[]): Promise<number> {
+  const [cmd, ...args] = argv;
+  switch (cmd) {
+    case "init": {
+      const file = policyPath();
+      if (fs.existsSync(file) && !args.includes("--force")) {
+        console.log(`A policy already exists at ${file}. Use --force to replace it.`);
+        return 1;
+      }
+      fs.mkdirSync(urdHome(), { recursive: true, mode: 0o700 });
+      fs.writeFileSync(file, DEFAULT_POLICY_YAML, { mode: 0o644 });
+      console.log(`Wrote the default policy to ${file}`);
+      return 0;
+    }
+
+    case "daemon": {
+      const socket = flag(args, "--socket") ?? process.env.URD_SOCKET;
+      const d = await startDaemon({ host: "127.0.0.1", port: port(args), socket, ledgerFile: ledgerPath() });
+      const stop = () => d.close().then(() => process.exit(0));
+      process.on("SIGINT", stop);
+      process.on("SIGTERM", stop);
+      return new Promise(() => {}); // run until stopped
+    }
+
+    case "install-hook": {
+      const command = flag(args, "--command");
+      if (args.includes("--antigravity")) {
+        const r = installAntigravityHooks(command ?? defaultHookCommand(args));
+        console.log(`Antigravity now checks commands, file reads, edits and MCP calls with Urd: ${r.file}`);
+        return 0;
+      }
+      if (args.includes("--cursor")) {
+        const managed = args.includes("--managed");
+        const cmd = command ?? `${process.execPath} --no-warnings ${process.argv[1]} hook --port ${port(args)}`;
+        const r = installCursorHooks(cmd, managed ? cursorManagedPath() : cursorUserPath(), managed);
+        console.log(`Cursor now checks shell commands, file reads, edits and MCP calls with Urd: ${r.file}`);
+        console.log(managed ? "It's Cursor's system-wide hooks file, so agents running as you can't remove it." : "If Urd isn't running, Cursor blocks those actions.");
+        console.log("Restart Cursor to load the hooks.");
+        return 0;
+      }
+      if (args.includes("--managed")) {
+        if (!command) throw new Error("--managed needs --command");
+        const r = installManagedHook(commandHandler(command));
+        console.log(`Installed Urd's hook as a managed setting: ${r.file}`);
+        console.log("Agents running as you can't remove it, and it applies to every Claude Code session on this machine.");
+        return 0;
+      }
+      if (command) {
+        const r = installHook(commandHandler(command));
+        console.log(`Claude Code now checks every tool call with: ${command}`);
+        console.log(`Updated ${r.file}${r.backup ? ` (backup: ${r.backup})` : ""}`);
+        return 0;
+      }
+      const p = port(args);
+      const r = installHook(httpHandler(p));
+      console.log(`Claude Code now checks every tool call with Urd on port ${p}.`);
+      console.log(`Updated ${r.file}${r.backup ? ` (backup: ${r.backup})` : ""}`);
+      console.log(`If Urd isn't running, Claude Code will block tool calls. Start it with: urd daemon`);
+      console.log(`Blocking on failure needs Claude Code 2.1.295 or later.`);
+      return 0;
+    }
+
+    case "hook":
+      return hookCommand(args);
+
+    case "uninstall-hook": {
+      if (args.includes("--antigravity")) {
+        const f = antigravityHooksPath();
+        console.log(uninstallAntigravityHooks(f) ? `Removed Urd's hooks from ${f}` : `Urd's hooks were not in ${f}`);
+        return 0;
+      }
+      if (args.includes("--cursor")) {
+        const file = args.includes("--managed") ? cursorManagedPath() : cursorUserPath();
+        console.log(uninstallCursorHooks(file) ? `Removed Urd's hooks from ${file}` : `Urd's hooks were not in ${file}`);
+        return 0;
+      }
+      const r = uninstallHook();
+      console.log(r.removed ? `Removed Urd's hook from ${r.file}${r.backup ? ` (backup: ${r.backup})` : ""}` : "Urd's hook was not installed.");
+      return 0;
+    }
+
+    case "check": {
+      const [tool, value] = args;
+      if (!tool || value === undefined) {
+        console.error('Usage: urd check <tool> <value>   e.g. urd check Bash "git push --force"');
+        return 2;
+      }
+      const input = tool === "Bash" ? { command: value } : { file_path: value };
+      const v = evaluate({ tool_name: tool, tool_input: input, cwd: process.cwd() }, loadPolicy());
+      console.log(`${DECISION_LABEL[v.decision]} (${v.tier} risk): ${v.summary}`);
+      for (const m of v.matches) console.log(`  - [${m.tier}] ${m.ruleId}: ${m.reason}`);
+      return v.decision === "deny" ? 1 : 0;
+    }
+
+    case "log": {
+      const n = Number(flag(args, "-n") ?? 20);
+      const all = args.includes("--all");
+      const rows = await fromDaemonOrFile<LedgerEntry[]>(
+        args,
+        `/log?n=${all ? n : n * 3}`,
+        (j) => (j as { entries: LedgerEntry[] }).entries,
+        (l) => l.recent(all ? n : n * 3),
+      );
+      // Results of tool calls are shown as a mark on the call itself, unless --all.
+      const ranIds = new Set<string>();
+      for (const r of rows) {
+        const input = JSON.parse(r.input) as Record<string, unknown>;
+        if (r.decision === "ran" && typeof input._tool_use_id === "string") ranIds.add(input._tool_use_id);
+      }
+      const shown = (all ? rows : rows.filter((r) => r.decision !== "ran")).slice(-n);
+      if (shown.length === 0) console.log("The record is empty.");
+      else {
+        const hidden = all ? 0 : rows.filter((r) => r.decision === "ran" && r.seq >= shown[0]!.seq).length;
+        console.log(
+          `Entries #${shown[0]!.seq} to #${shown[shown.length - 1]!.seq}` +
+            (hidden ? `, without ${hidden} "ran" note(s), shown as (ran) on each call; --all shows them` : "") +
+            `. More: -n ${n * 5}\n`,
+        );
+      }
+      for (const r of shown) {
+        const input = JSON.parse(r.input) as Record<string, unknown>;
+        const what = (input.command ?? input.file_path ?? input.notebook_path ?? input.path ?? input.skill ?? input.url ?? input.pattern ??
+          Object.values(input).find((v) => typeof v === "string") ?? "") as string;
+        const label = DECISION_LABEL[r.decision] ?? r.decision;
+        const ran = typeof input._tool_use_id === "string" && ranIds.has(input._tool_use_id) && r.decision !== "ran" ? " (ran)" : "";
+        const isEvent = ["Snapshot", "SessionStart", "Undo", "Approval", "Freeze", "Resume", "Pairing", "Mode"].includes(r.tool);
+        const detail = isEvent ? r.summary : `${String(what).slice(0, 80)}${ran}`;
+        console.log(`#${r.seq} ${r.ts} ${label.padEnd(5)} ${r.tier.padEnd(8)} ${r.tool} ${detail}`);
+        if (r.tier !== "low" && !isEvent) console.log(`      ${r.summary}`);
+      }
+      return 0;
+    }
+
+    case "snapshots": {
+      const n = Number(flag(args, "-n") ?? 20);
+      const rows = await fromDaemonOrFile<LedgerEntry[]>(
+        args,
+        `/snapshots?n=${n}`,
+        (j) => (j as { entries: LedgerEntry[] }).entries,
+        (l) => l.snapshots(n),
+      );
+      if (rows.length === 0) console.log("No snapshots yet.");
+      for (const r of rows) {
+        const rec = JSON.parse(r.input) as SnapshotRecord;
+        console.log(`for #${rec.for}  ${r.ts}  ${r.summary}`);
+      }
+      if (rows.length > 0) console.log("\nTo put files back: urd undo <entry number>   (add --dry-run to see what would change)");
+      return 0;
+    }
+
+    case "undo":
+      return undoCommand(args);
+
+    case "verify": {
+      const v = await fromDaemonOrFile<VerifyResult>(args, "/verify", (j) => j as VerifyResult, (l) => l.verify());
+      if (v.ok) {
+        console.log(`The record is intact: ${v.count} entries, latest hash ${v.head.slice(0, 16)}…`);
+        if (v.signed > 0) console.log(`${v.signed} entries carry a valid signature from Urd's key ${v.keyId}.`);
+        if (v.unsigned > 0) console.log(`${v.unsigned} older entries were written before signing was added.`);
+        return 0;
+      }
+      if (!v.ok) {
+        console.log(`The record has been altered:`);
+        for (const p of v.problems) console.log(`  - ${p}`);
+      } else {
+        console.log(`The record is intact: ${v.count} entries, latest hash ${v.head.slice(0, 16)}…`);
+        if (v.signed > 0) console.log(`${v.signed} entries carry a valid signature from Urd's key ${v.keyId}.`);
+        if (v.unsigned > 0) console.log(`${v.unsigned} older entries were written before signing was added.`);
+      }
+      // Compare with the copy of the latest fingerprint kept on the relay: catches a record cut short.
+      let anchorOk = true;
+      try {
+        const r = await request(endpointFrom(args), "GET", "/anchor-check", undefined, 20_000);
+        const a = r.json as { configured?: boolean; anchor?: { seq: number; created: string } | null; matches?: boolean; problem?: string; error?: string };
+        if (a.configured) {
+          if (a.error) console.log(`Couldn't compare with the relay's copy: ${a.error}`);
+          else if (!a.anchor) console.log("The relay has no copy of your record's fingerprint yet.");
+          else if (a.matches) console.log(`Matches the fingerprint of entry #${a.anchor.seq} kept on the relay (${a.anchor.created}).`);
+          else {
+            anchorOk = false;
+            console.log(`Does NOT match the relay's copy: ${a.problem}`);
+          }
+        }
+      } catch {
+        // daemon not running; the local check above still stands
+      }
+      return v.ok && anchorOk ? 0 : 1;
+    }
+
+    case "relay": {
+      // Ratatoskr, the relay between computers and phones. Normally run on a server (see fly.toml).
+      const { startRelay } = await import("./relay.js");
+      const r = await startRelay({
+        host: flag(args, "--host") ?? process.env.HOST ?? "0.0.0.0",
+        port: Number(flag(args, "--port") ?? process.env.PORT ?? 8080),
+        dataDir: flag(args, "--data") ?? process.env.URD_RELAY_DATA ?? "./relay-data",
+        publicUrl: flag(args, "--public-url") ?? process.env.URD_RELAY_URL,
+        contact: flag(args, "--contact") ?? process.env.URD_RELAY_CONTACT,
+      });
+      const stop = () => r.close().then(() => process.exit(0));
+      process.on("SIGINT", stop);
+      process.on("SIGTERM", stop);
+      return new Promise(() => {});
+    }
+
+    case "dashboard": {
+      const { startDashboard } = await import("./dashboard.js");
+      const d = await startDashboard(endpointFrom(args), Number(flag(args, "--port") ?? 0));
+      console.log(`Urd's dashboard: ${d.url}`);
+      console.log("Only this computer can open it, and only with this address. Press Ctrl+C to stop it.");
+      if (!args.includes("--no-open")) {
+        const opener = process.platform === "darwin" ? "open" : "xdg-open";
+        try {
+          (await import("node:child_process")).spawn(opener, [d.url], { stdio: "ignore", detached: true }).unref();
+        } catch {
+          // no browser opener; the address is printed above
+        }
+      }
+      const stop = () => d.close().then(() => process.exit(0));
+      process.on("SIGINT", stop);
+      process.on("SIGTERM", stop);
+      return new Promise(() => {});
+    }
+
+    case "report": {
+      // For beta testers: what's needed to look into a problem, in a file you read before sending.
+      const lines: string[] = [];
+      const say = (l = "") => lines.push(l);
+      const run = (c: string, a: string[]) => {
+        try {
+          return execFileSync(c, a, { encoding: "utf8", timeout: 20_000, stdio: ["ignore", "pipe", "pipe"] }).trim();
+        } catch (e) {
+          return String((e as { stdout?: string }).stdout ?? "").trim() || `(failed: ${(e as Error).message.split("\n")[0]})`;
+        }
+      };
+      say(`Urd report, ${new Date().toISOString()}`);
+      say("Read this before sending it: it lists recent actions with file paths and project names. Commands' secrets are already masked.");
+      say();
+      say(`Urd ${VERSION}, Node ${process.version}, ${os.type()} ${os.release()} (${process.arch})`);
+      say(`Claude Code: ${run("claude", ["--version"]).split("\n")[0]}`);
+      say(`Antigravity CLI: ${run("agy", ["--version"]).split("\n")[0]}`);
+      say();
+      say("== urd doctor");
+      say(run(process.execPath, ["--no-warnings", process.argv[1]!, "doctor", ...args]));
+      say();
+      const ep = endpointFrom(args);
+      try {
+        const st = (await request(ep, "GET", "/status", undefined, 3000)).json as Record<string, unknown>;
+        say("== Status");
+        say(`mode ${st.mode}, ${st.frozen ? "all agents stopped" : "running"}, ${(st.stops as unknown[] | undefined)?.length ?? 0} stop(s), ${(st.phones as unknown[] | undefined)?.length ?? 0} phone(s), ${(st.allowances as unknown[] | undefined)?.length ?? 0} always-allow rule(s)`);
+        for (const u of (st.unconnected as Array<{ label: string }> | undefined) ?? []) say(`unchecked agent running: ${u.label}`);
+        for (const u of (st.asRoot as Array<{ label: string }> | undefined) ?? []) say(`agent running as root: ${u.label}`);
+        say();
+        const log = (await request(ep, "GET", "/log?n=40", undefined, 3000)).json as { entries: Array<{ seq: number; ts: string; agent: string; tool: string; decision: string; tier: string; summary: string }> };
+        say("== The last 40 entries (no command lines, only Urd's summaries)");
+        for (const e of log.entries) say(`#${e.seq} ${e.ts} ${e.agent} ${e.tool} ${e.decision} ${e.tier} ${e.summary}`);
+      } catch (e) {
+        say(`Urd's daemon didn't answer: ${(e as Error).message}`);
+      }
+      say();
+      try {
+        const pol = loadPolicy();
+        say("== Policy");
+        say(`${pol.rules.length} custom rule(s): ${pol.rules.map((r) => r.id).join(", ") || "none"}; ${Object.keys(pol.detectorTiers).length} detector tiers set`);
+      } catch (e) {
+        say(`The policy doesn't load: ${(e as Error).message}`);
+      }
+      const stamp = new Date().toISOString().replace(/[:T]/g, "-").slice(0, 16);
+      const out = path.resolve(`urd-report-${stamp}.txt`);
+      fs.writeFileSync(out, lines.join("\n") + "\n", { mode: 0o600 });
+      console.log(`Wrote ${out}\nRead it before you send it: it lists recent actions with file paths and project names.`);
+      return 0;
+    }
+
+    case "install": {
+      // The install script for this system, from wherever Urd was installed (npm, Homebrew, a folder).
+      const script = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts", process.platform === "darwin" ? "install-macos.sh" : "install-linux.sh");
+      if (process.platform !== "darwin" && process.platform !== "linux") {
+        console.error("Urd installs on macOS and Linux.");
+        return 1;
+      }
+      if (process.getuid?.() !== 0 || !process.env.SUDO_USER) {
+        console.error("Run it with sudo from your own account: sudo urd install");
+        return 1;
+      }
+      const r = spawnSync("bash", [script], { stdio: "inherit", env: process.env });
+      return r.status ?? 1;
+    }
+
+    case "lock":
+    case "unlock": {
+      // Kept by the operating system, so it holds against every program; only root can change it.
+      if (process.getuid?.() !== 0) {
+        console.error(`Locking and unlocking files needs root, so an agent can't undo a lock. Run: sudo urd ${cmd} ${args.join(" ")}`.trim());
+        return 1;
+      }
+      const listFile = path.join(path.dirname(policyPath()), "locks.json");
+      const targets = args.filter((a) => !a.startsWith("-"));
+      if (cmd === "unlock") {
+        const target = args.includes("--all") ? "all" : targets[0];
+        if (!target) {
+          console.error("Usage: sudo urd unlock FILE | FOLDER | --all");
+          return 2;
+        }
+        const r = unlockFiles(target, listFile);
+        for (const f of r.unlocked) console.log(`Unlocked ${f}`);
+        for (const f of r.failed) console.error(`Couldn't unlock ${f.path}: ${f.error}`);
+        if (!r.unlocked.length && !r.failed.length) console.log("Nothing locked there.");
+        await noteToDaemon(args, `${r.unlocked.length} file(s) unlocked with sudo`, { unlocked: r.unlocked });
+        return r.failed.length ? 1 : 0;
+      }
+      if (args.includes("--list")) {
+        const st = lockStatus(listFile);
+        if (!st.length) console.log("No files are locked. Lock a project's secrets files with: sudo urd lock FOLDER");
+        for (const x of st) console.log(`${x.missing ? "gone  " : x.holds ? "locked" : "OPEN  "}  ${x.path}`);
+        return 0;
+      }
+      const policy = loadPolicy();
+      const home = sudoUserHome();
+      const files = (targets.length ? targets : [process.cwd()]).flatMap((t) => secretsIn(t, policy.secretPaths, policy.notSecretPaths, home));
+      if (!files.length) {
+        console.log("No secrets files found there (by your policy's secrets list). To lock a particular file, name it: sudo urd lock path/to/file");
+        return 0;
+      }
+      const r = lockFiles([...new Set(files)], listFile);
+      for (const f of r.locked) console.log(`Locked ${f}`);
+      for (const f of r.already) console.log(`Already locked ${f}`);
+      for (const f of r.failed) console.error(`Couldn't lock ${f.path}: ${f.error}`);
+      if (r.locked.length) {
+        console.log("\nNothing can delete or change these now, including agents and you, until you run: sudo urd unlock FILE (or FOLDER)");
+        console.log("They can still be read. Your apps keep working; to edit one, unlock it first.");
+      }
+      await noteToDaemon(args, `${r.locked.length} secrets file(s) locked with sudo`, { locked: r.locked });
+      return r.failed.length ? 1 : 0;
+    }
+
+    case "shell":
+      // What Urd's shims run. Every argument belongs to the shell, so the daemon comes from the environment.
+      return shellMain(args, endpointFrom([]));
+
+    case "run":
+      return runMain(args, endpointFrom([]));
+
+    case "install-shims": {
+      // Used by the install scripts: root-owned shims next to Urd, so agents can't change them.
+      const dir = args[0];
+      const command = flag(args, "--command");
+      if (!dir || !command) {
+        console.error('Usage: urd install-shims DIR --command "/usr/local/lib/urd/bin/urd"');
+        return 2;
+      }
+      writeShims(path.resolve(dir), command);
+      console.log(`Urd's shell is ready in ${dir}. Start agents without hooks with: urd run AGENT`);
+      return 0;
+    }
+
+    case "agents": {
+      // Agents running on this computer that Urd isn't checking.
+      const found = findUnconnected(listProcesses(), new Set());
+      let runsNow: number[] = [];
+      try {
+        const r = await request(endpointFrom(args), "GET", "/status", undefined, 3000);
+        runsNow = ((r.json as { runs?: Array<{ pid: number }> }).runs ?? []).map((x) => x.pid);
+      } catch {
+        // without the daemon, every agent counts as unconnected
+      }
+      const list = findUnconnected(listProcesses(), new Set(runsNow));
+      if (!found.length) console.log("No agents without hooks are running.");
+      for (const u of found) {
+        const ok = !list.some((x) => x.pid === u.pid);
+        console.log(ok ? `✓ ${u.label} (pid ${u.pid}) runs through Urd's checked shell` : `! ${u.label} (pid ${u.pid}) isn't checked by Urd. Quit it and start it with: ${runHint(u)}`);
+      }
+      return list.length ? 1 : 0;
+    }
+
+    case "mcp": {
+      if (args[0] === "wrap") {
+        const file = args[1];
+        if (!file) {
+          console.error("Usage: urd mcp wrap <config.json>   e.g. urd mcp wrap .mcp.json");
+          return 2;
+        }
+        const urdCmd = (flag(args, "--urd") ?? "urd").split(" ");
+        const r = wrapMcpConfig(path.resolve(file), urdCmd);
+        if (r.wrapped.length) console.log(`Urd now checks every tool call to: ${r.wrapped.join(", ")}\nBackup: ${r.backup}`);
+        else console.log("Nothing to change: every local server already goes through Urd.");
+        if (r.skipped.length) console.log(`Not wrapped (reached over HTTP, so Urd can't sit in front of them): ${r.skipped.join(", ")}`);
+        console.log("Restart the app that uses this file to apply it.");
+        return 0;
+      }
+      const dash = args.indexOf("--");
+      const command = dash >= 0 ? args.slice(dash + 1) : [];
+      const name = flag(args.slice(0, dash < 0 ? args.length : dash), "--name") ?? path.basename(command[0] ?? "server");
+      if (command.length === 0) {
+        console.error('Usage: urd mcp --name NAME -- <server command...>   e.g. urd mcp --name files -- npx -y @modelcontextprotocol/server-filesystem ~/code');
+        return 2;
+      }
+      return runMcpProxy({ ep: endpointFrom(args.slice(0, dash)), server: name, command });
+    }
+
+    case "bait": {
+      const ep = endpointFrom(args);
+      if (args[0] === "list") {
+        const r = (await request(ep, "GET", "/baits", undefined, 5000)).json as { baits: Array<{ path: string; created: string }> };
+        if (!r.baits.length) console.log("No decoys planted. Add one with: urd bait add [project folder]");
+        for (const b of r.baits) console.log(`${b.path}  (planted ${b.created})`);
+        return 0;
+      }
+      if (args[0] !== "add") {
+        console.error("Usage: urd bait add [folder]   Plant decoy credentials in a project (default: this folder)\n       urd bait list");
+        return 2;
+      }
+      const dir = path.resolve(args.find((a, i) => i > 0 && !a.startsWith("-")) ?? process.cwd());
+      let bait;
+      try {
+        bait = plantBait(dir);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "EEXIST") {
+          console.error(`There's already a ${BAIT_NAME} in ${dir}.`);
+          return 1;
+        }
+        throw e;
+      }
+      // Replacing a decoy planted there before needs root, so an agent can't disarm one.
+      let token: string | undefined;
+      try {
+        token = fs.readFileSync(controlTokenPath(urdHome()), "utf8").trim();
+      } catch {
+        // not root: fine for a new decoy
+      }
+      const r = await request(ep, "POST", "/bait", JSON.stringify({ ...bait, token }), 5000);
+      if (r.status === 409) {
+        fs.rmSync(bait.path, { force: true });
+        console.error(`A decoy was planted in ${dir} before. Replacing it needs root: sudo urd bait add ${dir}`);
+        return 1;
+      }
+      if (r.status !== 200) {
+        fs.rmSync(bait.path, { force: true });
+        throw new Error((r.json as { error?: string }).error ?? `Urd answered ${r.status}`);
+      }
+      console.log(`Planted decoy credentials at ${bait.path}`);
+      console.log("They look real, but no real task needs them. If any agent touches them, Urd blocks it and alerts your phone.");
+      console.log("It's kept out of git. Don't open or use it yourself, or you'll set off the alarm.");
+      return 0;
+    }
+
+    case "digest": {
+      const ep = endpointFrom(args);
+      if (args.includes("--send")) {
+        const r = (await request(ep, "POST", "/digest/send", "{}", 60_000)).json as { text: string };
+        console.log(r.text + "\n\n(Sent to your phone.)");
+        return 0;
+      }
+      const r = (await request(ep, "GET", "/digest", undefined, 60_000)).json as { text: string; by: string };
+      console.log(r.text);
+      console.log(`\n(${r.by === "claude" ? "Written by Claude from masked summaries" : "Written by Urd"}. Your phone gets this every morning; send it now with: urd digest --send)`);
+      return 0;
+    }
+
+    case "advisor": {
+      // Settings for the daily digest, kept where only Urd's own user can read them.
+      const dir = urdHome();
+      if (!needsWriteAccess(dir, "Setting up the advisor")) return 1;
+      const file = path.join(dir, "advisor.json");
+      const cfg = readAdvisorConfig(dir);
+      if (args.includes("--off")) {
+        delete cfg.apiKey;
+        console.log("The digest will be written by Urd itself; nothing is sent to the Anthropic API.");
+      }
+      const keyFile = flag(args, "--key-file");
+      if (keyFile) {
+        const key = fs.readFileSync(keyFile, "utf8").trim();
+        if (!/^sk-ant-[\w-]{20,}$/.test(key)) {
+          console.error("That file doesn't hold an Anthropic API key (it should start with sk-ant-).");
+          return 1;
+        }
+        cfg.apiKey = key;
+        console.log("API key saved (not shown). Claude will write your daily digest from masked summaries only:");
+        console.log("plain-language descriptions, outcomes and project names. Never commands, file contents or secrets.");
+        console.log(`You can now delete ${keyFile}.`);
+      }
+      const hour = flag(args, "--hour");
+      if (hour !== undefined) {
+        const h = Number(hour);
+        if (!Number.isInteger(h) || h < 0 || h > 23) throw new Error("--hour must be 0 to 23");
+        cfg.hour = h;
+      }
+      const model = flag(args, "--model");
+      if (model) cfg.model = model;
+      if (!keyFile && !args.includes("--off") && hour === undefined && !model) {
+        console.log(`Digest: every day at ${cfg.hour ?? 8}:00, written by ${cfg.apiKey ? `Claude (${cfg.model ?? "claude-haiku-5-5"})` : "Urd"}.`);
+        console.log("Options: sudo urd advisor --key-file FILE   use Claude to write it (put your API key in a file first)");
+        console.log("         sudo urd advisor --hour 7          change the time");
+        console.log("         sudo urd advisor --off             stop using the API");
+        return 0;
+      }
+      fs.writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n", { mode: 0o600 });
+      handOver(dir, [file]);
+      return 0;
+    }
+
+    case "ping": {
+      // Used by the install scripts: succeed once the daemon answers, optionally with a given version.
+      const want = flag(args, "--version");
+      try {
+        const h = (await request(endpointFrom(args), "GET", "/health", undefined, 2000)).json as { version?: string };
+        if (want && h.version !== want) return 1;
+        console.log(`Urd ${h.version} is running`);
+        return 0;
+      } catch {
+        return 1;
+      }
+    }
+
+    case "pair":
+      return pairCommand(args);
+
+    case "unpair":
+      return unpairCommand(args);
+
+    case "away":
+    case "here":
+    case "auto": {
+      // Keeping approvals in the terminal loosens things, so it needs root, like resuming.
+      let token: string | undefined;
+      if (cmd !== "away") {
+        try {
+          token = fs.readFileSync(controlTokenPath(urdHome()), "utf8").trim();
+        } catch {
+          console.error(`Keeping approvals off your phone needs root, so an agent can't do it. Run: sudo urd ${cmd}   (or change it from your phone)`);
+          return 1;
+        }
+      }
+      const r = await request(endpointFrom(args), "POST", "/mode", JSON.stringify({ mode: cmd, token }), 5000);
+      if (r.status !== 200) throw new Error((r.json as { error?: string }).error ?? `Urd answered ${r.status}`);
+      const away = (r.json as { away: boolean }).away;
+      console.log(
+        cmd === "away" ? "Away: approvals go to your phone."
+        : cmd === "here" ? "Here: approvals stay in the terminal."
+        : `Auto: approvals go to your phone after a while without a prompt from you (right now: ${away ? "phone" : "terminal"}).`,
+      );
+      return 0;
+    }
+
+    case "stop": {
+      // Stop part of the agents. Anyone can: it only makes things safer.
+      const agent = flag(args, "--agent");
+      const project = flag(args, "--project");
+      const session = flag(args, "--session");
+      const scope = session ? "session" : project ? "project" : agent ? "agent" : null;
+      if (!scope) {
+        console.error("Usage: urd stop --agent claude-code | --project FOLDER | --session ID --agent NAME\n       (urd freeze stops everything)");
+        return 2;
+      }
+      const r = await request(endpointFrom(args), "POST", "/stop", JSON.stringify({ scope, agent, session, cwd: project ? path.resolve(project) : undefined }), 5000);
+      if (r.status !== 200) throw new Error((r.json as { error?: string }).error ?? `Urd answered ${r.status}`);
+      const stop = (r.json as { stop: { id: string; label: string } }).stop;
+      console.log(`Stopped ${stop.label}. Everything else keeps working.`);
+      console.log(`Let it run again from your phone, or with: sudo urd resume --id ${stop.id}`);
+      return 0;
+    }
+
+    case "freeze": {
+      const r = await request(endpointFrom(args), "POST", "/freeze", "{}", 5000);
+      console.log((r.json as { already?: boolean }).already ? "Agents were already stopped." : "All agents are stopped, and their current tasks end. Nothing runs until: sudo urd resume");
+      return 0;
+    }
+
+    case "resume": {
+      let token: string;
+      try {
+        token = fs.readFileSync(controlTokenPath(urdHome()), "utf8").trim();
+      } catch {
+        console.error("Resuming needs root, so an agent can't resume itself. Run: sudo urd resume");
+        return 1;
+      }
+      const r = await request(endpointFrom(args), "POST", "/resume", JSON.stringify({ token, id: flag(args, "--id") }), 5000);
+      if (r.status !== 200) throw new Error((r.json as { error?: string }).error ?? `Urd answered ${r.status}`);
+      console.log(
+        (r.json as { already?: boolean }).already
+          ? "Agents weren't stopped, so nothing changed."
+          : "Agents can run again. They don't pick up where they left off: send your agent a new prompt to continue.",
+      );
+      return 0;
+    }
+
+    case "status": {
+      const r = await request(endpointFrom(args), "GET", "/status", undefined, 5000);
+      const st = r.json as {
+        mode: string; away: boolean; frozen: boolean; frozenBy: string | null; frozenAt: string | null;
+        idleMinutes: number; relay: string | null; phones: Array<{ name: string; paired: string }>;
+      };
+      console.log(st.frozen ? `Agents: ALL STOPPED by ${st.frozenBy} at ${st.frozenAt}` : "Agents: running");
+      const extra = st as unknown as { stops?: Array<{ id: string; label: string; by: string }>; allowances?: Array<{ id: string; explain: string; agent: string; project: string }> };
+      for (const x of extra.stops ?? []) console.log(`Stopped: ${x.label} (by ${x.by}; sudo urd resume --id ${x.id})`);
+      for (const a of extra.allowances ?? []) console.log(`Always allowed: ${a.explain} (${a.agent} in ${a.project})`);
+      console.log(`Mode: ${st.mode}${st.mode === "auto" ? ` (away after ${st.idleMinutes} min without a prompt)` : ""}; approvals now go to ${st.away && st.phones.length ? "your phone" : "the terminal"}`);
+      if (st.phones.length === 0) console.log("Phone: none paired (sudo urd pair --relay URL)");
+      for (const p of st.phones) console.log(`Phone: ${p.name}, paired ${p.paired}, via ${st.relay}`);
+      return 0;
+    }
+
+    case "doctor":
+      return doctor(args);
+
+    case undefined:
+    case "help":
+    case "--help":
+    case "-h":
+      console.log(HELP);
+      return 0;
+
+    case "--version":
+    case "version":
+      console.log(VERSION);
+      return 0;
+
+    default:
+      console.error(`Unknown command: ${cmd}\n\n${HELP}`);
+      return 2;
+  }
+}
+
+/** Ask the daemon (works when the record belongs to Urd's own user); otherwise read the file. */
+async function fromDaemonOrFile<T>(
+  args: string[],
+  urlPath: string,
+  fromJson: (j: unknown) => T,
+  fromLedger: (l: Ledger) => T,
+): Promise<T> {
+  try {
+    const r = await request(endpointFrom(args), "GET", urlPath, undefined, 3000);
+    if (r.status === 200) return fromJson(r.json);
+  } catch {
+    // daemon not running: fall back to the file
+  }
+  const ledger = new Ledger(ledgerPath(), { keyDir: urdHome() });
+  try {
+    return fromLedger(ledger);
+  } finally {
+    ledger.close();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// urd hook: what Claude Code runs for every hook event
+// ---------------------------------------------------------------------------
+
+/**
+ * How long this hook may take, in milliseconds. Claude Code and Cursor stop waiting for a hook
+ * at its time limit and then run the call anyway, so Urd must answer (and, if it can't, refuse)
+ * before that. Hooks installed by Urd say their limit with --deadline; without it, assume
+ * Claude Code's old 30-second hook.
+ */
+function hookDeadlineMs(args: string[]): number {
+  const s = Number(flag(args, "--deadline"));
+  return (Number.isFinite(s) && s > 5 ? s : 25) * 1000;
+}
+
+async function hookCommand(args: string[]): Promise<number> {
+  if (flag(args, "--agent") === "cursor") return cursorHookCommand(args);
+  if (flag(args, "--agent") === "antigravity") return antigravityHookCommand(args);
+  const ep = endpointFrom(args);
+  const chunks: Buffer[] = [];
+  for await (const c of process.stdin) chunks.push(c as Buffer);
+  const raw = Buffer.concat(chunks).toString("utf8");
+  let input: Record<string, unknown> = {};
+  try {
+    input = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    // leave it to the daemon to reject
+  }
+  const event = typeof input.hook_event_name === "string" ? input.hook_event_name : "PreToolUse";
+
+  if (event !== "PreToolUse") {
+    // Recording events must never get in the way of the user's work.
+    try {
+      if (event === "SessionStart") input.urd_session = collectSessionFacts(typeof input.cwd === "string" ? input.cwd : undefined);
+      const r = await request(ep, "POST", "/hook/claude-code", JSON.stringify(input), 10_000);
+      if (r.status === 200 && r.json && typeof r.json === "object" && Object.keys(r.json).length > 0) {
+        process.stdout.write(JSON.stringify(r.json));
+      }
+    } catch (e) {
+      if (event === "SessionStart") {
+        process.stdout.write(
+          JSON.stringify({ systemMessage: `Urd is not answering (${(e as Error).message}), so every tool call will be blocked. Check it with: urd doctor` }),
+        );
+      }
+    }
+    return 0;
+  }
+
+  // PreToolUse: any failure blocks the call (exit 2).
+  // Before a publish, list what the package would contain (only you can read your project).
+  const deadline = hookDeadlineMs(args);
+  const startedAt = Date.now();
+  const command = (input.tool_input as { command?: unknown } | undefined)?.command;
+  if (input.tool_name === "Bash" && typeof command === "string") {
+    Object.assign(input, projectFacts(command, typeof input.cwd === "string" ? input.cwd : process.cwd()));
+  }
+  // Tell the daemon how long it has, leaving time to answer.
+  input.urd_deadline_ms = deadline - (Date.now() - startedAt) - 2000;
+  const body = Object.keys(input).length ? JSON.stringify(input) : raw;
+  let response: Record<string, unknown>;
+  try {
+    const r = await request(ep, "POST", "/hook/claude-code", body, Math.max(1000, deadline - (Date.now() - startedAt) - 1000));
+    if (r.status !== 200) throw new Error(`Urd answered ${r.status}`);
+    response = (r.json ?? {}) as Record<string, unknown>;
+  } catch (e) {
+    process.stderr.write(`Blocked: Urd could not check this call (${(e as Error).message}). Is the Urd daemon running?\n`);
+    return 2;
+  }
+
+  const extra = response.urd as { snapshot?: SnapshotRequest } | undefined;
+  delete response.urd;
+  if (extra?.snapshot) {
+    // Save files before the tool runs. A failed snapshot is recorded but never blocks your work.
+    const record = takeSnapshot(extra.snapshot);
+    try {
+      await request(ep, "POST", "/snapshot", JSON.stringify({ token: extra.snapshot.token, record }), 5000);
+    } catch (e) {
+      process.stderr.write(`Urd: the snapshot was taken but couldn't be recorded (${(e as Error).message})\n`);
+    }
+  }
+  if (Object.keys(response).length > 0) process.stdout.write(JSON.stringify(response));
+  return 0;
+}
+
+/**
+ * What Antigravity runs for each hook event. Its docs don't say whether a failed hook blocks the
+ * tool, so this always answers: when Urd can't be reached, the answer is deny.
+ */
+async function antigravityHookCommand(args: string[]): Promise<number> {
+  const ep = endpointFrom(args);
+  const chunks: Buffer[] = [];
+  for await (const c of process.stdin) chunks.push(c as Buffer);
+  let input: Record<string, unknown> = {};
+  try {
+    input = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+  } catch {
+    // the daemon rejects it below
+  }
+  const checks = input.hookEventName === "PreToolUse";
+  const deadline = hookDeadlineMs(args);
+  const startedAt = Date.now();
+  const tc = input.toolCall as { name?: string; args?: Record<string, unknown> } | undefined;
+  if (tc?.name === "run_command" && typeof tc.args?.CommandLine === "string") {
+    const cwd = (typeof input.cwd === "string" && input.cwd) || (input.workspacePaths as string[] | undefined)?.[0] || process.cwd();
+    Object.assign(input, projectFacts(tc.args.CommandLine, cwd));
+  }
+  let response: Record<string, unknown>;
+  try {
+    input.urd_deadline_ms = deadline - (Date.now() - startedAt) - 2000;
+    const r = await request(ep, "POST", "/hook/antigravity", JSON.stringify(input), checks ? Math.max(1000, deadline - (Date.now() - startedAt) - 1000) : 10_000);
+    if (r.status !== 200) throw new Error(`Urd answered ${r.status}`);
+    response = (r.json ?? {}) as Record<string, unknown>;
+  } catch (e) {
+    if (!checks) return 0;
+    process.stdout.write(JSON.stringify({ decision: "deny", reason: `Blocked: Urd could not check this (${(e as Error).message}). Is the Urd daemon running? Check with: urd doctor` }));
+    return 0;
+  }
+  const extra = response.urd as { snapshot?: SnapshotRequest } | undefined;
+  delete response.urd;
+  if (extra?.snapshot) {
+    const record = takeSnapshot(extra.snapshot);
+    try {
+      await request(ep, "POST", "/snapshot", JSON.stringify({ token: extra.snapshot.token, record }), 5000);
+    } catch (e) {
+      process.stderr.write(`Urd: the snapshot was taken but couldn't be recorded (${(e as Error).message})\n`);
+    }
+  }
+  if (checks) process.stdout.write(JSON.stringify(response.decision ? response : { decision: "deny", reason: "Urd gave no answer" }));
+  return 0;
+}
+
+/** What Cursor runs for each hook event. Check events fail closed (exit 2); notes never get in the way. */
+async function cursorHookCommand(args: string[]): Promise<number> {
+  const ep = endpointFrom(args);
+  const chunks: Buffer[] = [];
+  for await (const c of process.stdin) chunks.push(c as Buffer);
+  let input: Record<string, unknown> = {};
+  try {
+    input = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
+  } catch {
+    // the daemon rejects it below
+  }
+  const event = String(input.hook_event_name ?? "");
+  const checks = CURSOR_PERMISSION_EVENTS.has(event);
+  const deadline = hookDeadlineMs(args);
+  const startedAt = Date.now();
+  if (event === "beforeShellExecution" && typeof input.command === "string") {
+    const cwd = (typeof input.cwd === "string" && input.cwd) || (input.workspace_roots as string[] | undefined)?.[0] || process.cwd();
+    Object.assign(input, projectFacts(input.command, cwd));
+  }
+  let response: Record<string, unknown>;
+  try {
+    input.urd_deadline_ms = deadline - (Date.now() - startedAt) - 2000;
+    const r = await request(ep, "POST", "/hook/cursor", JSON.stringify(input), checks ? Math.max(1000, deadline - (Date.now() - startedAt) - 1000) : 10_000);
+    if (r.status !== 200) throw new Error(`Urd answered ${r.status}`);
+    response = (r.json ?? {}) as Record<string, unknown>;
+  } catch (e) {
+    if (!checks) return 0;
+    const msg = `Blocked: Urd could not check this (${(e as Error).message}). Is the Urd daemon running? Check with: urd doctor`;
+    process.stdout.write(JSON.stringify({ permission: "deny", user_message: msg, agent_message: msg }));
+    return 2;
+  }
+  const extra = response.urd as { snapshot?: SnapshotRequest } | undefined;
+  delete response.urd;
+  if (extra?.snapshot) {
+    const record = takeSnapshot(extra.snapshot);
+    try {
+      await request(ep, "POST", "/snapshot", JSON.stringify({ token: extra.snapshot.token, record }), 5000);
+    } catch (e) {
+      process.stderr.write(`Urd: the snapshot was taken but couldn't be recorded (${(e as Error).message})\n`);
+    }
+  }
+  // Cursor treats empty output from a fail-closed hook as a failure, so always answer with JSON.
+  process.stdout.write(JSON.stringify(response));
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// urd undo
+// ---------------------------------------------------------------------------
+
+async function findSnapshotEntry(args: string[], seq: number): Promise<LedgerEntry | null> {
+  try {
+    const r = await request(endpointFrom(args), "GET", `/snapshot?for=${seq}`, undefined, 3000);
+    if (r.status === 200) return (r.json as { entry: LedgerEntry }).entry;
+    if (r.status === 404) return null;
+  } catch {
+    // daemon not running: read the file
+  }
+  const ledger = new Ledger(ledgerPath(), { keyDir: urdHome() });
+  try {
+    return ledger.findSnapshot(seq);
+  } finally {
+    ledger.close();
+  }
+}
+
+function listPaths(title: string, paths: string[], max = 15): void {
+  if (paths.length === 0) return;
+  console.log(`  ${title} (${paths.length}):`);
+  for (const p of paths.slice(0, max)) console.log(`    ${p}`);
+  if (paths.length > max) console.log(`    … and ${paths.length - max} more`);
+}
+
+async function undoCommand(args: string[]): Promise<number> {
+  const seq = Number(args.find((a) => /^#?\d+$/.test(a))?.replace("#", ""));
+  if (!Number.isInteger(seq) || seq < 1) {
+    console.error("Usage: urd undo <entry number> [--dry-run] [--exact] [--yes]\nFind entry numbers with: urd log   or   urd snapshots");
+    return 2;
+  }
+  const dryRun = args.includes("--dry-run");
+  const exact = args.includes("--exact");
+  const ep = endpointFrom(args);
+  const p = await prepareUndo(ep, seq);
+  if (!p.ok) {
+    console.error(p.message);
+    return 1;
+  }
+  if (p.tampered) {
+    console.error(`The snapshot for #${seq} doesn't match the fingerprint in Urd's record: it was changed after it was taken. Nothing was restored.`);
+    return 1;
+  }
+  const plan = p.plan;
+  console.log(`Undo #${seq}: put files in ${plan.root} back as they were at ${p.created}\n`);
+  if (plan.damaged.length > 0) {
+    listPaths("Snapshot copies that don't match their record (nothing will be restored)", plan.damaged);
+    return 1;
+  }
+  listPaths("Changed since, will be restored", plan.restore);
+  listPaths("Deleted since, will be brought back", plan.recreate);
+  listPaths("Created by the agent, will be removed", plan.remove);
+  if (exact) listPaths("Created after the snapshot, will be removed (--exact)", plan.newer);
+  else listPaths("Created after the snapshot, left in place (add --exact to remove them)", plan.newer);
+  const work = touchedPaths(plan, exact);
+  if (work.length === 0) {
+    console.log("  Nothing to do: the files already match the snapshot.");
+    return 0;
+  }
+  console.log(`  Unchanged: ${plan.unchanged}`);
+  if (dryRun) {
+    console.log("\nDry run: nothing was changed.");
+    return 0;
+  }
+  if (!args.includes("--yes")) {
+    if (!process.stdin.isTTY) {
+      console.error("\nAdd --yes to confirm when not running in a terminal.");
+      return 2;
+    }
+    const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+    const answer = (await rl.question(`\nRestore ${work.length} file(s)? [y/N] `)).trim().toLowerCase();
+    rl.close();
+    if (answer !== "y" && answer !== "yes") {
+      console.log("Cancelled. Nothing was changed.");
+      return 1;
+    }
+  }
+  const r = await runUndo(ep, p, exact, "the command line");
+  console.log(`\nDone: ${r.files} file(s) put back.`);
+  if (r.undoSeq !== null) console.log(`Changed your mind? Reverse it with: urd undo ${r.undoSeq}`);
+  else console.error("Warning: Urd isn't running, so this undo couldn't be recorded or reversed later.");
+  return 0;
+}
+
+async function doctor(args: string[]): Promise<number> {
+  let problems = 0;
+  const ok = (m: string) => console.log(`  ok    ${m}`);
+  const warn = (m: string) => console.log(`  warn  ${m}`);
+  const bad = (m: string) => {
+    problems++;
+    console.log(`  FAIL  ${m}`);
+  };
+
+  console.log("Urd doctor\n");
+  const [major, minor] = process.versions.node.split(".").map(Number) as [number, number];
+  if (major > 22 || (major === 22 && minor >= 13)) ok(`Node ${process.versions.node}`);
+  else bad(`Node ${process.versions.node} is too old; Urd needs 22.13 or later`);
+
+  try {
+    const p = loadPolicy();
+    ok(`Policy loads (${p.source}, ${p.rules.length} custom rules)`);
+  } catch (e) {
+    bad(`Policy has an error: ${(e as Error).message}`);
+  }
+
+  let record: VerifyResult | null = null;
+  try {
+    const r = await request(endpointFrom(args), "GET", "/verify", undefined, 3000);
+    if (r.status === 200) record = r.json as VerifyResult;
+  } catch {
+    // daemon not answering; try the file directly
+  }
+  if (!record && fs.existsSync(ledgerPath())) {
+    const l = new Ledger(ledgerPath());
+    record = l.verify();
+    l.close();
+  }
+  if (!record) warn("No record found yet; it is created on the first checked call");
+  else if (record.ok) ok(`Record is intact (${record.count} entries)`);
+  else bad(`Record has been altered: ${record.problems[0]}`);
+
+  const ep = endpointFrom(args);
+  try {
+    const r = await request(ep, "GET", "/health", undefined, 2000);
+    const h = r.json as { version: string; policyError: string | null };
+    ok(`Daemon is running on ${describe(ep)} (version ${h.version})`);
+    if (h.policyError) bad(`Daemon kept an older policy because the file has an error: ${h.policyError}`);
+  } catch {
+    bad(`Daemon is not answering on ${describe(ep)}; Claude Code will block tool calls until it runs`);
+  }
+  if (!ep.socket) {
+    warn("Using a TCP port: if Urd stops, another program could take the port. Production installs use a socket.");
+  }
+
+  const hs = hookStatus();
+  if (!hs.installed) bad("Claude Code is not connected; run: urd install-hook");
+  else if (!hs.failsClosed) bad(`Claude Code is connected but would let calls through if Urd is down (${hs.target})`);
+  else ok(`Claude Code is connected and blocks calls if Urd is down (${hs.target}${hs.timeout ? `, waits ${hs.timeout}s` : ""})`);
+  const cs = cursorHookStatus();
+  if (cs.installed) {
+    if (cs.failsClosed) ok(`Cursor is connected and blocks actions if Urd is down (${cs.file})`);
+    else bad(`Cursor is connected but would let actions through if Urd is down (${cs.file})`);
+    if (!cs.managed) warn("Cursor's hooks are in your own ~/.cursor/hooks.json, which an agent could change. Production installs use the system-wide file.");
+  } else if (fs.existsSync("/Applications/Cursor.app") || fs.existsSync(path.join(os.homedir(), ".cursor"))) {
+    warn("Cursor is installed but not connected to Urd; run the install script again, or: urd install-hook --cursor");
+  }
+  if (hs.installed && hs.current === false) {
+    bad(hs.managed
+      ? `The hook is from an older Urd (Claude Code waits only ${hs.timeout ?? "?"}s for it). Update it by running the install script again, or: sudo urd install-hook --managed --command "/usr/local/lib/urd/bin/urd hook --socket /usr/local/var/run/urd/urd.sock"`
+      : "The hook is from an older Urd; update it with: urd install-hook");
+  }
+  try {
+    const st = (await request(ep, "GET", "/status", undefined, 2000)).json as { frozen?: boolean; phones?: unknown[]; relay?: string | null };
+    if (st.frozen) warn("All agents are stopped (frozen). Resume with: sudo urd resume");
+    if (st.phones?.length) ok(`${st.phones.length} phone(s) paired through ${st.relay}`);
+    else if (st.phones) warn("No phone paired, so approvals only appear in the terminal. Pair one with: sudo urd pair --relay URL");
+  } catch {
+    // reported above
+  }
+  if (hs.installed && !hs.managed) {
+    warn("The hook is in your own settings file, which a script run by an agent could change. Production installs use managed settings.");
+  }
+
+  try {
+    const st = fs.statSync(urdHome());
+    if (typeof process.getuid === "function" && st.uid === process.getuid()) {
+      warn(`Development mode: ${urdHome()} belongs to you, so an agent running as you could change it.`);
+      warn("For real protection, install Urd as its own system user: see scripts/install-macos.sh");
+    } else {
+      ok(`${urdHome()} belongs to a separate user, out of the agent's reach`);
+    }
+  } catch {
+    warn(`${urdHome()} does not exist yet; run: urd init`);
+  }
+
+  // Files locked with sudo urd lock: still locked?
+  for (const x of lockStatus(path.join(path.dirname(policyPath()), "locks.json"))) {
+    if (x.missing) warn(`${x.path} was locked, but it's gone`);
+    else if (!x.holds) bad(`${x.path} was locked, but the lock has been removed. Lock it again: sudo urd lock ${x.path}`);
+  }
+  const locks = lockStatus(path.join(path.dirname(policyPath()), "locks.json")).filter((x) => x.holds).length;
+  if (locks) ok(`${locks} secrets file(s) locked against changes and deletion`);
+
+  // Root can switch Urd off. If sudo needs no password, any agent can get root without asking you
+  // (Urd still asks about each sudo command an agent runs through a hook or Urd's shell).
+  if (process.getuid?.() !== 0) {
+    try {
+      const out = execFileSync("sudo", ["-n", "-l"], { encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
+      if (/NOPASSWD:\s*ALL/.test(out)) bad("sudo works without a password for you, so a program could get root (and switch Urd off) without you. Remove NOPASSWD from your sudoers file");
+      else if (/NOPASSWD/.test(out)) warn("Some commands run with sudo without a password; check they can't be used to get a root shell (sudo -n -l)");
+    } catch {
+      ok("sudo needs your password");
+    }
+  }
+
+  // Agents with no hooks: Urd can't see what they do unless they run through its shell.
+  let runsNow: number[] = [];
+  try {
+    const r = await request(ep, "GET", "/status", undefined, 2000);
+    runsNow = ((r.json as { runs?: Array<{ pid: number }> }).runs ?? []).map((x) => x.pid);
+  } catch {
+    // reported above
+  }
+  const ag = antigravityHookStatus();
+  if (ag.installed && ag.enabled) ok(`Antigravity is connected through its hooks (${ag.file})`);
+  else if (ag.outdated) bad(`Urd's Antigravity hook in ${ag.file} is in a format Antigravity ignores; run the install script again, or: urd install-hook --antigravity`);
+  else if (ag.installed) bad(`Urd's Antigravity hook is switched off in ${ag.file}; run: urd install-hook --antigravity`);
+  const unchecked = findUnconnected(listProcesses(), new Set(runsNow)).filter((u) => !(u.agent === "antigravity" && ag.installed && ag.enabled));
+  for (const r of agentsAsRoot(listProcesses())) bad(`${r.label} is running as root (pid ${r.pid}). With root, an agent can switch Urd off; start it as yourself, without sudo`);
+  if (!unchecked.length) ok("No agent is running without Urd checking it");
+  for (const u of unchecked) warn(`${u.label} is running, and Urd isn't checking it. Quit it and start it with: ${runHint(u)}`);
+
+  console.log(problems === 0 ? "\nAll checks passed." : `\n${problems} problem(s) found.`);
+  return problems === 0 ? 0 : 1;
+}
+
+main(process.argv.slice(2)).then(
+  (code) => {
+    if (code !== undefined) process.exitCode = code;
+  },
+  (e) => {
+    console.error(`urd: ${(e as Error).message}`);
+    process.exitCode = 1;
+  },
+);
+
+// ---------------------------------------------------------------------------
+// urd pair / unpair
+// ---------------------------------------------------------------------------
+
+/** Files Urd's daemon reads must belong to Urd's user, even when root wrote them. */
+function handOver(dir: string, files: string[]): void {
+  if (process.getuid?.() !== 0) return;
+  const st = fs.statSync(dir);
+  for (const f of files) if (fs.existsSync(f)) fs.chownSync(f, st.uid, st.gid);
+}
+
+function needsWriteAccess(dir: string, what: string): boolean {
+  try {
+    fs.accessSync(dir, fs.constants.W_OK);
+    return true;
+  } catch {
+    console.error(`${what} needs sudo, so an agent running as you can't do it. Run: sudo urd ${what === "Pairing" ? "pair" : "unpair"}`);
+    return false;
+  }
+}
+
+async function pairCommand(args: string[]): Promise<number> {
+  const dir = urdHome();
+  if (!needsWriteAccess(dir, "Pairing")) return 1;
+  const existing = readRelayConfig(dir);
+  const relay = (flag(args, "--relay") ?? process.env.URD_RELAY ?? existing?.relay)?.replace(/\/+$/, "");
+  if (!relay) {
+    console.error("Usage: sudo urd pair --relay https://your-relay.example\nThe relay forwards encrypted messages between this computer and your phone.");
+    return 2;
+  }
+  if (!/^https:\/\//.test(relay) && !/^http:\/\/(localhost|127\.0\.0\.1)(:|$)/.test(relay)) {
+    console.error("The relay must use https:// (phones only allow notifications from secure sites).");
+    return 2;
+  }
+  const key = await loadE2EKey(dir, true);
+  if (!key) throw new Error(`Couldn't read ${e2eKeyPath(dir)}`);
+
+  let cfg = existing && existing.relay === relay ? existing : null;
+  if (!cfg) {
+    const r = await relayFetch(relay, null, "POST", "/v1/devices", { pubkey: key.pub, name: os.hostname().slice(0, 60) });
+    cfg = { relay, deviceId: String(r.deviceId), deviceToken: String(r.deviceToken), phones: [] };
+    writeRelayConfig(dir, cfg);
+    handOver(dir, [relayConfigPath(dir), e2eKeyPath(dir)]);
+    if (existing) console.log(`Switched to a new relay; phones paired through ${existing.relay} were removed.`);
+  }
+
+  const p = await relayFetch(relay, cfg.deviceToken, "POST", "/v1/device/pairings", {});
+  const url = String(p.url);
+  console.log("Scan this with your phone's camera, or open the link on your phone:\n");
+  console.log(await QRCode.toString(url, { type: "terminal", small: true }));
+  console.log(`  ${url}\n`);
+  console.log("Waiting for your phone (the code works for 10 minutes)...");
+
+  type Joined = { phoneId: string; phonePubkey: string; phoneName: string };
+  const waitForPhone = async (): Promise<Joined | null> => {
+    const deadline = Date.now() + 10 * 60_000 + 5000;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 2000));
+      const st = await relayFetch(relay, cfg.deviceToken, "GET", `/v1/device/pairings/${String(p.code)}`);
+      if (st.status === "expired") return null;
+      if (st.status === "joined") return st as unknown as Joined;
+    }
+    return null;
+  };
+  const joined = await waitForPhone();
+  if (!joined) {
+    console.error("The pairing code expired. Run urd pair again.");
+    return 1;
+  }
+
+  const code = await verificationCode(key.pub, joined.phonePubkey);
+  console.log(`\nA phone joined ("${joined.phoneName}"). Your phone should show this code:\n\n      ${code}\n`);
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  const answer = (await rl.question("Does your phone show the same code? [y/N] ")).trim().toLowerCase();
+  rl.close();
+  if (answer !== "y" && answer !== "yes") {
+    console.log("Not paired. If the codes differed, someone may have tried to get in between; the phone was not trusted.");
+    return 1;
+  }
+  const fresh = readRelayConfig(dir) ?? cfg;
+  fresh.phones = [
+    ...fresh.phones.filter((x) => x.id !== joined.phoneId),
+    { id: joined.phoneId, pubkey: joined.phonePubkey, name: joined.phoneName || "Phone", paired: new Date().toISOString() },
+  ];
+  writeRelayConfig(dir, fresh);
+  handOver(dir, [relayConfigPath(dir)]);
+  console.log(`Paired. On your phone, tap "They match", then turn on notifications.`);
+  console.log("Approvals go to your phone when you're away (see: urd status).");
+  return 0;
+}
+
+async function unpairCommand(args: string[]): Promise<number> {
+  const dir = urdHome();
+  if (!needsWriteAccess(dir, "Unpairing")) return 1;
+  const cfg = readRelayConfig(dir);
+  if (!cfg || cfg.phones.length === 0) {
+    console.log("No phone is paired.");
+    return 0;
+  }
+  const which = args.find((a) => !a.startsWith("--"));
+  const keep = args.includes("--all") ? [] : cfg.phones.filter((p) => which !== undefined && p.id !== which && p.name !== which);
+  if (!args.includes("--all") && which === undefined) {
+    console.log("Paired phones:");
+    for (const p of cfg.phones) console.log(`  ${p.id}  ${p.name}  (paired ${p.paired})`);
+    console.log("Remove one with: sudo urd unpair <id>   or all with: sudo urd unpair --all");
+    return 0;
+  }
+  const removed = cfg.phones.length - keep.length;
+  writeRelayConfig(dir, { ...cfg, phones: keep });
+  handOver(dir, [relayConfigPath(dir)]);
+  console.log(removed ? `Removed ${removed} phone(s). They can no longer approve or stop agents.` : `No phone matches "${which}".`);
+  return 0;
+}

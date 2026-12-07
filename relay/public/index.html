@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f1a1f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Urd</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icon.svg">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <link rel="stylesheet" href="/app.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <span class="brand">Urd</span>
+    <span id="conn" class="conn">Connecting…</span>
+  </header>
+
+  <main>
+    <section id="view-unpaired" class="center" hidden>
+      <h1>Not paired yet</h1>
+      <p class="muted">On your computer, run <code>sudo urd pair</code>, then scan the code it shows, or open its link on this phone.</p>
+    </section>
+
+    <section id="view-pairing" class="center" hidden>
+      <h1>Pair this phone</h1>
+      <p class="muted">This phone will be able to approve, deny and stop what AI agents do on your computer.</p>
+      <button id="btn-pair" class="btn primary wide">Pair with my computer</button>
+    </section>
+
+    <section id="view-verify" class="center" hidden>
+      <h1>Check the code</h1>
+      <p class="muted">Your computer should show the same six digits.</p>
+      <p id="verify-code" class="code">--- ---</p>
+      <p class="muted">If they're different, someone may be in between. Don't continue.</p>
+      <div class="pair-row">
+        <button id="btn-nomatch" class="btn">They're different</button>
+        <button id="btn-match" class="btn primary">They match</button>
+      </div>
+    </section>
+
+    <section id="view-main" hidden>
+      <div class="status">
+        <h1 id="hero-state">All quiet</h1>
+        <p id="hero-sub" class="muted"></p>
+        <dl class="facts">
+          <div><dt>Actions</dt><dd id="st-calls">0</dd></div>
+          <div><dt>Needed you</dt><dd id="st-asked">0</dd></div>
+          <div><dt>Blocked</dt><dd id="st-blocked">0</dd></div>
+        </dl>
+        <p class="muted small">In the last hour.</p>
+      </div>
+
+      <div class="route">
+        <p class="label">Where requests go</p>
+        <div class="modes" role="radiogroup" aria-label="Where requests go">
+          <button data-mode="here" role="radio">My computer</button>
+          <button data-mode="auto" role="radio">Automatic</button>
+          <button data-mode="away" role="radio">This phone</button>
+        </div>
+        <p class="muted small" id="mode-help"></p>
+      </div>
+
+      <div id="install-hint" class="note" hidden>On iPhone, tap Share, then Add to Home Screen, and open Urd from there to get notifications.</div>
+      <button id="btn-notify" class="btn wide" hidden>Turn on notifications</button>
+      <div id="control-note" class="note" hidden></div>
+
+      <section id="sec-waiting" class="block" hidden>
+        <h2>Needs you now</h2>
+        <div id="approvals"></div>
+      </section>
+
+      <section id="sec-alerts" class="block" hidden>
+        <h2>Worth a look</h2>
+        <div id="alerts" class="list"></div>
+      </section>
+
+      <section id="sec-unchecked" class="block" hidden>
+        <h2>Not checked by Urd</h2>
+        <div id="unchecked" class="list"></div>
+      </section>
+
+      <section id="sec-stops" class="block" hidden>
+        <h2>Stopped</h2>
+        <div id="stops" class="list"></div>
+      </section>
+
+      <section id="sec-grants" class="block" hidden>
+        <h2>Approved for a while</h2>
+        <div id="grants" class="list"></div>
+      </section>
+
+      <section id="sec-allow" class="block" hidden>
+        <h2>Always allowed</h2>
+        <div id="allow" class="list"></div>
+      </section>
+
+      <section id="sec-digest" class="block" hidden>
+        <h2>Your daily summary</h2>
+        <div id="digest" class="digest"></div>
+      </section>
+
+      <section class="block">
+        <h2>Recent decisions</h2>
+        <div id="decisions" class="list"><p class="muted empty">When an agent needs you, it shows up here.</p></div>
+      </section>
+
+      <section class="block" id="sec-quick" hidden>
+        <h2>Quick actions</h2>
+        <div class="quick">
+          <button id="btn-deny-all" class="btn wide">Deny everything waiting</button>
+          <button id="btn-end-grants" class="btn wide">End approvals for a while</button>
+          <button id="btn-mute" class="btn wide">Mute alerts for an hour</button>
+        </div>
+      </section>
+
+      <details class="settings">
+        <summary>Settings</summary>
+        <label class="switch"><input type="checkbox" id="set-fp"><span>Ask for my fingerprint or face before approving</span></label>
+        <p class="muted small" id="fp-note"></p>
+        <p class="muted small" id="phone-info"></p>
+        <button id="btn-unpair" class="btn wide danger-text">Unpair this phone</button>
+      </details>
+    </section>
+
+    <p id="error" class="error" hidden></p>
+  </main>
+
+  <footer id="dock" class="dock" hidden>
+    <button id="btn-freeze" class="btn stop wide">Stop all agents</button>
+    <button id="btn-resume" class="btn wide" hidden>Let all agents run again</button>
+  </footer>
+
+  <div id="sheet-scrim" class="scrim" hidden></div>
+  <div id="sheet" class="sheet" role="dialog" aria-modal="true" hidden>
+    <h2 id="sheet-title">Stop</h2>
+    <div id="sheet-options"></div>
+    <button id="sheet-cancel" class="btn wide">Cancel</button>
+  </div>
+</body>
+</html>

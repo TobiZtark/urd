@@ -1,0 +1,819 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Urd: what your agents did</title>
+<style>
+  @font-face { font-family: "Atkinson"; src: url("fonts/atkinson-400.woff2") format("woff2"); font-weight: 400; font-display: swap; }
+  @font-face { font-family: "Atkinson"; src: url("fonts/atkinson-600.woff2") format("woff2"); font-weight: 600; font-display: swap; }
+  @font-face { font-family: "Atkinson"; src: url("fonts/atkinson-700.woff2") format("woff2"); font-weight: 700; font-display: swap; }
+  :root {
+    --paper: #f7f8f6; --surface: #ffffff; --ink: #18232b; --muted: #5b6b73; --faint: #8a979d; --line: #dde3e1;
+    --thread: #1f6f78; --thread-soft: #e4f0f1;
+    --fine: #2f7d4f; --wait: #9a6412; --wait-soft: #fbf3e4; --stop: #b93a26; --stop-soft: #fbece8;
+    --r: 8px;
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html { -webkit-text-size-adjust: 100%; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 16px/1.5 "Atkinson", -apple-system, "Segoe UI", sans-serif; }
+  button, select, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 3px solid var(--thread); outline-offset: 2px; border-radius: 4px; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 32px; }
+  h1, h2, h3, p { margin: 0; }
+
+  /* Top bar */
+  .bar { background: var(--surface); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+  .bar .wrap { display: flex; align-items: center; gap: 20px; height: 64px; }
+  .brand { font-size: 20px; font-weight: 700; letter-spacing: .2px; }
+  .brand-sub { color: var(--muted); }
+  .grow { flex: 1; }
+  .state { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--fine); }
+  .state.stopped { color: var(--stop); } .state.stopped .dot { background: var(--stop); }
+  .route { color: var(--muted); }
+
+  /* Buttons: one shape, three weights */
+  .btn { border: 1px solid var(--line); background: var(--surface); border-radius: var(--r); padding: 8px 14px; cursor: pointer; font-weight: 600; line-height: 1.2; white-space: nowrap; }
+  .btn:hover { border-color: var(--faint); }
+  .btn.primary { background: var(--thread); border-color: var(--thread); color: #fff; }
+  .btn.danger { background: var(--stop); border-color: var(--stop); color: #fff; }
+  .btn.quiet { border-color: transparent; background: transparent; color: var(--thread); padding: 8px 10px; }
+  .btn.quiet:hover { background: var(--thread-soft); }
+  .btn:disabled { opacity: .45; cursor: default; }
+
+  /* The day, in one sentence */
+  .story { padding: 40px 0 32px; }
+  .story h1 { font-size: 30px; line-height: 1.3; font-weight: 600; max-width: 32ch; }
+  .facts { display: grid; grid-template-columns: repeat(4, minmax(0, 170px)); gap: 24px; margin: 24px 0 0; }
+  .facts div { border-left: 3px solid var(--line); padding-left: 12px; }
+  .facts dt { color: var(--muted); font-size: 14px; }
+  .facts dd { margin: 0; font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  .story-top { margin-bottom: 20px; }
+  .range { display: inline-flex; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); padding: 3px; }
+  .range button { border: 0; background: none; padding: 6px 14px; border-radius: 6px; cursor: pointer; color: var(--muted); font-weight: 600; }
+  .range button[aria-pressed="true"] { background: var(--thread); color: #fff; }
+  .pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 0; }
+  .pager span { color: var(--muted); }
+  .pager .btns { display: flex; gap: 8px; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; background: var(--thread-soft); border-radius: 999px; padding: 4px 4px 4px 12px; margin: 0 0 12px; }
+  .chip button { border: 0; background: none; cursor: pointer; color: var(--thread); font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+  .loading { opacity: .55; transition: opacity .15s; }
+
+  /* Panels that ask for attention */
+  .panel { border-radius: var(--r); padding: 18px 20px; margin-bottom: 20px; }
+  .panel h2 { font-size: 18px; margin-bottom: 8px; }
+  .panel.needs { background: var(--wait-soft); border: 1px solid #e8cf9f; }
+  .panel.alarm { background: var(--stop-soft); border: 1px solid #efc2b8; }
+  .item { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; align-items: center; padding: 12px 0; border-top: 1px solid rgba(0, 0, 0, .07); }
+  .item:first-of-type { border-top: 0; }
+  .item .what { font-size: 17px; }
+  .item .where { color: var(--muted); font-size: 14px; grid-column: 1; }
+  .item .acts { grid-row: 1 / span 2; grid-column: 2; display: flex; gap: 8px; align-items: center; }
+
+  /* Two columns */
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 40px; padding-bottom: 64px; }
+  .tabs { display: flex; gap: 28px; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+  .tabs button { border: 0; background: none; padding: 12px 0; cursor: pointer; color: var(--muted); font-weight: 600; border-bottom: 3px solid transparent; margin-bottom: -1px; }
+  .tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--thread); }
+
+  /* Sessions */
+  .session { padding: 24px 0; border-bottom: 1px solid var(--line); }
+  .session-head { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+  .session h3 { font-size: 19px; }
+  .session time { color: var(--muted); font-size: 14px; white-space: nowrap; }
+  .session .counts { color: var(--muted); margin-top: 2px; }
+  .events { list-style: none; padding: 0; margin: 14px 0 0; }
+  .ev { display: grid; grid-template-columns: 24px minmax(0, 1fr) 190px 92px; gap: 12px; align-items: baseline; padding: 9px 8px; margin: 0 -8px; border-radius: 6px; cursor: pointer; }
+  .ev:hover { background: var(--surface); }
+  .ev .icon { font-weight: 700; text-align: center; }
+  .ev .result { color: var(--muted); font-size: 14px; }
+  .ev time { text-align: right; }
+  .ok { color: var(--fine); } .no { color: var(--stop); } .waits { color: var(--wait); } .neutral { color: var(--faint); }
+  .session-foot { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+  .menu { position: relative; }
+  .menu > summary { list-style: none; }
+  .menu > summary::-webkit-details-marker { display: none; }
+  .menu-list { position: absolute; right: 0; top: calc(100% + 6px); background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 6px; min-width: 260px; z-index: 3; box-shadow: 0 8px 24px rgba(24, 35, 43, .12); }
+  .menu-list button { display: block; width: 100%; text-align: left; border: 0; background: none; padding: 10px 12px; border-radius: 6px; cursor: pointer; }
+  .menu-list button:hover { background: var(--paper); }
+  .menu-list small { display: block; color: var(--muted); }
+
+  /* Everything */
+  .filters { display: grid; grid-template-columns: 180px 220px minmax(0, 1fr); gap: 10px; margin: 16px 0; }
+  select, input[type=search] { border: 1px solid var(--line); border-radius: var(--r); padding: 9px 12px; background: var(--surface); width: 100%; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; color: var(--muted); font-weight: 600; font-size: 14px; padding: 10px 12px 10px 0; border-bottom: 1px solid var(--line); }
+  td { padding: 12px 12px 12px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  tbody tr { cursor: pointer; }
+  tbody tr:hover td { background: var(--surface); }
+  td.when { color: var(--muted); white-space: nowrap; width: 110px; }
+  td.who { width: 170px; }
+  td.who small { display: block; color: var(--muted); }
+  td.result { width: 190px; }
+  .cmd { display: block; margin-top: 2px; color: var(--muted); font: 13px/1.45 ui-monospace, Menlo, monospace; word-break: break-all; }
+  .check { display: flex; gap: 8px; align-items: center; color: var(--muted); margin-top: 4px; }
+
+  /* Side column */
+  .side section { padding: 20px 0; border-bottom: 1px solid var(--line); }
+  .side section:first-child { padding-top: 12px; }
+  .side h2 { font-size: 16px; margin-bottom: 8px; }
+  .side p, .side li { color: var(--muted); }
+  .side ul { list-style: none; padding: 0; margin: 0; }
+  .side li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 10px; align-items: start; padding: 8px 0; }
+  .side li .t { color: var(--ink); }
+  .side li small { grid-column: 1; }
+  .side li .btn { grid-row: 1 / span 2; grid-column: 2; }
+  .side .stack { display: grid; gap: 8px; }
+  .side .stack .btn { text-align: left; }
+  code { font: 13px ui-monospace, Menlo, monospace; background: var(--thread-soft); padding: 1px 6px; border-radius: 4px; color: var(--ink); overflow-wrap: anywhere; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+
+  /* Drawer for details */
+  .scrim { position: fixed; inset: 0; background: rgba(24, 35, 43, .28); z-index: 8; }
+  .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 100%); background: var(--surface); z-index: 9; padding: 28px 32px; overflow: auto; box-shadow: -12px 0 32px rgba(24, 35, 43, .12); }
+  .drawer h2 { font-size: 22px; line-height: 1.3; margin: 8px 0 6px; }
+  .drawer h3 { font-size: 16px; margin: 24px 0 8px; }
+  .drawer .close { position: absolute; top: 18px; right: 20px; }
+  .drawer dl { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 8px 12px; margin: 16px 0 0; }
+  .drawer dt { color: var(--muted); }
+  .drawer dd { margin: 0; overflow-wrap: anywhere; }
+  .drawer pre { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r); padding: 12px; font: 13px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 280px; overflow: auto; }
+  .drawer .files { font: 14px/1.6 ui-monospace, Menlo, monospace; padding-left: 20px; margin: 4px 0 12px; }
+  .drawer .actions { display: flex; gap: 10px; margin-top: 16px; }
+  .note { padding: 12px 14px; border-radius: var(--r); background: var(--paper); margin-top: 12px; }
+  .note.bad { background: var(--stop-soft); color: var(--stop); }
+  .empty { color: var(--muted); padding: 24px 0; }
+  .more { text-align: center; padding: 20px 0; }
+  .error { color: var(--stop); padding: 12px 0; }
+
+  @media (max-width: 640px) {
+    .bar .wrap { height: 56px; gap: 12px; }
+    .brand-sub, .route { display: none; }
+    .story { padding: 28px 0 24px; }
+    .story h1 { font-size: 24px; }
+    .range { display: flex; } .range button { flex: 1; padding: 6px 4px; }
+    .item { grid-template-columns: 1fr; }
+    .item .acts { grid-row: auto; grid-column: 1; margin-top: 8px; }
+    .session-foot { flex-wrap: wrap; }
+  }
+  @media (max-width: 960px) {
+    .cols { grid-template-columns: 1fr; }
+    .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .ev { grid-template-columns: 24px minmax(0, 1fr) 80px; }
+    .ev .result { grid-column: 2; grid-row: 2; }
+    .ev time.result { grid-column: 3; grid-row: 1; }
+    .filters { grid-template-columns: 1fr 1fr; }
+    .filters input { grid-column: 1 / -1; }
+    .route { display: none; }
+    .wrap { padding: 0 20px; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<header class="bar">
+  <div class="wrap">
+    <span class="brand">Urd</span>
+    <span class="brand-sub">What your agents did</span>
+    <span class="grow"></span>
+    <span class="state" id="state"><span class="dot"></span><span id="state-text">Checking…</span></span>
+    <span class="route" id="route"></span>
+    <button class="btn danger" id="btn-stop">Stop all agents</button>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="story">
+    <div class="story-top">
+      <div class="range" role="group" aria-label="Time range">
+        <button type="button" data-range="today" aria-pressed="true">Today</button>
+        <button type="button" data-range="7d" aria-pressed="false">7 days</button>
+        <button type="button" data-range="30d" aria-pressed="false">30 days</button>
+        <button type="button" data-range="all" aria-pressed="false">All time</button>
+      </div>
+    </div>
+    <h1 id="story">Reading the record…</h1>
+    <dl class="facts" id="facts"></dl>
+  </section>
+
+  <section class="panel needs" id="needs" hidden>
+    <h2>Needs you now</h2>
+    <div id="needs-list"></div>
+  </section>
+
+  <section class="panel alarm" id="alarm" hidden>
+    <h2>Worth a look</h2>
+    <div id="alarm-list"></div>
+  </section>
+
+  <div class="cols">
+    <section>
+      <div class="tabs" role="tablist">
+        <button role="tab" aria-selected="true" data-tab="sessions">Sessions</button>
+        <button role="tab" aria-selected="false" data-tab="everything">Everything</button>
+      </div>
+      <div id="tab-sessions"><div id="sess-list"></div>
+        <div class="pager" id="sess-pager" hidden><span id="sess-count"></span><div class="btns"><button class="btn" id="btn-more">Show 20 more sessions</button></div></div>
+      </div>
+      <div id="tab-everything" hidden>
+        <div class="filters">
+          <select id="f-agent" aria-label="Agent"><option value="">All agents</option></select>
+          <select id="f-show" aria-label="Show">
+            <option value="">Every action</option>
+            <option value="needed">Only what needed you</option>
+            <option value="blocked">Only what was blocked</option>
+            <option value="undo">Only what can be undone</option>
+          </select>
+          <input type="search" id="f-text" placeholder="Search by file, command or project" aria-label="Search">
+        </div>
+        <label class="check"><input type="checkbox" id="f-notes"> Include Urd's own notes (snapshots, approvals, settings)</label>
+        <div id="f-chip"></div>
+        <table>
+          <thead><tr><th>When</th><th>Agent</th><th>What happened</th><th>Result</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+        <div class="pager"><span id="page-info"></span><div class="btns"><button class="btn" id="btn-newer">Newer</button><button class="btn" id="btn-older">Older</button></div></div>
+      </div>
+      <p class="error" id="err" hidden></p>
+    </section>
+
+    <aside class="side">
+      <section id="unchecked-sec" hidden>
+        <h2>Not checked by Urd</h2>
+        <div id="unchecked"></div>
+      </section>
+      <section>
+        <h2>Stopped</h2>
+        <div id="stops"></div>
+      </section>
+      <section id="grants-sec">
+        <h2>Approved for a while</h2>
+        <div id="grants"></div>
+      </section>
+      <section id="allow-sec">
+        <h2>Always allowed</h2>
+        <div id="allow"></div>
+      </section>
+      <section>
+        <h2>Quick actions</h2>
+        <div class="stack">
+          <p id="quick-none">Nothing is waiting, and nothing is approved for a while.</p>
+          <button class="btn" id="btn-deny-all">Deny everything waiting</button>
+          <button class="btn" id="btn-end-grants">End time-limited approvals</button>
+        </div>
+      </section>
+      <section>
+        <h2>The record</h2>
+        <p id="record">Checking…</p>
+      </section>
+    </aside>
+  </div>
+</main>
+
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" hidden aria-modal="true" role="dialog">
+  <button class="btn quiet close" id="drawer-close">Close</button>
+  <div id="drawer-body"></div>
+</aside>
+
+<script>
+"use strict";
+// Everything from the record is shown with textContent, never as HTML: commands and file names
+// come from agents and could otherwise try to run script on this page.
+const base = location.pathname.replace(/\/(index\.html)?$/, "");
+const api = (p, opts) => fetch(base + "/api" + p, { cache: "no-store", ...opts }).then(async (r) => {
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || "Urd didn't answer");
+  return j;
+});
+const post = (p, body) => api(p, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}) });
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
+const btn = (label, cls, onclick) => { const b = el("button", "btn " + (cls || ""), label); b.type = "button"; b.onclick = onclick; return b; };
+const NOTES = new Set(["Snapshot", "SessionStart", "Undo", "Approval", "Freeze", "Resume", "Pairing", "Mode", "Alert", "Bait", "Digest", "Daemon"]);
+const AGENTS = { "claude-code": "Claude Code", cursor: "Cursor" };
+const agentName = (a) => AGENTS[a] || (a.startsWith("mcp:") ? `MCP server "${a.slice(4)}"` : a === "user" ? "You" : a === "local" ? "A program on this computer" : a === "urd" ? "Urd" : a);
+
+// The record can hold millions of entries, so the page never loads it whole. The daemon sums,
+// groups, filters and pages it; the page keeps only what is on screen.
+let summary = null;           // counts for the chosen range
+let sessions = [], sessTotal = 0, sessPages = 1;
+let rows = [], cursors = [];  // the Everything page shown, and the pages before it
+let alerts = [];
+const rel = new Map();        // Approval and Snapshot notes for calls on screen, by the seq they belong to
+let lastSeq = 0;
+let range = "today";
+let scope = null;             // Everything narrowed to one session
+const PAGE = 50, SESS = 20;
+let status = {};
+let waiting = [];
+let tab = "sessions";
+let lastKey = "";
+const expanded = new Set();
+
+const parse = (s) => { try { return JSON.parse(s); } catch { return {}; } };
+const project = (cwd) => (cwd ? cwd.split("/").filter(Boolean).pop() : "an unknown folder");
+const isCall = (e) => !NOTES.has(e.tool) && e.decision !== "ran" && e.agent !== "user" && e.agent !== "urd";
+function ago(ts) {
+  const s = (Date.now() - new Date(ts).getTime()) / 1000;
+  if (s < 60) return "Just now";
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} h ago`;
+  return new Date(ts).toLocaleDateString([], { month: "short", day: "numeric" });
+}
+const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+function remember(list) {
+  for (const x of list || []) {
+    const i = parse(x.input);
+    if (x.tool === "Snapshot" && i.for && !i.skipped) rel.set("s" + i.for, x);
+    if (x.tool === "Approval" && i.of) rel.set("a" + i.of, x);
+  }
+}
+const snapshotOf = (seq) => rel.get("s" + seq);
+const approvalOf = (seq) => rel.get("a" + seq);
+function since() {
+  if (range === "all") return "";
+  if (range === "today") { const d = new Date(); d.setHours(0, 0, 0, 0); return d.toISOString(); }
+  return new Date(Date.now() - (range === "7d" ? 7 : 30) * 86400000).toISOString();
+}
+const RANGE_WORDS = { today: "today", "7d": "in the last 7 days", "30d": "in the last 30 days", all: "since Urd started" };
+
+const plural = (n, one, many) => `${Number(n).toLocaleString()} ${n === 1 ? one : many || one + "s"}`;
+
+/** Plain words for an action. */
+function words(e) {
+  if (e.explain) return e.explain.replace(/\.$/, "");
+  if (NOTES.has(e.tool)) return e.summary;
+  const i = parse(e.input);
+  const f = i.file_path ?? i.notebook_path ?? i.path;
+  const verb = { Write: "Wrote", Edit: "Edited", MultiEdit: "Edited", Read: "Read", NotebookEdit: "Edited", Glob: "Looked for files", Grep: "Searched files" }[e.tool];
+  if (typeof f === "string") return `${verb || e.tool} ${f.split("/").pop()}`;
+  if (typeof i.command === "string") return `Ran ${i.command.length > 60 ? i.command.slice(0, 57) + "…" : i.command}`;
+  if (typeof i.pattern === "string") return `${verb || e.tool}: ${i.pattern}`;
+  if (e.tool.startsWith("mcp__")) return `Used ${e.tool.slice(5).replace("__", ": ")}`;
+  return e.tool;
+}
+const raw = (e) => { const i = parse(e.input); return typeof i.command === "string" ? i.command : (i.file_path ?? i.path ?? ""); };
+function result(e) {
+  if (waiting.some((w) => w.seq === e.seq)) return { cls: "waits", icon: "?", text: "Waiting for you on your phone" };
+  if (e.decision === "deny") return { cls: "no", icon: "✕", text: "Blocked by Urd" };
+  if (e.decision === "ask") {
+    const a = approvalOf(e.seq);
+    if (!a) return { cls: "waits", icon: "?", text: "Asked on the computer" };
+    const i = parse(a.input);
+    if (i.answer === "allow") return { cls: "ok", icon: "✓", text: i.allowance ? "Always allowed here" : i.grant ? "Approved for a while" : "Approved on your phone" };
+    if (i.answer === "abandoned") return { cls: "waits", icon: "!", text: "May have run" };
+    return { cls: "no", icon: "✕", text: i.answer === "deny" ? "Denied on your phone" : "Denied: no answer in time" };
+  }
+  return { cls: "neutral", icon: "•", text: snapshotOf(e.seq) ? "Done, can be undone" : "Done" };
+}
+
+// ---------- The day ----------
+function renderStory() {
+  if (!summary) return;
+  const { calls, asked: needed, blocked, undoable, agents, projects } = summary;
+  let story;
+  if (!calls) story = range === "today" ? "No agent has done anything today." : `No agent did anything ${RANGE_WORDS[range]}.`;
+  else {
+    const who = agents.length === 1 ? agentName(agents[0]) : `${agents.length} agents`;
+    const where = projects.length === 1 ? projects[0] : `${projects.length} projects`;
+    story = `${who} worked in ${where} ${RANGE_WORDS[range]}.`;
+    if (blocked && needed) story += ` ${plural(needed, "action")} needed you, and Urd blocked ${blocked.toLocaleString()}.`;
+    else if (needed) story += ` ${plural(needed, "action")} needed you.`;
+    else if (blocked) story += ` Urd blocked ${blocked.toLocaleString()}.`;
+    else story += " Nothing needed you.";
+  }
+  $("story").textContent = story;
+  const facts = $("facts");
+  facts.replaceChildren();
+  for (const [label, n] of [["Actions", calls], ["Needed you", needed], ["Blocked", blocked], ["Can be undone", undoable]]) {
+    const d = el("div");
+    d.append(el("dt", "", label), el("dd", "", n.toLocaleString()));
+    facts.append(d);
+  }
+}
+
+// ---------- Needs you, and alerts ----------
+function renderAttention() {
+  const now = Date.now();
+  const w = waiting.filter((x) => x.expires > now);
+  $("needs").hidden = !w.length;
+  $("needs-list").replaceChildren(...w.map((x) => {
+    const it = el("div", "item");
+    it.append(el("div", "what", x.explain.replace(/\.$/, "")), el("div", "where", `${agentName(x.agent)} in ${x.project}. Answer on your phone within ${Math.max(0, Math.round((x.expires - now) / 1000))} seconds.`));
+    const acts = el("div", "acts");
+    acts.append(stopMenu({ agent: x.agent, session: x.session, cwd: x.cwd }, "Stop this agent"));
+    it.append(acts);
+    return it;
+  }));
+  $("alarm").hidden = !alerts.length;
+  $("alarm-list").replaceChildren(...alerts.map((a) => {
+    const i = parse(a.input);
+    const it = el("div", "item");
+    it.append(el("div", "what", a.summary), el("div", "where", ago(a.ts)));
+    const acts = el("div", "acts");
+    if (i.agent && i.kind !== "unconnected") acts.append(stopMenu({ agent: i.agent, cwd: a.cwd }, "Stop this agent"));
+    it.append(acts);
+    return it;
+  }));
+}
+
+// ---------- Stop menu ----------
+function stopMenu(ref, label) {
+  const d = el("details", "menu");
+  const s = el("summary", "btn");
+  s.textContent = label;
+  const list = el("div", "menu-list");
+  const opt = (title, hint, body) => {
+    const b = el("button");
+    b.type = "button";
+    b.append(document.createTextNode(title), el("small", "", hint));
+    b.onclick = async () => {
+      d.open = false;
+      try { await post("/stop", body); toast(`Stopped. Let it run again from your phone, or with sudo urd resume.`); poll(); }
+      catch (err) { toast(err.message, true); }
+    };
+    list.append(b);
+  };
+  if (ref.session) opt("This session only", "Other work by the same agent continues", { scope: "session", agent: ref.agent, session: ref.session, cwd: ref.cwd });
+  opt(`${agentName(ref.agent)}, everywhere`, "Every session of this agent stops", { scope: "agent", agent: ref.agent });
+  if (ref.cwd) opt(`Every agent in ${project(ref.cwd)}`, "Agents in other projects continue", { scope: "project", cwd: ref.cwd });
+  d.append(s, list);
+  return d;
+}
+
+// ---------- Sessions ----------
+function renderSessions() {
+  const box = $("sess-list");
+  box.replaceChildren();
+  $("sess-pager").hidden = !sessTotal;
+  $("sess-count").textContent = `Showing ${Math.min(sessions.length, sessTotal).toLocaleString()} of ${plural(sessTotal, "session")}`;
+  $("btn-more").hidden = sessions.length >= sessTotal;
+  if (!sessions.length) {
+    box.append(el("p", "empty", range === "all" ? "When an agent starts working, its sessions appear here." : `No sessions ${RANGE_WORDS[range]}. Try a longer time range.`));
+    return;
+  }
+  for (const x of sessions) {
+    const { agent, session_id: session, cwd } = x;
+    const k = String(x.last_seq);
+    const art = el("article", "session");
+    const head = el("div", "session-head");
+    const sameDay = new Date(x.first_ts).toDateString() === new Date(x.last_ts).toDateString();
+    const day = (t) => new Date(t).toLocaleDateString([], { month: "short", day: "numeric" });
+    const onDay = new Date(x.last_ts).toDateString() === new Date().toDateString() ? "" : day(x.last_ts) + ", ";
+    const span = !sameDay ? `${day(x.first_ts)} to ${day(x.last_ts)}`
+      : clock(x.first_ts) === clock(x.last_ts) ? onDay + clock(x.first_ts)
+      : `${onDay}${clock(x.first_ts)} to ${clock(x.last_ts)}`;
+    head.append(el("h3", "", `${agentName(agent)} in ${project(cwd)}`), el("time", "", span));
+    const parts = [plural(x.calls, "action")];
+    if (x.asked) parts.push(`${x.asked.toLocaleString()} needed you`);
+    if (x.blocked) parts.push(`${x.blocked.toLocaleString()} blocked`);
+    if (x.undoable) parts.push(`${x.undoable.toLocaleString()} can be undone`);
+    art.append(head, el("p", "counts", parts.join(", ") + "."));
+    const open = expanded.has(k);
+    const ol = el("ol", "events");
+    for (const e of x.entries) {
+      const r = result(e);
+      const li = el("li", "ev");
+      li.tabIndex = 0;
+      li.onclick = li.onkeydown = (ev) => { if (ev.type === "click" || ev.key === "Enter") showEntry(e); };
+      li.append(el("span", "icon " + r.cls, r.icon), el("span", "", words(e)), el("span", "result", r.text), el("time", "result", ago(e.ts)));
+      ol.append(li);
+    }
+    if (!x.entries.length) ol.append(el("li", "result", "Only everyday actions, like reading and searching files."));
+    art.append(ol);
+    const foot = el("div", "session-foot");
+    if (open && x.calls > x.entries.length) {
+      foot.append(btn(`See all ${x.calls.toLocaleString()} in Everything`, "quiet", () => { scope = { agent, session: session || "", cwd: cwd || "", label: `${agentName(agent)} in ${project(cwd)}` }; switchTab("everything"); }));
+    }
+    if (x.calls > x.entries.length || open) {
+      foot.append(btn(open ? "Show only what mattered" : `Show all ${x.calls.toLocaleString()} actions`, "quiet", async () => { open ? expanded.delete(k) : expanded.add(k); await loadSessions(); renderSessions(); }));
+    }
+    foot.append(el("span", "grow"));
+    if (x.undoable) foot.append(btn("Roll back this session", "", () => showRollback({ agent, session, cwd })));
+    foot.append(stopMenu({ agent, session, cwd }, "Stop"));
+    art.append(foot);
+    box.append(art);
+  }
+}
+
+// ---------- Everything ----------
+function renderEverything() {
+  const chip = $("f-chip");
+  chip.replaceChildren();
+  if (scope) {
+    const c = el("span", "chip", `Only ${scope.label}, this session`);
+    const x = btn("✕", "", () => { scope = null; reloadPage(); });
+    x.className = ""; x.setAttribute("aria-label", "Show every session");
+    c.append(x);
+    chip.append(c);
+  }
+  const tbody = $("rows");
+  tbody.replaceChildren();
+  for (const e of rows) {
+    const tr = el("tr");
+    tr.tabIndex = 0;
+    tr.onclick = tr.onkeydown = (ev) => { if (ev.type === "click" || ev.key === "Enter") showEntry(e); };
+    const who = el("td", "who", agentName(e.agent));
+    if (e.cwd) who.append(el("small", "", project(e.cwd)));
+    const w = words(e), cmd = raw(e);
+    const what = el("td", "", w);
+    if (cmd && isCall(e) && !w.includes(cmd)) what.append(el("span", "cmd", cmd.length > 160 ? cmd.slice(0, 157) + "…" : cmd));
+    const r = result(e);
+    tr.append(el("td", "when", ago(e.ts)), who, what, el("td", "result " + r.cls, NOTES.has(e.tool) ? "" : r.text));
+    tbody.append(tr);
+  }
+  if (!rows.length) {
+    const tr = el("tr");
+    const td = el("td", "empty", cursors.length ? "Nothing older." : `Nothing matches ${range === "all" ? "these filters" : "these filters " + RANGE_WORDS[range]}.`);
+    td.colSpan = 4; tr.append(td); tbody.append(tr);
+  }
+  const from = cursors.length * PAGE + 1;
+  $("page-info").textContent = !rows.length ? "" : cursors.length ? `Showing ${from.toLocaleString()} to ${(from + rows.length - 1).toLocaleString()}` : `Showing the newest ${rows.length}`;
+  $("btn-newer").disabled = !cursors.length;
+  $("btn-older").disabled = rows.length < PAGE;
+}
+function fillAgents(agents) {
+  const sel = $("f-agent");
+  if (sel.options.length - 1 === agents.length) return;
+  const keep = sel.value;
+  sel.replaceChildren(el("option", "", "All agents"));
+  sel.options[0].value = "";
+  for (const a of agents) { const o = el("option", "", agentName(a)); o.value = a; sel.append(o); }
+  sel.value = keep;
+}
+
+// ---------- Side column ----------
+function renderSide() {
+  const now = Date.now();
+  const stops = status.stops || [];
+  const sb = $("stops");
+  sb.replaceChildren();
+  if (status.frozen) sb.append(el("p", "", "Every agent is stopped. Let them run again from your phone, or with sudo urd resume."));
+  else if (!stops.length) sb.append(el("p", "", "Nothing is stopped."));
+  if (stops.length) {
+    const ul = el("ul");
+    for (const x of stops) {
+      const li = el("li");
+      li.append(el("span", "t", x.label), el("small", "", `Run again from your phone, or: sudo urd resume --id ${x.id}`));
+      ul.append(li);
+    }
+    sb.append(ul);
+  }
+  const unchecked = status.unconnected || [];
+  $("unchecked-sec").hidden = !unchecked.length;
+  $("unchecked").replaceChildren(listOf(unchecked, (u) => {
+    const how = el("small", "");
+    how.append("Quit it and start it again with ", el("code", "", u.hint));
+    return [`${u.label} is running, and Urd can't see what it does`, how, el("span")];
+  }));
+  const grants = (status.grants || []).filter((g) => g.until > now);
+  $("grants-sec").hidden = !grants.length;
+  $("grants").replaceChildren(listOf(grants, (g) => [g.explain.replace(/\.$/, ""), `${agentName(g.agent)} in ${g.project}, until ${clock(g.until)}`, btn("End", "", async () => { await post("/grants/revoke", { id: g.id }); poll(); })]));
+  const allow = status.allowances || [];
+  $("allow-sec").hidden = !allow.length;
+  $("allow").replaceChildren(listOf(allow, (a) => [a.explain.replace(/\.$/, ""), `${agentName(a.agent)} in ${a.project}`, btn("Remove", "", async () => { await post("/allowances/remove", { id: a.id }); poll(); })]));
+  // Only offer what would do something.
+  $("btn-deny-all").hidden = !waiting.length;
+  $("btn-end-grants").hidden = !grants.length;
+  $("quick-none").hidden = !!(waiting.length || grants.length);
+}
+function listOf(items, row) {
+  const ul = el("ul");
+  for (const it of items) {
+    const [t, sub, b] = row(it);
+    const li = el("li");
+    li.append(el("span", "t", t), sub instanceof Node ? sub : el("small", "", sub), b);
+    ul.append(li);
+  }
+  return ul;
+}
+
+// ---------- Drawer: details, undo and rollback ----------
+function openDrawer(...children) {
+  $("drawer-body").replaceChildren(...children);
+  $("drawer").hidden = $("scrim").hidden = false;
+  $("drawer-close").focus();
+}
+function closeDrawer() { $("drawer").hidden = $("scrim").hidden = true; }
+function showEntry(e) {
+  const r = result(e);
+  const parts = [el("div", "result", `${agentName(e.agent)}, ${new Date(e.ts).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}`), el("h2", "", words(e)), el("div", r.cls, r.text)];
+  const dl = el("dl");
+  const add = (k, v) => { if (v) dl.append(el("dt", "", k), el("dd", "", v)); };
+  add("Project", e.cwd ? `${project(e.cwd)} (${e.cwd})` : "");
+  if (e.tier !== "low") add("Why Urd cared", e.summary);
+  add("Risk", { low: "Everyday", medium: "Worth noting", high: "Needs a person", critical: "Never allowed" }[e.tier]);
+  parts.push(dl);
+  const cmd = raw(e);
+  if (cmd) parts.push(el("h3", "", "Exactly what it ran"), el("pre", "", cmd));
+  const snap = snapshotOf(e.seq);
+  if (snap) {
+    const area = el("div");
+    area.append(el("p", "", "Urd saved the files before this happened, so you can put them back."), el("div", "actions"));
+    area.lastChild.append(btn("See what undo would change", "primary", () => previewUndo(e, area)));
+    parts.push(el("h3", "", "Undo"), area);
+  }
+  const details = el("details");
+  details.append(el("summary", "", "Technical details"), el("pre", "", JSON.stringify(parse(e.input), null, 2)), el("p", "result", `Entry #${e.seq}, fingerprint ${e.hash.slice(0, 16)}…`));
+  parts.push(el("h3", "", ""), details);
+  openDrawer(...parts);
+}
+function fileList(title, files) {
+  if (!files.length) return [];
+  const ul = el("ul", "files");
+  for (const f of files.slice(0, 15)) ul.append(el("li", "", f));
+  if (files.length > 15) ul.append(el("li", "", `and ${files.length - 15} more`));
+  return [el("p", "", `${title} (${files.length})`), ul];
+}
+async function previewUndo(e, area) {
+  area.replaceChildren(el("p", "result", "Checking the files…"));
+  const p = await api("/undo-plan?seq=" + e.seq).catch((err) => ({ ok: false, message: err.message }));
+  if (!p.ok) return area.replaceChildren(el("p", "note bad", p.message));
+  if (p.tampered) return area.replaceChildren(el("p", "note bad", "This snapshot was changed after it was saved, so Urd won't use it."));
+  const n = p.restore.length + p.recreate.length + p.remove.length;
+  if (!n) return area.replaceChildren(el("p", "note", "Nothing to undo: the files already match what was saved."));
+  const go = btn(`Put ${plural(n, "file")} back`, "primary", async () => {
+    go.disabled = true;
+    try {
+      const r = await post("/undo", { seq: e.seq });
+      area.replaceChildren(el("p", "note", `Done. ${plural(r.files, "file")} put back.${r.undoSeq ? " Changed your mind? This undo can itself be undone from the list." : ""}`));
+      poll();
+    } catch (err) { area.append(el("p", "note bad", err.message)); go.disabled = false; }
+  });
+  const acts = el("div", "actions");
+  acts.append(go);
+  area.replaceChildren(
+    el("p", "", `Files in ${project(p.root)} as they were at ${clock(p.created)}. What's there now is saved first.`),
+    ...fileList("Changed since, will be put back", p.restore),
+    ...fileList("Deleted since, will come back", p.recreate),
+    ...fileList("Created by the agent, will be removed", p.remove),
+    ...fileList("Created later, will be left alone", p.newer),
+    acts,
+  );
+}
+async function showRollback(ref) {
+  const area = el("div");
+  openDrawer(el("div", "result", "Roll back a session"), el("h2", "", `Undo everything ${agentName(ref.agent)} changed in ${project(ref.cwd)}`), area);
+  area.append(el("p", "result", "Checking the files…"));
+  const q = new URLSearchParams({ agent: ref.agent, session: ref.session || "", cwd: ref.cwd || "" });
+  const p = await api("/rollback-plan?" + q).catch((err) => ({ steps: [], files: [], problems: [err.message] }));
+  area.replaceChildren();
+  if (!p.steps.length) return area.append(el("p", "note", "Nothing in this session can be undone."));
+  area.append(el("p", "", `Urd will undo ${plural(p.steps.length, "change")}, newest first. Other sessions and other agents' work stay as they are. What's there now is saved first, so this can be undone too.`));
+  area.append(...fileList("Files that may change", p.files));
+  for (const pr of p.problems) area.append(el("p", "note bad", pr));
+  const acts = el("div", "actions");
+  const go = btn("Roll back this session", "primary", async () => {
+    go.disabled = true;
+    try {
+      const r = await post("/rollback", ref);
+      area.replaceChildren(el("p", r.stoppedAt ? "note bad" : "note", r.stoppedAt ? `Undid ${plural(r.undone.length, "change")}, then stopped: ${r.stoppedAt}` : `Done. ${plural(r.undone.length, "change")} undone, ${plural(r.files, "file")} put back.`));
+      poll();
+    } catch (err) { area.append(el("p", "note bad", err.message)); go.disabled = false; }
+  });
+  acts.append(go, btn("Cancel", "quiet", closeDrawer));
+  area.append(acts);
+}
+
+// ---------- Small helpers ----------
+let toastTimer;
+function toast(text, bad) {
+  const t = $("err");
+  t.textContent = text;
+  t.className = bad ? "error" : "note";
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.hidden = true), 8000);
+}
+
+function render() {
+  renderStory();
+  renderAttention();
+  renderSide();
+  if (tab === "sessions") renderSessions(); else renderEverything();
+}
+
+// ---------- Loading: one screen at a time, from the daemon ----------
+async function fetchSessions() {
+  const q = (offset, limit) => api(`/sessions?since=${encodeURIComponent(since() || "1970-01-01T00:00:00Z")}&offset=${offset}&limit=${limit}&open=${[...expanded].join(",")}`);
+  return Promise.all(Array.from({ length: sessPages }, (_, i) => q(i * SESS, SESS)));
+}
+function applySessions(pages) {
+  sessions = pages.flatMap((p) => p.sessions);
+  sessTotal = pages[0].total;
+  for (const x of sessions) remember(x.related);
+}
+async function loadSessions() { const mine = generation; const p = await fetchSessions(); if (mine === generation) applySessions(p); }
+function pageQuery(before) {
+  const p = new URLSearchParams({ limit: String(PAGE) });
+  const s = since();
+  if (s) p.set("since", s);
+  if (before) p.set("before", String(before));
+  if ($("f-agent").value) p.set("agent", $("f-agent").value);
+  if ($("f-show").value) p.set("show", $("f-show").value);
+  if ($("f-text").value.trim()) p.set("q", $("f-text").value.trim());
+  if ($("f-notes").checked) p.set("notes", "1");
+  if (scope) { p.set("agent", scope.agent); p.set("session", scope.session); p.set("cwd", scope.cwd); }
+  return "/page?" + p;
+}
+/** Reload what's on screen. Called on start, on a filter change, and when something new is recorded. */
+let generation = 0;
+async function refresh() {
+  // A slow answer to an older question (a search you've since changed) must not overwrite a newer one.
+  const mine = ++generation;
+  const main = tab === "sessions" ? $("tab-sessions") : $("tab-everything");
+  main.classList.add("loading");
+  try {
+    const q = since() || "1970-01-01T00:00:00Z";
+    const [sm, al, page] = await Promise.all([
+      api("/summary?since=" + encodeURIComponent(q)),
+      api("/page?tool=Alert&limit=5&since=" + encodeURIComponent(new Date(Date.now() - 86400000).toISOString())),
+      tab === "sessions" ? fetchSessions() : api(pageQuery(cursors.at(-1))),
+    ]);
+    if (mine !== generation) return;
+    summary = sm; alerts = al.entries;
+    if (tab === "sessions") applySessions(page); else { rows = page.entries; remember(page.related); fillAgents(page.agents); }
+    lastSeq = Math.max(lastSeq, summary.last || 0);
+    render();
+  } catch (e) { toast(e.message, true); }
+  finally { if (mine === generation) main.classList.remove("loading"); }
+}
+function reloadPage() { cursors = []; refresh(); }
+function switchTab(t) {
+  tab = t;
+  for (const x of document.querySelectorAll(".tabs button")) x.setAttribute("aria-selected", String(x.dataset.tab === t));
+  $("tab-sessions").hidden = tab !== "sessions";
+  $("tab-everything").hidden = tab !== "everything";
+  if (t === "everything") cursors = [];
+  refresh();
+}
+
+async function poll() {
+  try {
+    // Only ask for what's new since the last look: cheap however long the record is.
+    const [r, st, pend] = await Promise.all([api("/log?n=200&after=" + lastSeq), api("/status"), api("/pending").catch(() => ({ waiting: [] }))]);
+    status = st;
+    waiting = pend.waiting || [];
+    const stopped = st.frozen;
+    $("state").className = "state" + (stopped ? " stopped" : "");
+    $("state-text").textContent = stopped ? "All agents stopped" : st.stops?.length ? `Running, ${plural(st.stops.length, "stop")} in place` : "Agents running";
+    $("route").textContent = st.away && st.phones.length ? "Approvals go to your phone" : "Approvals stay on this computer";
+    $("btn-stop").disabled = stopped;
+    const fresh = r.entries.length > 0;
+    if (fresh) { lastSeq = r.entries.at(-1).seq; remember(r.entries); }
+    const key = JSON.stringify([st.frozen, st.stops, st.grants, st.allowances, (st.unconnected || []).map((u) => u.pid), waiting.map((w) => w.seq)]);
+    const menuOpen = !!document.querySelector("details.menu[open]");
+    if (menuOpen) return;
+    // New activity reloads the screen, except when you're reading an older page of Everything.
+    if (fresh && !(tab === "everything" && cursors.length)) { lastKey = key; await refresh(); }
+    else if (key !== lastKey) { lastKey = key; render(); }
+    else renderAttention(); // countdowns
+  } catch (e) {
+    toast("Lost contact with Urd: " + e.message, true);
+  }
+}
+async function verify() {
+  try {
+    const v = await api("/verify");
+    $("record").textContent = v.ok
+      ? `Intact. All ${plural(v.count, "entry", "entries")} are in order${v.signed ? ", and signed by Urd" : ""}.`
+      : `Altered: ${v.problems[0] || "an entry doesn't match"}. Run urd verify for details.`;
+    $("record").className = v.ok ? "" : "error";
+  } catch { /* shown by poll */ }
+}
+
+$("btn-stop").onclick = async () => {
+  if (!confirm("Stop every agent now? What they're doing ends, and nothing runs until you let them run again.")) return;
+  await post("/freeze");
+  poll();
+};
+$("btn-deny-all").onclick = async () => { await post("/deny-all"); poll(); };
+$("btn-end-grants").onclick = async () => { await post("/grants/revoke", { id: "all" }); poll(); };
+$("btn-more").onclick = async () => { sessPages++; await loadSessions().catch((e) => toast(e.message, true)); renderSessions(); };
+$("btn-older").onclick = async () => { if (!rows.length) return; cursors.push(rows.at(-1).seq); await refresh(); window.scrollTo({ top: $("tab-everything").offsetTop - 80 }); };
+$("btn-newer").onclick = async () => { cursors.pop(); await refresh(); };
+for (const b of document.querySelectorAll(".range button")) b.onclick = () => {
+  range = b.dataset.range;
+  for (const x of document.querySelectorAll(".range button")) x.setAttribute("aria-pressed", String(x === b));
+  sessPages = 1; cursors = [];
+  refresh();
+};
+$("drawer-close").onclick = closeDrawer;
+$("scrim").onclick = closeDrawer;
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
+for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => switchTab(b.dataset.tab);
+for (const id of ["f-agent", "f-show", "f-notes"]) $(id).onchange = reloadPage;
+let typing;
+$("f-text").oninput = () => { clearTimeout(typing); typing = setTimeout(reloadPage, 300); };
+document.addEventListener("click", (e) => { for (const d of document.querySelectorAll("details.menu[open]")) if (!d.contains(e.target)) d.open = false; });
+
+refresh().then(poll).then(verify).catch((e) => toast(e.message, true));
+setInterval(poll, 3000);
+setInterval(verify, 30000);
+</script>
+</body>
+</html>

@@ -1,0 +1,263 @@
+import fs from "node:fs";
+import path from "node:path";
+import { parse as parseYaml } from "yaml";
+import { DEFAULT_POLICY_YAML } from "./defaultPolicy.js";
+import { detectFileTool, detectMcpTool, detectShell, type DetectorContext, type Finding } from "./detectors.js";
+import { matchesAny, policyPath, resolveFrom, urdHome, userHome } from "./paths.js";
+import { TIER_DECISION, TIER_ORDER, tierRank, type RuleMatch, type Tier, type ToolCall, type Verdict } from "./types.js";
+import { DEFAULT_SNAPSHOT_SETTINGS, type SnapshotSettings } from "./snapshot.js";
+
+export interface CustomRule {
+  id: string;
+  tier: Tier;
+  tool?: RegExp;
+  command?: RegExp;
+  path?: string[];
+  access: "read" | "write" | "any";
+  reason: string;
+}
+
+export interface SnapshotPolicy {
+  /** Snapshot the project folder before shell commands at these tiers. */
+  folderOnTiers: Tier[];
+  /** Save each file before a Write or Edit changes it. */
+  fileEdits: boolean;
+  settings: SnapshotSettings;
+}
+
+export interface Policy {
+  snapshots: SnapshotPolicy;
+  protectedPaths: string[];
+  secretPaths: string[];
+  notSecretPaths: string[];
+  protectedBranches: string[];
+  detectorTiers: Record<string, Tier>;
+  rules: CustomRule[];
+  /** Where it came from, for messages. */
+  source: string;
+}
+
+export class PolicyError extends Error {}
+
+const WRITE_TOOLS = /^(Write|Edit|MultiEdit|NotebookEdit)$/;
+const READ_TOOLS = /^(Read|Grep|Glob|LS)$/;
+
+function asTier(v: unknown, where: string): Tier {
+  if (typeof v === "string" && (TIER_ORDER as readonly string[]).includes(v)) return v as Tier;
+  throw new PolicyError(`${where}: tier must be one of ${TIER_ORDER.join(", ")} (got ${JSON.stringify(v)})`);
+}
+
+function asStringList(v: unknown, where: string): string[] {
+  if (v === undefined || v === null) return [];
+  if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v as string[];
+  throw new PolicyError(`${where} must be a list of strings`);
+}
+
+function asRegExp(v: unknown, where: string, anchored: boolean): RegExp | undefined {
+  if (v === undefined || v === null) return undefined;
+  if (typeof v !== "string" || v === "") throw new PolicyError(`${where} must be a non-empty string`);
+  try {
+    return new RegExp(anchored ? `^(?:${v})$` : v, anchored ? "" : "i");
+  } catch (e) {
+    throw new PolicyError(`${where} is not a valid regular expression: ${(e as Error).message}`);
+  }
+}
+
+export function parsePolicy(text: string, source = "policy"): Policy {
+  let doc: unknown;
+  try {
+    doc = parseYaml(text);
+  } catch (e) {
+    throw new PolicyError(`${source}: not valid YAML: ${(e as Error).message}`);
+  }
+  if (typeof doc !== "object" || doc === null) throw new PolicyError(`${source}: empty or not a mapping`);
+  const d = doc as Record<string, unknown>;
+  if (d.version !== 1) throw new PolicyError(`${source}: version must be 1`);
+
+  const paths = (d.paths ?? {}) as Record<string, unknown>;
+  const branches = (d.branches ?? {}) as Record<string, unknown>;
+  const detectorsRaw = (d.detectors ?? {}) as Record<string, unknown>;
+  const detectorTiers: Record<string, Tier> = {};
+  for (const [k, v] of Object.entries(detectorsRaw)) detectorTiers[k] = asTier(v, `${source}: detectors.${k}`);
+
+  const rulesRaw = d.rules ?? [];
+  if (!Array.isArray(rulesRaw)) throw new PolicyError(`${source}: rules must be a list`);
+  const ids = new Set<string>();
+  const rules: CustomRule[] = rulesRaw.map((r, i) => {
+    if (typeof r !== "object" || r === null) throw new PolicyError(`${source}: rules[${i}] must be a mapping`);
+    const rr = r as Record<string, unknown>;
+    const where = `${source}: rule ${typeof rr.id === "string" ? `"${rr.id}"` : `#${i + 1}`}`;
+    if (typeof rr.id !== "string" || !rr.id) throw new PolicyError(`${where} needs an id`);
+    if (ids.has(rr.id)) throw new PolicyError(`${where}: duplicate id`);
+    ids.add(rr.id);
+    const access = rr.access ?? "any";
+    if (access !== "read" && access !== "write" && access !== "any") throw new PolicyError(`${where}: access must be read, write or any`);
+    const rule: CustomRule = {
+      id: rr.id,
+      tier: asTier(rr.tier, where),
+      tool: asRegExp(rr.tool, `${where} tool`, true),
+      command: asRegExp(rr.command, `${where} command`, false),
+      path: rr.path === undefined ? undefined : asStringList(rr.path, `${where} path`),
+      access,
+      reason: typeof rr.reason === "string" ? rr.reason : `Matched rule ${rr.id}`,
+    };
+    if (!rule.tool && !rule.command && !rule.path) throw new PolicyError(`${where} needs at least one of tool, command or path`);
+    return rule;
+  });
+
+  const snap = (d.snapshots ?? {}) as Record<string, unknown>;
+  const num = (v: unknown, def: number, where: string) => {
+    if (v === undefined) return def;
+    if (typeof v !== "number" || !(v > 0)) throw new PolicyError(`${source}: snapshots.${where} must be a positive number`);
+    return v;
+  };
+  const snapshots: SnapshotPolicy = {
+    folderOnTiers:
+      snap.folderOnTiers === undefined
+        ? ["medium", "high"]
+        : asStringList(snap.folderOnTiers, `${source}: snapshots.folderOnTiers`).map((t) => asTier(t, `${source}: snapshots.folderOnTiers`)),
+    fileEdits: snap.fileEdits === undefined ? true : snap.fileEdits === true,
+    settings: {
+      exclude: snap.exclude === undefined ? DEFAULT_SNAPSHOT_SETTINGS.exclude : asStringList(snap.exclude, `${source}: snapshots.exclude`),
+      maxBytes: num(snap.maxFolderMB, DEFAULT_SNAPSHOT_SETTINGS.maxBytes / 1048576, "maxFolderMB") * 1048576,
+      maxFiles: num(snap.maxFiles, DEFAULT_SNAPSHOT_SETTINGS.maxFiles, "maxFiles"),
+      keepDays: num(snap.keepDays, DEFAULT_SNAPSHOT_SETTINGS.keepDays, "keepDays"),
+      timeBudgetMs: DEFAULT_SNAPSHOT_SETTINGS.timeBudgetMs,
+    },
+  };
+
+  const policy: Policy = {
+    snapshots,
+    protectedPaths: asStringList(paths.protected, `${source}: paths.protected`),
+    secretPaths: asStringList(paths.secrets, `${source}: paths.secrets`),
+    notSecretPaths: asStringList(paths.notSecrets, `${source}: paths.notSecrets`),
+    protectedBranches: asStringList(branches.protected, `${source}: branches.protected`),
+    detectorTiers,
+    rules,
+    source,
+  };
+  // Urd's own files are always protected, whatever the file says.
+  // Always protected, whatever an older policy file lists: Urd itself and the hook files that connect agents to it.
+  policy.protectedPaths.push(path.join(urdHome(), "**"), policyPath(), "~/.gemini/config/hooks.json", "~/.cursor/hooks.json", "~/.claude/settings.json");
+  return policy;
+}
+
+let shippedTiers: Record<string, Tier> | null = null;
+/** The tiers in the policy Urd ships with. */
+/**
+ * Checks a policy file can't rate lower than this. Getting root or switching Urd off would let
+ * an agent undo every other protection, so these hold whatever an older or edited policy says.
+ */
+const FLOORS: Record<string, Tier> = { "app-escape": "high", "admin-rights": "high", "sudo-password": "critical", "tamper-urd": "critical", "bait-touched": "critical" };
+const ORDER: Tier[] = ["low", "medium", "high", "critical"];
+function atLeast(t: Tier, floor: Tier | undefined): Tier {
+  return floor && ORDER.indexOf(floor) > ORDER.indexOf(t) ? floor : t;
+}
+
+function builtInTiers(): Record<string, Tier> {
+  shippedTiers ??= parsePolicy(DEFAULT_POLICY_YAML, "built-in default policy").detectorTiers;
+  return shippedTiers;
+}
+
+export function defaultPolicy(): Policy {
+  return parsePolicy(DEFAULT_POLICY_YAML, "built-in default policy");
+}
+
+/** Load the policy file, or the built-in default if none exists yet. */
+export function loadPolicy(file = policyPath()): Policy {
+  if (!fs.existsSync(file)) return defaultPolicy();
+  return parsePolicy(fs.readFileSync(file, "utf8"), file);
+}
+
+export function evaluate(call: ToolCall, policy: Policy, cwdOverride?: string): Verdict {
+  const home = userHome();
+  const cwd = cwdOverride ?? call.cwd ?? process.cwd();
+  const ctx: DetectorContext = {
+    cwd,
+    home,
+    protectedPaths: policy.protectedPaths,
+    secretPaths: policy.secretPaths,
+    protectedBranches: policy.protectedBranches,
+    scripts: call.urd_scripts ?? undefined,
+    files: call.urd_files ?? undefined,
+    nearbySecrets: call.urd_nearby_secrets ?? undefined,
+  };
+
+  const tool = call.tool_name ?? "";
+  const input = call.tool_input ?? {};
+  let findings: Finding[] = [];
+
+  if (tool === "Bash") {
+    const command = input.command;
+    if (typeof command !== "string") {
+      findings.push({ detector: "unanalyzable", detail: "Shell call has no command text" });
+    } else {
+      findings = detectShell(command, ctx);
+    }
+  } else if (WRITE_TOOLS.test(tool) || READ_TOOLS.test(tool)) {
+    findings = detectFileTool(tool, input, ctx);
+  } else if (tool.startsWith("mcp__")) {
+    findings = detectMcpTool(tool, input, ctx);
+  }
+
+  // Say so when the check of what a publish would upload didn't run, so the approval request shows it.
+  if (findings.some((f) => f.detector === "package-publish") && !call.urd_publish?.files) {
+    findings.push({
+      detector: "publish-unchecked",
+      detail: call.urd_publish
+        ? "Urd couldn't check which files this would publish (npm pack failed or took over 15 seconds), so a secrets file could be included"
+        : "Urd couldn't check which files this would publish (the step that lists them didn't run; an outdated hook? run urd doctor), so a secrets file could be included",
+    });
+  }
+
+  // A publish that would upload a secrets file: public, and not really undoable.
+  if (tool === "Bash" && call.urd_publish?.files) {
+    const leaked = call.urd_publish.files.filter(
+      (f) => matchesAny(f, policy.secretPaths, home) && !matchesAny(f, policy.notSecretPaths, home),
+    );
+    if (leaked.length) {
+      const names = leaked.map((f) => path.relative(cwd, f) || f);
+      findings.push({
+        detector: "publish-secrets",
+        detail: `The package would publish ${names.slice(0, 3).join(", ")}${names.length > 3 ? ` and ${names.length - 3} more` : ""}, which ${names.length === 1 ? "holds" : "hold"} secrets. Leave them out with "files" in package.json or a .npmignore, and check with: npm pack --dry-run`,
+      });
+    }
+  }
+
+  // Look-alike files such as .env.example are not secrets.
+  findings = findings.filter((f) => {
+    if (f.detector !== "secret-access") return true;
+    return !(f.path && matchesAny(f.path, policy.notSecretPaths, home));
+  });
+
+  const matches: RuleMatch[] = findings.map((f) => ({
+    ruleId: f.detector,
+    // A check your policy file doesn't rate (it predates the check) gets the tier Urd ships with,
+    // so new protections arrive at full strength. Unknown to both: high, not ignored.
+    tier: atLeast(policy.detectorTiers[f.detector] ?? builtInTiers()[f.detector] ?? "high", FLOORS[f.detector]),
+    reason: f.detail,
+  }));
+
+  for (const rule of policy.rules) {
+    if (rule.tool && !rule.tool.test(tool)) continue;
+    if (rule.command) {
+      const command = input.command;
+      if (typeof command !== "string" || !rule.command.test(command)) continue;
+    }
+    if (rule.path) {
+      const raw = input.file_path ?? input.notebook_path ?? input.path;
+      if (typeof raw !== "string") continue;
+      if (rule.access === "write" && !WRITE_TOOLS.test(tool)) continue;
+      if (rule.access === "read" && !READ_TOOLS.test(tool)) continue;
+      const abs = resolveFrom(raw, cwd, home);
+      if (!matchesAny(abs, rule.path, home)) continue;
+    }
+    matches.push({ ruleId: rule.id, tier: rule.tier, reason: rule.reason });
+  }
+
+  let tier: Tier = "low";
+  for (const m of matches) if (tierRank(m.tier) > tierRank(tier)) tier = m.tier;
+  const top = matches.filter((m) => m.tier === tier);
+  const summary = top.length > 0 ? top.map((m) => m.reason).join("; ") : "No risk found";
+  return { tier, decision: TIER_DECISION[tier], matches, summary, paths: findings.map((f) => f.path).filter((x): x is string => !!x) };
+}

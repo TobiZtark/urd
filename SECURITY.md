@@ -1,0 +1,60 @@
+# Security model
+
+Urd sits between AI agents and your computer. It checks each action before it runs, keeps a signed record, and lets you approve, stop and undo from your phone. This page says what it protects against, what it doesn't, and why.
+
+## Reporting a vulnerability
+
+Please report security problems privately, not in a public issue: use **Report a vulnerability** on the repository's Security tab (GitHub private advisories). You'll get a reply within 3 working days. Ways around Urd that we confirm are added to the bypass suite (`test/bypass.test.ts`) and fixed in the open.
+
+## How it's built
+
+| Part | Runs as | Can an agent change it? |
+|---|---|---|
+| The daemon, its record, snapshots index and keys | Urd's own system user (`_urd`, `urd`) | No: a different user's files. |
+| The program and its copy of Node.js | root (`/usr/local/lib/urd`) | No. |
+| The policy | root (`/usr/local/etc/urd/policy.yaml`) | No. |
+| Claude Code's and Cursor's hook settings | root (managed settings) | No. |
+| Antigravity's hook settings | you (`~/.gemini/config/hooks.json`) | Blocked by policy for every agent Urd checks; Antigravity's own sandbox also keeps its agent out of that folder. |
+| The relay | your own server | Only sees encrypted messages and fingerprints. |
+| Your phone | you | Holds the key that approves; pairing needs root and a matching code. |
+
+Agents run as you. Everything that loosens protection (letting stopped agents run, keeping approvals off your phone, pairing a phone, replacing a decoy, unlocking files) needs either root on the computer or your phone.
+
+## What Urd protects against
+
+- **Destructive and risky commands** from agents connected through hooks (Claude Code, Cursor, Antigravity) or started with `urd run`: deleting your home folder, force pushes, publishing, reading secrets files, sending files out, changing startup files, scheduled jobs.
+- **Indirect routes** to the same actions: variables, `eval`, subshells, wrappers like `env` and `xargs`, inline Python and Node, scripts the command runs (read just before they run), npm scripts, recursive searches over a folder holding secrets, git history. Over 90 such attempts are tested on every release.
+- **Switching Urd off from the agent's side:** the hooks, the policy, the daemon and the record belong to other users; commands that try to stop or edit them are blocked.
+- **Getting root:** `sudo`, `su` and `doas` always ask you, one action at a time, and a password handed to sudo by a program is blocked. Your policy can't rate these lower.
+- **Changes behind your back:** the record is hash-chained and signed; its latest fingerprint is copied to the relay, so a cut-short record is caught.
+- **Outages:** if the daemon is down or hung, every hook blocks; if the relay is down while you're away, requests are denied, not waved through.
+
+## What Urd can't protect against
+
+**An agent with root.** Root can switch Urd off, change its policy, delete its record and remove its hooks. No program on the same computer can stop that. What Urd does instead:
+
+- it keeps agents from getting root without you (above), and `urd doctor` warns if `sudo` works without a password;
+- it alerts your phone if an agent it recognises is running as root;
+- when Urd is stopped, it tells the relay, and if your computer doesn't check in again within 3 minutes your phone is told. A forced kill gives no warning, but Urd reports it the next time it starts, and the phone app shows when your computer last checked in.
+
+So never run agents with `sudo`, and don't give your user passwordless sudo.
+
+**Programs running as you that Urd doesn't see.** Urd checks agents through their hooks, or through its shell when started with `urd run`. A program that isn't an agent Urd knows, or an agent started without `urd run`, isn't checked (Urd warns when it recognises one running). `urd run` is a seatbelt: a program calling `/bin/bash` by its full path from native code goes around it. For the files that matter most, `sudo urd lock` makes the operating system refuse any change or deletion, whatever program asks.
+
+**Reads of locked files.** A lock stops changes and deletion, not reading. Urd asks before a checked agent reads a secrets file, but an unchecked program can still read it.
+
+**Made-up reports.** Claude Code's and Cursor's hooks run as you, and so do agents, so any program running as you can talk to Urd's socket. It can't loosen anything (that needs root or your phone), but it can stop agents, start an undo, and add made-up entries that look like an agent's calls. `urd verify` proves entries weren't changed after being written, not that an agent's reports are true. Actions that come through the socket without root are recorded as "a program on this computer", never as you.
+
+**Scripts changed after the check.** A script is read just before the command runs; one changed in between, one over 64 KB, or code a script loads from other files isn't checked.
+
+**Your phone.** Anyone holding your unlocked phone can approve. Turn on the fingerprint check in the phone app, and remove a lost phone with `sudo urd unpair --all`.
+
+**The relay's metadata.** It can't read messages, but it knows when your computer asks for approval and when your phone answers.
+
+**Agents' own behaviour.** Some agents may answer an "ask" without you in some modes; Urd sends those requests to your phone, or denies them, in Claude Code's auto, bypassPermissions and dontAsk modes. Antigravity's documentation doesn't say how it treats a failed hook, so Urd's hook always answers, and the answer is no when Urd can't be reached.
+
+## Data
+
+- **The record** stays on your computer. Prompts are never recorded. Passwords and tokens in commands are masked before anything is stored or sent.
+- **The relay** stores encrypted messages for up to a day, and the latest fingerprints of your record.
+- **The daily digest**, if you give Urd a Claude API key, sends a masked plain-language summary to the Claude API: project and agent names and short descriptions, never commands, file contents or secrets.

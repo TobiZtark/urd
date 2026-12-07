@@ -1,0 +1,34 @@
+name: Bug
+description: Something broke or behaved oddly.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Urd version
+      description: The first line of `urd doctor`, or `urd --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Agent
+      multiple: true
+      options: [Claude Code, Cursor, Antigravity, Codex, Aider, Gemini CLI, Other, Not related to an agent]
+  - type: input
+    id: system
+    attributes:
+      label: Computer
+      placeholder: e.g. macOS 15.2 on an M2, or Ubuntu 24.04
+  - type: textarea
+    id: report
+    attributes:
+      label: urd report
+      description: Run `urd report`, read the file, remove anything private, and paste or attach it.

@@ -1,0 +1,138 @@
+/**
+ * The policy Urd starts with. `urd init` writes it to the policy file, where
+ * the user can edit it. Comments explain each part in plain words.
+ */
+export const DEFAULT_POLICY_YAML = `# Urd policy
+#
+# Every tool call your agents make is checked against this file.
+# Four risk tiers decide what happens:
+#   low       allowed and recorded
+#   medium    a snapshot is taken first, then allowed and recorded
+#   high      you are asked first
+#   critical  always blocked
+# Urd never approves anything on its own: when it has no objection, your
+# agent's normal permission prompts still apply.
+
+version: 1
+
+# Files agents must never change. Changing these is always blocked.
+paths:
+  protected:
+    - "~/.claude/settings.json"
+    - "~/.claude/settings.local.json"
+    - "**/.claude/settings.json"
+    - "**/.claude/settings.local.json"
+    - "~/.urd/**"
+    - "/usr/local/lib/urd/**"
+    - "/usr/local/etc/urd/**"
+    - "/usr/local/var/urd/**"
+    - "/usr/local/var/run/urd/**"
+    - "/opt/urd/**"
+    - "/etc/urd/**"
+    - "/var/lib/urd/**"
+    - "/Library/Application Support/ClaudeCode/**"
+    - "/etc/claude-code/**"
+    - "/Library/Application Support/Cursor/hooks.json"
+    - "/etc/cursor/**"
+    - "~/.cursor/hooks.json"
+    - "~/.gemini/config/hooks.json"
+    - "/Library/LaunchDaemons/*urd*"
+    - "/etc/systemd/system/urd*"
+
+  # Files holding passwords, keys and tokens. Reading or changing them asks you first.
+  secrets:
+    - "**/.env"
+    - "**/.env.*"
+    - "~/.ssh/**"
+    - "~/.aws/**"
+    - "~/.gnupg/**"
+    - "~/.kube/config"
+    - "~/.docker/config.json"
+    - "~/.netrc"
+    - "~/.npmrc"
+    - "~/.config/gh/hosts.yml"
+    - "**/*.pem"
+    - "**/*.key"
+    - "**/id_rsa*"
+    - "**/id_ed25519*"
+
+  # Look-alikes that are safe to read and edit.
+  notSecrets:
+    - "**/.env.example"
+    - "**/.env.sample"
+    - "**/.env.template"
+
+branches:
+  # Pushing to these asks you first.
+  protected: [main, master, production, release]
+
+# The tier for each kind of risky action Urd recognises.
+detectors:
+  rm-root-or-home: critical        # rm -r on /, your home folder, or similar
+  disk-destroy: critical           # dd to a disk, mkfs, diskutil erase
+  protected-path-write: critical   # changing the files listed under protected
+  tamper-urd: critical             # trying to stop or remove Urd
+  broad-kill: high                 # killall node, pkill node: can stop Urd in a development install
+  bait-touched: critical           # using decoy credentials planted by urd bait
+  publish-secrets: critical        # publishing a package that contains a secrets file
+  rm-recursive-force: high         # rm -rf, shred
+  find-delete: high                # find ... -delete
+  git-force-push: high             # git push --force, history rewrites
+  git-push-protected: high         # pushing to main and other protected branches
+  git-push-delete: high            # deleting a remote branch
+  git-clean-force: high            # git clean -f
+  sql-destructive: high            # DROP TABLE, TRUNCATE, DELETE without WHERE
+  package-publish: high            # npm publish, docker push
+  publish-unchecked: high          # a publish whose file list Urd couldn't check
+  network-upload: high             # sending local files to another machine
+  secret-access: high              # reading or changing secrets files
+  pipe-to-shell: high              # curl ... | sh
+  dynamic-command: high            # the program name is computed at run time
+  inline-code-risky: high          # python -c / node -e that deletes or runs commands
+  unanalyzable: high               # Urd can't tell what the command will do
+  unresolved-argument: high        # a file name held in a variable, xargs or find -exec that can't be worked out
+  agent-config-write: high         # changing .mcp.json, ~/.claude.json and other agent settings, or claude mcp add/remove
+  startup-file-write: high         # changing ~/.zshrc, login items, cron, git hooks: anything that runs automatically
+  rm-recursive: medium             # rm -r without -f
+  git-reset-hard: medium           # git reset --hard
+  git-discard: medium              # git checkout -- . / git branch -D
+  permissions-recursive: medium    # chmod -R, chmod 777
+  admin-rights: high               # sudo, su, doas: root can switch Urd off (can't be set lower)
+  sudo-password: critical          # sudo -S or an askpass helper: the agent has your password
+  app-escape: high                 # making Terminal or another app run commands, where Urd can't check them
+  outside-project-write: medium    # writing files outside the current project
+  urd-undo: high                   # an agent running "urd undo" itself
+
+# Snapshots let you undo what an agent did with: urd undo <entry number>
+snapshots:
+  folderOnTiers: [medium, high]    # save the project folder before these shell commands
+  fileEdits: true                  # save each file before an agent edits it
+  exclude: [node_modules, .venv, venv, __pycache__, .cache, .next, .turbo, target, .gradle, .DS_Store]
+  maxFolderMB: 2048                # skip folders bigger than this
+  maxFiles: 100000
+  keepDays: 14                     # delete snapshots older than this
+
+# Your own rules. Each rule needs an id and a tier, plus at least one of:
+#   tool:    tool name, or a regular expression such as "Write|Edit"
+#   command: regular expression matched against a shell command
+#   path:    list of file patterns matched against the file a tool uses
+#   access:  read, write or any (with path; default any)
+rules:
+  - id: shell-startup-files
+    tier: high
+    tool: "Write|Edit|MultiEdit"
+    path: ["~/.zshrc", "~/.bashrc", "~/.bash_profile", "~/.zprofile", "~/.profile", "~/.config/fish/**"]
+    reason: Changes what runs every time you open a terminal
+
+  - id: infrastructure-changes
+    tier: high
+    tool: Bash
+    command: "\\\\b(terraform|tofu|pulumi)\\\\s+(apply|destroy)\\\\b|\\\\bkubectl\\\\s+(apply|delete|drain)\\\\b|\\\\bhelm\\\\s+(install|upgrade|uninstall)\\\\b"
+    reason: Changes real infrastructure
+
+  - id: production-deploys
+    tier: high
+    tool: Bash
+    command: "\\\\b(deploy|release)\\\\b.*\\\\b(prod|production)\\\\b|\\\\bvercel\\\\s+(--prod|deploy\\\\s+--prod)|\\\\bfly\\\\s+deploy\\\\b"
+    reason: Deploys to production
+`;

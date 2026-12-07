@@ -1,0 +1,442 @@
+import crypto from "node:crypto";
+import { redactSecrets } from "./explain.js";
+import fs from "node:fs";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import type { ToolCall, Verdict } from "./types.js";
+
+/**
+ * Urd's record of every tool call: append-only and hash-chained.
+ *
+ * Each entry stores the hash of the entry before it, so changing or removing
+ * any entry breaks the chain and `urd verify` reports where. SQLite triggers
+ * refuse updates and deletes. In production the database belongs to Urd's own
+ * system user, so the agent (running as you) cannot open it for writing at all.
+ * Copying the latest hash off the machine (planned for v0.3) also catches
+ * someone deleting the newest entries.
+ */
+
+export interface LedgerEntry {
+  seq: number;
+  ts: string;
+  agent: string;
+  session_id: string | null;
+  cwd: string | null;
+  tool: string;
+  input: string;
+  tier: string;
+  decision: string;
+  rules: string;
+  summary: string;
+  prev_hash: string;
+  hash: string;
+}
+
+export interface VerifyResult {
+  ok: boolean;
+  count: number;
+  head: string;
+  problems: string[];
+  /** Entries with a valid signature. */
+  signed: number;
+  /** Entries written before signing existed (v0.1). */
+  unsigned: number;
+  /** Fingerprint of the public key that signs the record, when known. */
+  keyId: string | null;
+}
+
+export interface LedgerOptions {
+  /** Folder holding the signing key. The key is created there on first use. */
+  keyDir?: string;
+}
+
+/** Fields for a record entry that isn't a Claude Code tool call (snapshots, undo, session checks). */
+export interface EventFields {
+  agent: string;
+  tool: string;
+  input: Record<string, unknown>;
+  tier: string;
+  decision: string;
+  summary: string;
+  session_id?: string | null;
+  cwd?: string | null;
+  rules?: string[];
+}
+
+const GENESIS = "0".repeat(64);
+const MAX_STRING = 4000;
+/** Tool input fields that carry file contents. We keep a fingerprint, not the text. */
+const CONTENT_KEYS = new Set(["content", "new_string", "old_string", "new_source", "edits"]);
+
+function sha256(s: string | Buffer): string {
+  return crypto.createHash("sha256").update(s).digest("hex");
+}
+
+function entryHash(e: Omit<LedgerEntry, "hash">): string {
+  return sha256(
+    JSON.stringify([e.seq, e.ts, e.agent, e.session_id, e.cwd, e.tool, e.input, e.tier, e.decision, e.rules, e.summary, e.prev_hash]),
+  );
+}
+
+/** Keep commands and paths; replace file contents with a length and fingerprint. */
+export function redactInput(input: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(input ?? {})) {
+    if (CONTENT_KEYS.has(k)) {
+      const text = typeof v === "string" ? v : JSON.stringify(v);
+      out[k] = { length: text.length, sha256: sha256(text) };
+    } else if (typeof v === "string") {
+      // Tokens and passwords typed into commands never reach the record.
+      const r = redactSecrets(v);
+      out[k] = r.length > MAX_STRING ? r.slice(0, MAX_STRING) + `… [${r.length - MAX_STRING} more characters]` : r;
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+export class Ledger {
+  private db: DatabaseSync;
+  private privateKey: crypto.KeyObject | null = null;
+  private publicKey: crypto.KeyObject | null = null;
+
+  constructor(file: string, opts: LedgerOptions = {}) {
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    this.db = new DatabaseSync(file);
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = FULL;
+      CREATE TABLE IF NOT EXISTS entries (
+        seq INTEGER PRIMARY KEY,
+        ts TEXT NOT NULL,
+        agent TEXT NOT NULL,
+        session_id TEXT,
+        cwd TEXT,
+        tool TEXT NOT NULL,
+        input TEXT NOT NULL,
+        tier TEXT NOT NULL,
+        decision TEXT NOT NULL,
+        rules TEXT NOT NULL,
+        summary TEXT NOT NULL,
+        prev_hash TEXT NOT NULL,
+        hash TEXT NOT NULL
+      );
+      CREATE TRIGGER IF NOT EXISTS entries_no_update BEFORE UPDATE ON entries
+        BEGIN SELECT RAISE(ABORT, 'The Urd ledger is append-only'); END;
+      CREATE TRIGGER IF NOT EXISTS entries_no_delete BEFORE DELETE ON entries
+        BEGIN SELECT RAISE(ABORT, 'The Urd ledger is append-only'); END;
+      CREATE INDEX IF NOT EXISTS entries_ts ON entries (ts);
+      CREATE INDEX IF NOT EXISTS entries_session ON entries (agent, session_id, cwd, seq);
+      CREATE INDEX IF NOT EXISTS entries_tool ON entries (tool, seq);
+      CREATE TABLE IF NOT EXISTS signatures (
+        seq INTEGER PRIMARY KEY,
+        sig TEXT NOT NULL
+      );
+      CREATE TRIGGER IF NOT EXISTS signatures_no_update BEFORE UPDATE ON signatures
+        BEGIN SELECT RAISE(ABORT, 'The Urd ledger is append-only'); END;
+      CREATE TRIGGER IF NOT EXISTS signatures_no_delete BEFORE DELETE ON signatures
+        BEGIN SELECT RAISE(ABORT, 'The Urd ledger is append-only'); END;
+    `);
+    try {
+      fs.chmodSync(file, 0o600);
+    } catch {
+      // best effort
+    }
+    if (opts.keyDir) this.loadKeys(opts.keyDir);
+  }
+
+  /** Load the Ed25519 signing key, creating it on first use. Only Urd's own user can read it. */
+  private loadKeys(dir: string): void {
+    const priv = path.join(dir, "signing-key.pem");
+    const pub = path.join(dir, "signing-key.pub.pem");
+    try {
+      if (!fs.existsSync(priv)) {
+        const { privateKey, publicKey } = crypto.generateKeyPairSync("ed25519");
+        fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+        fs.writeFileSync(priv, privateKey.export({ type: "pkcs8", format: "pem" }), { mode: 0o600, flag: "wx" });
+        fs.writeFileSync(pub, publicKey.export({ type: "spki", format: "pem" }), { mode: 0o644 });
+      }
+      this.privateKey = crypto.createPrivateKey(fs.readFileSync(priv));
+      this.publicKey = crypto.createPublicKey(this.privateKey);
+    } catch {
+      // Can't read the private key (for example, the CLI running as the user):
+      // fall back to the public key so signatures can still be checked.
+      try {
+        this.publicKey = crypto.createPublicKey(fs.readFileSync(pub));
+      } catch {
+        this.publicKey = null;
+      }
+    }
+  }
+
+  keyId(): string | null {
+    if (!this.publicKey) return null;
+    return sha256(this.publicKey.export({ type: "spki", format: "der" }) as Buffer).slice(0, 16);
+  }
+
+  publicKeyPem(): string | null {
+    return this.publicKey ? (this.publicKey.export({ type: "spki", format: "pem" }) as string) : null;
+  }
+
+  private write(fields: Omit<LedgerEntry, "seq" | "ts" | "prev_hash" | "hash">): LedgerEntry {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const last = this.db.prepare("SELECT seq, hash FROM entries ORDER BY seq DESC LIMIT 1").get() as
+        | { seq: number; hash: string }
+        | undefined;
+      const base: Omit<LedgerEntry, "hash"> = {
+        seq: (last?.seq ?? 0) + 1,
+        ts: new Date().toISOString(),
+        ...fields,
+        prev_hash: last?.hash ?? GENESIS,
+      };
+      const entry: LedgerEntry = { ...base, hash: entryHash(base) };
+      this.db
+        .prepare(
+          `INSERT INTO entries (seq, ts, agent, session_id, cwd, tool, input, tier, decision, rules, summary, prev_hash, hash)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          entry.seq, entry.ts, entry.agent, entry.session_id, entry.cwd, entry.tool, entry.input,
+          entry.tier, entry.decision, entry.rules, entry.summary, entry.prev_hash, entry.hash,
+        );
+      if (this.privateKey) {
+        const sig = crypto.sign(null, Buffer.from(entry.hash, "hex"), this.privateKey).toString("base64");
+        this.db.prepare("INSERT INTO signatures (seq, sig) VALUES (?, ?)").run(entry.seq, sig);
+      }
+      this.db.exec("COMMIT");
+      return entry;
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+
+  append(agent: string, call: ToolCall, verdict: Verdict): LedgerEntry {
+    const input = redactInput(call.tool_input);
+    if (call.tool_use_id) input._tool_use_id = call.tool_use_id;
+    return this.write({
+      agent,
+      session_id: call.session_id ?? null,
+      cwd: call.cwd ?? null,
+      tool: call.tool_name,
+      input: JSON.stringify(input),
+      tier: verdict.tier,
+      decision: verdict.decision,
+      rules: JSON.stringify(verdict.matches.map((m) => m.ruleId)),
+      summary: redactSecrets(verdict.summary),
+    });
+  }
+
+  appendEvent(f: EventFields): LedgerEntry {
+    return this.write({
+      agent: f.agent,
+      session_id: f.session_id ?? null,
+      cwd: f.cwd ?? null,
+      tool: f.tool,
+      input: JSON.stringify(f.input),
+      tier: f.tier,
+      decision: f.decision,
+      rules: JSON.stringify(f.rules ?? []),
+      summary: f.summary,
+    });
+  }
+
+  get(seq: number): LedgerEntry | null {
+    return (this.db.prepare("SELECT * FROM entries WHERE seq = ?").get(seq) as unknown as LedgerEntry | undefined) ?? null;
+  }
+
+  /** The snapshot taken for a record entry, if any. */
+  findSnapshot(forSeq: number): LedgerEntry | null {
+    const row = this.db
+      .prepare("SELECT * FROM entries WHERE tool = 'Snapshot' AND json_extract(input, '$.for') = ? ORDER BY seq DESC LIMIT 1")
+      .get(forSeq) as unknown as LedgerEntry | undefined;
+    return row ?? null;
+  }
+
+  snapshots(limit = 20): LedgerEntry[] {
+    const rows = this.db
+      .prepare("SELECT * FROM entries WHERE tool = 'Snapshot' ORDER BY seq DESC LIMIT ?")
+      .all(limit) as unknown as LedgerEntry[];
+    return rows.reverse();
+  }
+
+  lastOf(tool: string): LedgerEntry | null {
+    const row = this.db.prepare("SELECT * FROM entries WHERE tool = ? ORDER BY seq DESC LIMIT 1").get(tool) as unknown as
+      | LedgerEntry
+      | undefined;
+    return row ?? null;
+  }
+
+  recent(limit = 20, before?: number): LedgerEntry[] {
+    const rows = (
+      before !== undefined
+        ? this.db.prepare("SELECT * FROM entries WHERE seq < ? ORDER BY seq DESC LIMIT ?").all(before, limit)
+        : this.db.prepare("SELECT * FROM entries ORDER BY seq DESC LIMIT ?").all(limit)
+    ) as unknown as LedgerEntry[];
+    return rows.reverse();
+  }
+
+  // -------------------------------------------------------------------------
+  // Queries for the dashboard. The record can hold millions of entries, so
+  // summing, grouping, filtering and paging happen here, not in the browser.
+  // -------------------------------------------------------------------------
+
+  /** Tool calls by agents (not Urd's own notes or yours). */
+  private static CALLS = "agent NOT IN ('user', 'urd') AND decision NOT IN ('ran', 'recorded')";
+
+  /** Counts for a time range. */
+  summary(sinceIso: string): { calls: number; asked: number; blocked: number; undoable: number; agents: string[]; projects: string[] } {
+    const c = this.db
+      .prepare(`SELECT COUNT(*) AS calls, SUM(decision = 'ask') AS asked, SUM(decision = 'deny') AS blocked FROM entries WHERE ts >= ? AND ${Ledger.CALLS}`)
+      .get(sinceIso) as { calls: number; asked: number | null; blocked: number | null };
+    const undoable = this.db
+      .prepare("SELECT COUNT(DISTINCT json_extract(input, '$.for')) AS n FROM entries WHERE tool = 'Snapshot' AND ts >= ? AND json_extract(input, '$.skipped') IS NULL")
+      .get(sinceIso) as { n: number };
+    const agents = (this.db.prepare(`SELECT DISTINCT agent FROM entries WHERE ts >= ? AND ${Ledger.CALLS}`).all(sinceIso) as Array<{ agent: string }>).map((r) => r.agent);
+    const projects = (this.db.prepare(`SELECT DISTINCT cwd FROM entries WHERE ts >= ? AND cwd IS NOT NULL AND ${Ledger.CALLS}`).all(sinceIso) as Array<{ cwd: string }>).map((r) => r.cwd);
+    return { calls: c.calls, asked: c.asked ?? 0, blocked: c.blocked ?? 0, undoable: undoable.n, agents, projects };
+  }
+
+  /** Sessions active in a range, newest first, a page at a time. */
+  sessions(sinceIso: string, offset: number, limit: number): Array<{ agent: string; session_id: string | null; cwd: string | null; first_ts: string; last_ts: string; last_seq: number; calls: number; asked: number; blocked: number; undoable: number }> {
+    return this.db
+      .prepare(
+        `SELECT agent, session_id, cwd, MIN(ts) AS first_ts, MAX(ts) AS last_ts, MAX(seq) AS last_seq, COUNT(*) AS calls,
+                SUM(decision = 'ask') AS asked, SUM(decision = 'deny') AS blocked,
+                SUM(seq IN (SELECT json_extract(input, '$.for') FROM entries WHERE tool = 'Snapshot' AND json_extract(input, '$.skipped') IS NULL)) AS undoable
+           FROM entries WHERE ts >= ? AND ${Ledger.CALLS}
+          GROUP BY agent, session_id, cwd ORDER BY last_seq DESC LIMIT ? OFFSET ?`,
+      )
+      .all(sinceIso, limit, offset) as never;
+  }
+
+  /** How many sessions a range has (for paging). */
+  sessionCount(sinceIso: string): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM entries WHERE ts >= ? AND ${Ledger.CALLS} GROUP BY agent, session_id, cwd)`).get(sinceIso) as { n: number }).n;
+  }
+
+  /** The calls in one session worth showing (not everyday ones), or all of them, newest first. */
+  sessionEntries(agent: string, session: string | null, cwd: string | null, all: boolean, limit: number): LedgerEntry[] {
+    const notable = all
+      ? ""
+      : "AND (tier != 'low' OR seq IN (SELECT json_extract(input, '$.for') FROM entries WHERE tool = 'Snapshot' AND agent = 'urd'))";
+    return this.db
+      .prepare(
+        `SELECT * FROM entries WHERE agent = ? AND session_id IS ? AND cwd IS ? AND ${Ledger.CALLS} ${notable} ORDER BY seq DESC LIMIT ?`,
+      )
+      .all(agent, session, cwd, limit) as unknown as LedgerEntry[];
+  }
+
+  /** Approvals and snapshots that belong to these calls, to say how each one ended. */
+  related(seqs: number[]): LedgerEntry[] {
+    if (!seqs.length) return [];
+    const list = seqs.map(() => "?").join(",");
+    return this.db
+      .prepare(`SELECT * FROM entries WHERE tool IN ('Approval', 'Snapshot') AND json_extract(input, '$.of') IN (${list}) OR (tool = 'Snapshot' AND json_extract(input, '$.for') IN (${list}))`)
+      .all(...seqs, ...seqs) as unknown as LedgerEntry[];
+  }
+
+  /** One page of the record, filtered, newest first. `before` is the last page's oldest entry. */
+  page(f: { since?: string; agent?: string; session?: string; cwd?: string; show?: string; q?: string; notes?: boolean; tool?: string; before?: number; limit: number }): LedgerEntry[] {
+    const where: string[] = ["decision != 'ran'"];
+    const args: Array<string | number> = [];
+    if (f.since) where.push("ts >= ?"), args.push(f.since);
+    if (f.before !== undefined) where.push("seq < ?"), args.push(f.before);
+    if (f.agent) where.push("agent = ?"), args.push(f.agent);
+    if (f.session !== undefined) where.push("session_id IS ?"), args.push(f.session || (null as never));
+    if (f.cwd !== undefined) where.push("cwd IS ?"), args.push(f.cwd || (null as never));
+    if (f.tool) where.push("tool = ?"), args.push(f.tool);
+    else if (!f.notes) where.push(Ledger.CALLS);
+    if (f.show === "needed") where.push("decision = 'ask'");
+    if (f.show === "blocked") where.push("decision = 'deny'");
+    if (f.show === "undo") where.push("seq IN (SELECT json_extract(input, '$.for') FROM entries WHERE tool = 'Snapshot' AND json_extract(input, '$.skipped') IS NULL)");
+    if (f.q) {
+      where.push("(input LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' OR cwd LIKE ? ESCAPE '\\' OR tool LIKE ? ESCAPE '\\')");
+      const like = `%${f.q.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
+      args.push(like, like, like, like);
+    }
+    return this.db
+      .prepare(`SELECT * FROM entries WHERE ${where.join(" AND ")} ORDER BY seq DESC LIMIT ?`)
+      .all(...args, Math.min(Math.max(f.limit, 1), 200)) as unknown as LedgerEntry[];
+  }
+
+  /** What a daily digest needs, however busy the day: the calls that weren't routine, with the
+   *  approvals and alerts around them, and a count of everything per agent and project. */
+  digestSource(sinceIso: string): { entries: LedgerEntry[]; counts: Array<{ agent: string; cwd: string | null; calls: number }> } {
+    const entries = this.db
+      .prepare(`SELECT * FROM entries WHERE ts >= ? AND (decision IN ('ask', 'deny') OR tool IN ('Approval', 'Alert')) ORDER BY seq DESC LIMIT 5000`)
+      .all(sinceIso) as unknown as LedgerEntry[];
+    const counts = this.db
+      .prepare(`SELECT agent, cwd, COUNT(*) AS calls FROM entries WHERE ts >= ? AND ${Ledger.CALLS} GROUP BY agent, cwd`)
+      .all(sinceIso) as Array<{ agent: string; cwd: string | null; calls: number }>;
+    return { entries: entries.reverse(), counts };
+  }
+
+  /** Agents that appear in the record, for filters. */
+  agents(): string[] {
+    return (this.db.prepare(`SELECT DISTINCT agent FROM entries WHERE ${Ledger.CALLS} ORDER BY agent`).all() as Array<{ agent: string }>).map((r) => r.agent);
+  }
+
+  /** Entries newer than `after`, oldest first. */
+  since(after: number, limit = 500): LedgerEntry[] {
+    return this.db.prepare("SELECT * FROM entries WHERE seq > ? ORDER BY seq LIMIT ?").all(after, limit) as unknown as LedgerEntry[];
+  }
+
+  count(): number {
+    const r = this.db.prepare("SELECT COUNT(*) AS n FROM entries").get() as { n: number };
+    return r.n;
+  }
+
+  /** The newest entry, or null for an empty record. */
+  last(): LedgerEntry | null {
+    return (this.db.prepare("SELECT * FROM entries ORDER BY seq DESC LIMIT 1").get() as unknown as LedgerEntry | undefined) ?? null;
+  }
+
+  /** The signature of one entry's hash (base64), if it was signed. */
+  signatureOf(seq: number): string | null {
+    const r = this.db.prepare("SELECT sig FROM signatures WHERE seq = ?").get(seq) as { sig: string } | undefined;
+    return r?.sig ?? null;
+  }
+
+  verify(): VerifyResult {
+    const problems: string[] = [];
+    let prev = GENESIS;
+    let expectedSeq = 1;
+    let count = 0;
+    let signed = 0;
+    let unsigned = 0;
+    let signingStarted = false;
+    const sigs = new Map<number, string>();
+    for (const r of this.db.prepare("SELECT seq, sig FROM signatures").iterate() as Iterable<{ seq: number; sig: string }>) {
+      sigs.set(r.seq, r.sig);
+    }
+    for (const row of this.db.prepare("SELECT * FROM entries ORDER BY seq ASC").iterate() as Iterable<LedgerEntry>) {
+      count++;
+      if (row.seq !== expectedSeq) problems.push(`Entry ${expectedSeq} is missing (next entry found is ${row.seq})`);
+      if (row.prev_hash !== prev) problems.push(`Entry ${row.seq} does not follow the entry before it`);
+      const { hash, ...rest } = row;
+      if (entryHash(rest) !== hash) problems.push(`Entry ${row.seq} was changed after it was written`);
+      const sig = sigs.get(row.seq);
+      if (sig) {
+        signingStarted = true;
+        if (this.publicKey) {
+          if (crypto.verify(null, Buffer.from(row.hash, "hex"), this.publicKey, Buffer.from(sig, "base64"))) signed++;
+          else problems.push(`Entry ${row.seq} has a signature that doesn't match Urd's key`);
+        }
+      } else if (signingStarted) {
+        problems.push(`Entry ${row.seq} is not signed, though the entries before it are`);
+      } else {
+        unsigned++;
+      }
+      prev = row.hash;
+      expectedSeq = row.seq + 1;
+    }
+    return { ok: problems.length === 0, count, head: prev, problems, signed, unsigned, keyId: this.keyId() };
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}

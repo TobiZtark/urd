@@ -1,0 +1,27 @@
+name: Beta feedback
+description: How it's going, what's annoying, what you'd change.
+labels: [feedback]
+body:
+  - type: dropdown
+    id: keep
+    attributes:
+      label: Are you still running Urd?
+      options: [Yes, Yes but thinking of turning it off, I turned it off]
+    validations:
+      required: true
+  - type: textarea
+    id: surprise
+    attributes:
+      label: Did Urd show you anything your agent did that surprised you?
+  - type: input
+    id: prompts
+    attributes:
+      label: Roughly how many times a day does Urd ask you about something?
+  - type: textarea
+    id: annoying
+    attributes:
+      label: What's annoying or confusing?
+  - type: textarea
+    id: change
+    attributes:
+      label: What would you change first?

@@ -1,0 +1,168 @@
+#!/bin/bash
+# Install Urd on macOS so the daemon runs as its own system user (_urd).
+#
+# Why: your AI agents run as you. If Urd's record, policy and program also
+# belonged to you, an agent could change or stop them. Here they belong to
+# root or _urd instead, so an agent can't touch them without your password.
+#
+# Usage, either:
+#   sudo urd install                       (after: npm install -g @urd/urd, or brew install urd)
+#   sudo ./scripts/install-macos.sh        (from the unpacked folder, after npm install && npm run build)
+#
+# Tested on macOS with Claude Code, Cursor and Antigravity. Read it before running it.
+
+set -euo pipefail
+
+if [[ $EUID -ne 0 ]]; then
+  echo "Run with sudo: sudo $0" >&2
+  exit 1
+fi
+TARGET_USER="${SUDO_USER:-}"
+if [[ -z "$TARGET_USER" || "$TARGET_USER" == "root" ]]; then
+  echo "Run this with sudo from your own account, so Urd knows whose agents to watch." >&2
+  exit 1
+fi
+TARGET_HOME=$(dscl . -read "/Users/$TARGET_USER" NFSHomeDirectory | awk '{print $2}')
+
+SRC_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+NODE_BIN="$(sudo -u "$TARGET_USER" -i command -v node || true)"
+if [[ -z "$NODE_BIN" ]]; then
+  echo "Node.js 22.13 or later is needed. Install it first." >&2
+  exit 1
+fi
+if [[ ! -f "$SRC_DIR/dist/src/cli.js" ]]; then
+  echo "Build Urd first: npm install && npm run build" >&2
+  exit 1
+fi
+
+LIB=/usr/local/lib/urd
+ETC=/usr/local/etc/urd
+VAR=/usr/local/var/urd
+RUN=/usr/local/var/run/urd
+LOG=/usr/local/var/log/urd.log
+SOCK="$RUN/urd.sock"
+PLIST=/Library/LaunchDaemons/dev.urd.daemon.plist
+
+echo "1/6 Creating the _urd system user"
+if ! dscl . -read /Users/_urd >/dev/null 2>&1; then
+  UID_FREE=""
+  for id in $(seq 400 499); do
+    if ! dscl . -search /Users UniqueID "$id" | grep -q .; then
+      if ! dscl . -search /Groups PrimaryGroupID "$id" | grep -q .; then UID_FREE=$id; break; fi
+    fi
+  done
+  [[ -n "$UID_FREE" ]] || { echo "No free system user ID found" >&2; exit 1; }
+  dscl . -create /Groups/_urd
+  dscl . -create /Groups/_urd PrimaryGroupID "$UID_FREE"
+  dscl . -create /Users/_urd
+  dscl . -create /Users/_urd UniqueID "$UID_FREE"
+  dscl . -create /Users/_urd PrimaryGroupID "$UID_FREE"
+  dscl . -create /Users/_urd UserShell /usr/bin/false
+  dscl . -create /Users/_urd NFSHomeDirectory /var/empty
+  dscl . -create /Users/_urd RealName "Urd agent control layer"
+  dscl . -create /Users/_urd IsHidden 1
+fi
+
+echo "2/6 Copying Urd and Node.js to $LIB (owned by root, so agents can't replace them)"
+rm -rf "$LIB"
+mkdir -p "$LIB/bin"
+cp -R "$SRC_DIR/dist" "$SRC_DIR/node_modules" "$SRC_DIR/dashboard" "$SRC_DIR/package.json" "$LIB/"
+cp "$(readlink -f "$NODE_BIN" 2>/dev/null || echo "$NODE_BIN")" "$LIB/node"
+cat > "$LIB/bin/urd" <<EOF
+#!/bin/sh
+: "\${URD_SOCKET:=$SOCK}"
+: "\${URD_POLICY:=$ETC/policy.yaml}"
+: "\${URD_HOME:=$VAR}"
+export URD_SOCKET URD_POLICY URD_HOME
+exec "$LIB/node" --no-warnings "$LIB/dist/src/cli.js" "\$@"
+EOF
+chown -R root:wheel "$LIB"
+mkdir -p "$LIB/shims"
+"$LIB/node" --no-warnings "$LIB/dist/src/cli.js" install-shims "$LIB/shims" --command "/usr/bin/env URD_SOCKET=$SOCK URD_PORT= $LIB/bin/urd" >/dev/null
+chmod -R go-w "$LIB"
+chmod 755 "$LIB/bin/urd" "$LIB/node"
+mkdir -p /usr/local/bin
+ln -sf "$LIB/bin/urd" /usr/local/bin/urd
+
+echo "3/6 Creating folders for the policy, the record and the socket"
+mkdir -p "$ETC" "$VAR" "$RUN" "$(dirname "$LOG")"
+chown root:wheel "$ETC"; chmod 755 "$ETC"
+chown _urd:_urd "$VAR"; chmod 700 "$VAR"
+chown _urd:_urd "$RUN"; chmod 755 "$RUN"
+touch "$LOG"; chown _urd:_urd "$LOG"; chmod 644 "$LOG"
+if [[ ! -f "$ETC/policy.yaml" ]]; then
+  URD_POLICY="$ETC/policy.yaml" URD_HOME="$VAR" "$LIB/node" --no-warnings "$LIB/dist/src/cli.js" init
+  chown root:wheel "$ETC/policy.yaml"; chmod 644 "$ETC/policy.yaml"
+fi
+
+echo "4/6 Connecting Claude Code, Cursor and Antigravity"
+# Done before the daemon restarts, so a failed restart can't leave an old hook behind.
+"$LIB/bin/urd" install-hook --managed --command "$LIB/bin/urd hook --socket $SOCK"
+# Cursor: its system-wide hooks file, so agents can't remove Urd's hooks.
+"$LIB/bin/urd" install-hook --cursor --managed --command "$LIB/bin/urd hook --socket $SOCK"
+# Antigravity: its hooks file is in your home folder; Urd blocks agents from changing it.
+sudo -u "$TARGET_USER" URD_USER_HOME="$TARGET_HOME" "$LIB/bin/urd" install-hook --antigravity --command "$LIB/bin/urd hook --socket $SOCK" || echo "  (Antigravity hooks not installed; run: urd install-hook --antigravity)"
+sudo -u "$TARGET_USER" URD_USER_HOME="$TARGET_HOME" "$LIB/bin/urd" uninstall-hook --cursor >/dev/null 2>&1 || true
+# Remove any development-mode hook from the user's own settings.
+sudo -u "$TARGET_USER" URD_USER_HOME="$TARGET_HOME" "$LIB/bin/urd" uninstall-hook >/dev/null 2>&1 || true
+
+echo "5/6 Registering the daemon with launchd"
+cat > "$PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.urd.daemon</string>
+  <key>UserName</key><string>_urd</string>
+  <key>GroupName</key><string>_urd</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$LIB/node</string>
+    <string>--no-warnings</string>
+    <string>$LIB/dist/src/cli.js</string>
+    <string>daemon</string>
+    <string>--socket</string>
+    <string>$SOCK</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>URD_HOME</key><string>$VAR</string>
+    <key>URD_POLICY</key><string>$ETC/policy.yaml</string>
+    <key>URD_USER_HOME</key><string>$TARGET_HOME</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardErrorPath</key><string>$LOG</string>
+  <key>StandardOutPath</key><string>$LOG</string>
+</dict>
+</plist>
+EOF
+chown root:wheel "$PLIST"; chmod 644 "$PLIST"
+# bootout returns before the old daemon has fully stopped; wait for it, then start the new one.
+launchctl bootout system "$PLIST" 2>/dev/null || true
+for _ in $(seq 1 40); do launchctl print system/dev.urd.daemon >/dev/null 2>&1 || break; sleep 0.25; done
+STARTED=0
+for _ in 1 2 3 4 5; do
+  if launchctl bootstrap system "$PLIST" 2>/dev/null; then STARTED=1; break; fi
+  sleep 1
+done
+if [[ $STARTED -ne 1 ]]; then
+  # Already loaded: restart it in place instead.
+  launchctl kickstart -k system/dev.urd.daemon || { echo "Couldn't start the daemon. See $LOG" >&2; exit 1; }
+fi
+
+echo "6/6 Waiting for the new daemon"
+VERSION=$("$LIB/node" -e "console.log(require('$LIB/package.json').version)")
+OK=0
+for _ in $(seq 1 40); do
+  if URD_SOCKET="$SOCK" "$LIB/bin/urd" ping --version "$VERSION" >/dev/null 2>&1; then OK=1; break; fi
+  sleep 0.25
+done
+[[ $OK -eq 1 ]] || { echo "The daemon didn't come up as version $VERSION. See $LOG" >&2; exit 1; }
+
+
+echo
+sudo -u "$TARGET_USER" URD_USER_HOME="$TARGET_HOME" "$LIB/bin/urd" doctor || true
+echo
+echo "Done: Urd $VERSION. Restart Claude Code and Cursor so they load the new hooks."
+echo "Edit the policy with: sudo nano $ETC/policy.yaml   (changes apply on the next tool call)"
