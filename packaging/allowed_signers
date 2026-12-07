@@ -1,2 +1,2 @@
-# The public key that signs Urd releases. Replace this line with yours (see docs/releases.md):
-# releases@urd ssh-ed25519 AAAA...
+# The public key that signs Urd releases (see docs/releases.md).
+releases@urd ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGRtFmvr+I0/SoiIWvEQECMjGVl7ItjQzR/lFyYaj064
