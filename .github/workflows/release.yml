@@ -1,4 +1,5 @@
-# Publishes a release when a version tag is pushed: git tag v0.9.0 && git push --tags
+# Publishes a release. Either publish a release on GitHub (Releases, Draft a new release, a new tag
+# such as v0.10.1, Publish release), or push a version tag: git tag v0.10.1 && git push --tags
 #
 # Needs one repository secret:
 #   RELEASE_SIGNING_KEY  the SSH private key used only for signing releases (see docs/releases.md)
@@ -8,6 +9,8 @@ name: release
 on:
   push:
     tags: ["v*"]
+  release:
+    types: [published]
 
 jobs:
   test:
@@ -50,11 +53,16 @@ jobs:
         run: |
           cd "release/$GITHUB_REF_NAME"
           ssh-keygen -Y verify -f "$GITHUB_WORKSPACE/packaging/allowed_signers" -I releases@urd -n urd-release -s SHA256SUMS.sig < SHA256SUMS
-      - name: Create the GitHub release
+      - name: Attach the files to the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release/$GITHUB_REF_NAME/* --title "Urd ${GITHUB_REF_NAME#v}" --notes "Check this release before installing: see docs/releases.md."
+          # Published on GitHub: the release exists, so add the files. Pushed as a tag: create it.
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" release/$GITHUB_REF_NAME/* --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" release/$GITHUB_REF_NAME/* --title "Urd ${GITHUB_REF_NAME#v}" --notes "Check this release before installing: see docs/releases.md."
+          fi
       - name: Publish to npm
         # Provenance needs a public repository; until then the package is published without it.
         run: |

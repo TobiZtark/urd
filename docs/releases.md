@@ -52,7 +52,7 @@ tar xzf urd-VERSION.tgz && cd package && npm install --omit=dev && sudo bash scr
 ### Each release
 
 1. Update `version` in `package.json` and `VERSION` in `src/server.ts`.
-2. Commit, then `git tag vX.Y.Z && git push --tags`.
+2. Commit, then on GitHub: **Releases → Draft a new release**, type the new tag (`vX.Y.Z`), and **Publish release**. (Or `git tag vX.Y.Z && git push --tags`.)
 3. The release workflow tests on macOS and Linux, packs, checksums, signs, checks the signature against `packaging/allowed_signers`, creates the GitHub release, and publishes to npm.
 4. Copy `urd.rb` from the release into the tap as `Formula/urd.rb`.
 
