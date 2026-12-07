@@ -141,10 +141,10 @@ test("drill 5: you're away, the relay goes down, and a risky call is denied, not
   assert.equal(r.code, 0);
   const out = JSON.parse(r.out) as { hookSpecificOutput: { permissionDecision: string; permissionDecisionReason: string } };
   assert.equal(out.hookSpecificOutput.permissionDecision, "deny");
-  assert.match(out.hookSpecificOutput.permissionDecisionReason, /couldn't be reached|no answer/);
+  assert.match(out.hookSpecificOutput.permissionDecisionReason, /relay \(127\.0\.0\.1:\d+\) is unreachable/);
   assert.ok(Date.now() - t < 45_000, `answered in ${Date.now() - t} ms`);
   const log = ((await request(ep, "GET", "/log?n=20")).json as { entries: Array<{ tool: string; summary: string }> }).entries;
-  assert.ok(log.some((e) => e.tool === "Approval" && /Couldn't reach your phone|No answer from your phone/.test(e.summary)));
+  assert.ok(log.some((e) => e.tool === "Approval" && /Couldn't reach the relay \(127\.0\.0\.1:\d+\) to ask your phone/.test(e.summary)));
   // Ordinary work doesn't need the phone, so it carries on.
   assert.equal(claude("ls").code, 0);
 });

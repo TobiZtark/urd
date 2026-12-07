@@ -4,6 +4,10 @@
 #   fly secrets set URD_RELAY_CONTACT=mailto:you@example.com
 #   fly deploy
 # Then on your computer:  sudo urd pair --relay https://<your-app-name>.fly.dev
+#
+# Use a paid Fly.io account: trial machines are stopped after a few minutes whatever
+# this file says, and while the relay is down, approvals can't reach your phone.
+# The settings below keep one machine running and check its health every 30 seconds.
 app = "thatsurd"
 primary_region = "yyz"
 

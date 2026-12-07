@@ -17,7 +17,7 @@ import { CURSOR_PERMISSION_EVENTS, cursorResponse, cursorToCall, type CursorInpu
 import { agentsAsRoot, findUnconnected, listProcesses, runHint, unconnectedText, type Proc, type Unconnected } from "./agents.js";
 import type { ToolCall, Verdict } from "./types.js";
 
-export const VERSION = "0.10.2";
+export const VERSION = "0.10.3";
 export type Mode = "auto" | "here" | "away";
 export const MODES: readonly Mode[] = ["auto", "here", "away"];
 
@@ -715,6 +715,15 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   };
   let alertsMutedUntil = 0;
 
+  const relayHost = (): string => {
+    const u = link.relayUrl();
+    try {
+      return u ? new URL(u).host : "not set up";
+    } catch {
+      return u ?? "not set up";
+    }
+  };
+
   const handlePreToolUse = async (
     call: HookInput,
     agent = "claude-code",
@@ -810,7 +819,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     if (!grant && !standing && verdict.decision === "ask" && (isAway() || opts.phoneEvenIfHere) && (await link.refresh())) {
       const left = deadlineMs - (Date.now() - started) - 3000;
       const cancel = new AbortController();
-      waitingNow.set(entry.seq, { seq: entry.seq, explain: explainCall(call, verdict), agent, project: projectOf(call.cwd), tier: verdict.tier, expires: Date.now() + Math.min(left, 120_000), session: call.session_id, cwd: call.cwd ?? null, cancel });
+      waitingNow.set(entry.seq, { seq: entry.seq, explain: explainCall(call, verdict), agent, project: projectOf(call.cwd), tier: verdict.tier, expires: Date.now() + Math.min(left, link.approvalWaitMs()), session: call.session_id, cwd: call.cwd ?? null, cancel });
       const asked =
         left < 5000
           ? { answer: "too-short" as PhoneAnswer, minutes: undefined }
@@ -875,6 +884,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           : final === "timeout" ? `No answer from your phone for #${entry.seq} in time, so it was denied`
           : final === "abandoned" ? `The agent stopped waiting for #${entry.seq} before an answer came (its hook time limit ran out), so it MAY HAVE RUN. Check with urd doctor`
           : (final as string) === "too-short" ? `The agent's hook time limit is too short to ask your phone about #${entry.seq}, so it was denied. Update the hook: run urd doctor`
+          : final === "relay-down" ? `Couldn't reach the relay (${relayHost()}) to ask your phone about #${entry.seq}, so it was denied`
           : `Couldn't reach your phone for #${entry.seq}, so it was denied`,
         session_id: call.session_id ?? null,
         cwd: call.cwd ?? null,
@@ -884,7 +894,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         seq: entry.seq,
         at: Date.now(),
         explain: explainCall(call, verdict),
-        outcome: final === "allow" ? "approved" : final === "deny" ? "denied" : final === "abandoned" ? "may have run" : "denied (no answer)",
+        outcome: final === "allow" ? "approved" : final === "deny" ? "denied" : final === "abandoned" ? "may have run" : final === "relay-down" ? "denied (relay unreachable)" : "denied (no answer)",
         agent,
         project: projectOf(call.cwd),
       });
@@ -903,6 +913,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         const why =
           final === "timeout" ? "no answer from your phone in time"
           : (final as string) === "too-short" ? "the hook's time limit is too short to wait for your phone"
+          : final === "relay-down" ? `Urd's relay (${relayHost()}) is unreachable, so the user's phone couldn't be asked`
           : "your phone couldn't be reached";
         response = {
           hookSpecificOutput: {
@@ -1045,6 +1056,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
               idleMinutes: Math.round(idleMs / 60_000),
               lastPresence: lastPresence ? new Date(lastPresence).toISOString() : null,
               relay: link.relayUrl(),
+              relayHealth: link.relayUrl() ? link.relayHealth() : null,
+              approvalWaitSeconds: Math.round(link.approvalWaitMs() / 1000),
               phones: link.phones().map((p) => ({ id: p.id, name: p.name, paired: p.paired })),
               grants: grantList(),
               allowances: allowances.map((a) => ({ id: a.id, explain: a.explain, agent: a.agent, project: a.project, created: a.created })),

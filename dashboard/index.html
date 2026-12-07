@@ -33,6 +33,7 @@
   .state { display: flex; align-items: center; gap: 8px; font-weight: 600; }
   .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--fine); }
   .state.stopped { color: var(--stop); } .state.stopped .dot { background: var(--stop); }
+  .route.warn { color: var(--stop); font-weight: 600; }
   .route { color: var(--muted); }
 
   /* Buttons: one shape, three weights */
@@ -761,7 +762,11 @@ async function poll() {
     const stopped = st.frozen;
     $("state").className = "state" + (stopped ? " stopped" : "");
     $("state-text").textContent = stopped ? "All agents stopped" : st.stops?.length ? `Running, ${plural(st.stops.length, "stop")} in place` : "Agents running";
-    $("route").textContent = st.away && st.phones.length ? "Approvals go to your phone" : "Approvals stay on this computer";
+    const relayDown = st.phones.length && st.relayHealth && !st.relayHealth.ok;
+    $("route").textContent = relayDown
+      ? `The relay isn't answering, so approvals can't reach your phone and are denied while you're away`
+      : st.away && st.phones.length ? "Approvals go to your phone" : "Approvals stay on this computer";
+    $("route").classList.toggle("warn", !!relayDown);
     $("btn-stop").disabled = stopped;
     const fresh = r.entries.length > 0;
     if (fresh) { lastSeq = r.entries.at(-1).seq; remember(r.entries); }

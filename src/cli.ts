@@ -15,7 +15,7 @@ import { antigravityHookStatus, antigravityHooksPath, installAntigravityHooks, u
 import { runMain, shellMain, writeShims } from "./urdShell.js";
 import { lockFiles, lockStatus, secretsIn, unlockFiles } from "./lock.js";
 import { controlTokenPath, snapshotSummary, startDaemon, VERSION } from "./server.js";
-import { loadE2EKey, readRelayConfig, relayConfigPath, e2eKeyPath, relayFetch, writeRelayConfig } from "./phoneLink.js";
+import { APPROVAL_WAIT_MAX, APPROVAL_WAIT_MIN, loadE2EKey, readRelayConfig, relayConfigPath, e2eKeyPath, relayFetch, writeRelayConfig } from "./phoneLink.js";
 import { verificationCode } from "./urd-crypto.js";
 import { projectFacts } from "./publishCheck.js";
 import { CHECK_TIME_LIMIT_MS } from "./limits.js";
@@ -74,6 +74,7 @@ Usage:
   urd mcp wrap FILE             Put Urd in front of every local server in an MCP config file
   urd pair --relay URL          Pair your phone (needs sudo). Shows a QR code to scan
   urd unpair [--all]            Remove paired phones (needs sudo)
+  urd approval-wait [seconds]   How long to wait for your phone (needs sudo to change)
   urd away | here | auto        Send approvals to your phone, keep them in the terminal,
                                 or switch automatically when you stop typing (default)
   urd freeze                    Stop all agents now
@@ -652,6 +653,9 @@ async function main(argv: string[]): Promise<number> {
     case "unpair":
       return unpairCommand(args);
 
+    case "approval-wait":
+      return approvalWaitCommand(args);
+
     case "away":
     case "here":
     case "auto": {
@@ -1132,9 +1136,29 @@ async function doctor(args: string[]): Promise<number> {
       : "The hook is from an older Urd; update it with: urd install-hook");
   }
   try {
-    const st = (await request(ep, "GET", "/status", undefined, 2000)).json as { frozen?: boolean; phones?: unknown[]; relay?: string | null };
+    const st = (await request(ep, "GET", "/status", undefined, 2000)).json as {
+      frozen?: boolean;
+      phones?: unknown[];
+      relay?: string | null;
+      relayHealth?: { ok: boolean; downSince: number | null; error: string | null } | null;
+      approvalWaitSeconds?: number;
+    };
     if (st.frozen) warn("All agents are stopped (frozen). Resume with: sudo urd resume");
-    if (st.phones?.length) ok(`${st.phones.length} phone(s) paired through ${st.relay}`);
+    if (st.phones?.length) ok(`${st.phones.length} phone(s) paired through ${st.relay}; Urd waits ${st.approvalWaitSeconds ?? 120}s for an answer`);
+    if (st.relay) {
+      let reached = st.relayHealth?.ok !== false;
+      let why = st.relayHealth?.error ?? "";
+      try {
+        const r = await fetch(new URL("/health", st.relay), { signal: AbortSignal.timeout(5000) });
+        reached = r.ok;
+        if (!r.ok) why = `it answered ${r.status}`;
+      } catch (e) {
+        reached = false;
+        why = (e as Error).message;
+      }
+      if (reached) ok(`The relay answers (${st.relay})`);
+      else bad(`The relay isn't answering (${st.relay}: ${why}). While it's down, approvals can't reach your phone and are denied. If it's on a Fly.io trial, the trial stops it every few minutes`);
+    }
     else if (st.phones) warn("No phone paired, so approvals only appear in the terminal. Pair one with: sudo urd pair --relay URL");
   } catch {
     // reported above
@@ -1294,6 +1318,31 @@ async function pairCommand(args: string[]): Promise<number> {
   handOver(dir, [relayConfigPath(dir)]);
   console.log(`Paired. On your phone, tap "They match", then turn on notifications.`);
   console.log("Approvals go to your phone when you're away (see: urd status).");
+  return 0;
+}
+
+async function approvalWaitCommand(args: string[]): Promise<number> {
+  const dir = urdHome();
+  const cfg = readRelayConfig(dir);
+  const value = args.find((a) => !a.startsWith("--"));
+  if (value === undefined) {
+    console.log(`Urd waits ${cfg?.approvalWaitSeconds ?? 120} seconds for an answer from your phone.`);
+    console.log(`Change it with: sudo urd approval-wait <seconds>   (${APPROVAL_WAIT_MIN} to ${APPROVAL_WAIT_MAX})`);
+    return 0;
+  }
+  const seconds = Number(value);
+  if (!Number.isInteger(seconds) || seconds < APPROVAL_WAIT_MIN || seconds > APPROVAL_WAIT_MAX) {
+    console.error(`Give a whole number of seconds from ${APPROVAL_WAIT_MIN} to ${APPROVAL_WAIT_MAX}. Claude Code waits 180 seconds for Urd, so Urd answers before that.`);
+    return 1;
+  }
+  if (!cfg) {
+    console.error("No phone is paired yet. Pair one first: sudo urd pair --relay URL");
+    return 1;
+  }
+  if (!needsWriteAccess(dir, "Changing the approval wait")) return 1;
+  writeRelayConfig(dir, { ...cfg, approvalWaitSeconds: seconds });
+  handOver(dir, [relayConfigPath(dir)]);
+  console.log(`Urd now waits ${seconds} seconds for your phone before denying.`);
   return 0;
 }
 

@@ -28,9 +28,29 @@ export interface RelayConfig {
   deviceId: string;
   deviceToken: string;
   phones: TrustedPhone[];
+  /** How long to wait for your phone, in seconds (default 120). Set with: sudo urd approval-wait */
+  approvalWaitSeconds?: number;
 }
 
-export type PhoneAnswer = "allow" | "deny" | "timeout" | "unreachable" | "abandoned";
+/** Bounds for the phone wait: Claude Code's hook allows 180 s, and Urd answers with a margin. */
+export const APPROVAL_WAIT_MIN = 15;
+export const APPROVAL_WAIT_MAX = 165;
+
+/**
+ * "relay-down": the relay couldn't be reached while asking, so the phone may never have
+ * seen the request. "unreachable": no paired phone could be sent it for another reason.
+ */
+export type PhoneAnswer = "allow" | "deny" | "timeout" | "unreachable" | "relay-down" | "abandoned";
+
+/** Whether the relay answered the last time Urd tried it. */
+export interface RelayHealth {
+  ok: boolean;
+  /** When it last answered. */
+  lastOk: number | null;
+  /** When it stopped answering, if it isn't now. */
+  downSince: number | null;
+  error: string | null;
+}
 
 export interface ApprovalRequest {
   seq: number;
@@ -203,15 +223,45 @@ export class PhoneLink {
       try {
         const blob = await uc.seal(key, kind, obj);
         await relayFetch(c.relay, c.deviceToken, "POST", "/v1/device/messages", { phoneId: p.id, kind, blob, ttl });
+        this.relayAnswered();
         sent++;
       } catch (e) {
+        this.relayFailed(e);
         this.opts.log(`could not reach phone ${p.id}: ${(e as Error).message}`);
       }
     }
     return sent;
   }
 
-  /** Ask the phone. Resolves with its answer, or "timeout" / "unreachable". */
+  private health: RelayHealth = { ok: true, lastOk: null, downSince: null, error: null };
+  /** Times the relay failed, to tell "no answer" from "the answer couldn't get through". */
+  private lastFailure = 0;
+
+  relayHealth(): RelayHealth {
+    return { ...this.health };
+  }
+
+  private relayAnswered(): void {
+    this.health = { ok: true, lastOk: Date.now(), downSince: null, error: null };
+  }
+
+  private relayFailed(e: unknown): void {
+    // A refusal from the relay itself (bad token, unknown phone) means it's up.
+    const msg = e instanceof Error ? e.message : String(e);
+    if (!isNetworkError(msg)) return;
+    this.lastFailure = Date.now();
+    if (this.health.ok) this.health = { ok: false, lastOk: this.health.lastOk, downSince: Date.now(), error: msg };
+    else this.health.error = msg;
+  }
+
+  /** How long to wait for an answer from your phone. */
+  approvalWaitMs(): number {
+    const s = this.config?.approvalWaitSeconds;
+    if (typeof s === "number" && Number.isFinite(s)) return Math.min(APPROVAL_WAIT_MAX, Math.max(APPROVAL_WAIT_MIN, s)) * 1000;
+    return this.opts.approvalTimeoutMs ?? 120_000;
+  }
+
+  /** Ask the phone. Resolves with its answer, or "timeout" / "unreachable" / "relay-down". */
   async requestApproval(
     r: ApprovalRequest,
     o: { timeoutMs?: number; signal?: AbortSignal; cancel?: AbortSignal } = {},
@@ -221,7 +271,8 @@ export class PhoneLink {
     let minutes: number | undefined;
     let always = false;
     const id = crypto.randomUUID();
-    const timeout = Math.max(1000, Math.min(o.timeoutMs ?? Infinity, this.opts.approvalTimeoutMs ?? 120_000));
+    const timeout = Math.max(1000, Math.min(o.timeoutMs ?? Infinity, this.approvalWaitMs()));
+    const askedAt = Date.now();
     const expires = Date.now() + timeout;
     const answer = new Promise<PhoneAnswer>((resolve) => {
       const finish = (a: PhoneAnswer) => {
@@ -247,9 +298,11 @@ export class PhoneLink {
     const sent = await this.sendAll("approval", { type: "approval", id, ...r, expires, sentAt: Date.now() }, Math.ceil(timeout / 1000) + 30);
     if (sent === 0) {
       this.waiting.get(id)?.("deny"); // settle the timer...
-      return { answer: "unreachable" }; // ...but report the truth
+      return { answer: this.health.ok ? "unreachable" : "relay-down" }; // ...but report the truth
     }
-    const result = await answer;
+    let result = await answer;
+    // No answer, and the relay was failing meanwhile: your answer may not have got through.
+    if (result === "timeout" && this.lastFailure >= askedAt) result = "relay-down";
     void this.sendAll("resolved", { type: "resolved", id, result }, 600);
     return { answer: result, minutes: result === "allow" ? minutes : undefined, always: result === "allow" && always };
   }
@@ -381,6 +434,7 @@ export class PhoneLink {
         } finally {
           clearTimeout(timer);
         }
+        this.relayAnswered();
         for (const m of (r.messages as Array<{ id: number; phone_id: string; kind: string; blob: string }>) ?? []) {
           if (m.id <= this.inboxCursor) continue;
           const outcome = await this.handleMessage(m);
@@ -390,12 +444,18 @@ export class PhoneLink {
         backoff = 1000;
       } catch (e) {
         if (!this.running) break;
+        this.relayFailed(e);
         this.opts.log(`relay unreachable (${(e as Error).message}); retrying`);
         await sleep(backoff, () => !this.running);
         backoff = Math.min(backoff * 2, 60_000);
       }
     }
   }
+}
+
+/** Errors that mean the relay didn't answer properly, as opposed to answering "no". */
+export function isNetworkError(msg: string): boolean {
+  return /fetch failed|ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|timed? ?out|aborted|socket|network|relay answered 5\d\d/i.test(msg);
 }
 
 function sleep(ms: number, cancelled: () => boolean): Promise<void> {

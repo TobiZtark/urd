@@ -43,7 +43,7 @@ urd dashboard      # the same in your browser
 
 ## 3. Connect your phone
 
-Approvals, alerts and the stop button on your phone need a small relay server that only passes encrypted messages. Deploy your own (instructions at the top of `fly.toml`), then:
+Approvals, alerts and the stop button on your phone need a small relay server that only passes encrypted messages. Deploy your own (instructions at the top of `fly.toml`). It has to stay up, so on Fly.io use a paid account: trial machines are stopped after a few minutes, and approvals are denied while the relay is down. Then:
 
 ```sh
 sudo urd pair --relay https://your-relay.fly.dev

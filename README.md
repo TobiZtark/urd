@@ -53,13 +53,13 @@ sudo urd resume             # let them run again (needs your password, so an age
 
 - **End-to-end encrypted.** Your computer and phone agree on a key (ECDH P-256, AES-GCM). Ratatoskr, the relay in between, only ever forwards ciphertext; it can't read a request or forge an answer. The 6-digit code you compare when pairing catches a relay that tries to swap keys.
 - **Replays and forgeries are ignored.** Every answer carries a one-time nonce and a timestamp, and only answers to a request that is still waiting count. Messages from phones you didn't confirm, or that were altered on the way, are dropped and logged.
-- **No answer means the terminal.** If your phone doesn't answer within 2 minutes, or can't be reached, the call waits for you in the terminal as before. Urd never approves on its own: an approval always comes from you.
+- **No answer means no.** If your phone doesn't answer within 2 minutes (change it with `sudo urd approval-wait <seconds>`), or the relay can't be reached, the call is denied and the agent is told why. Urd never approves on its own: an approval always comes from you.
 - **Stopping agents sticks.** A freeze survives restarts, denies anything still waiting, and blocks new prompts until you resume from your phone or with `sudo urd resume`.
 - **Only you can pair.** Pairing and resuming need root, and Urd blocks agents that try to run them.
 - **Your typed prompts are never recorded.** Urd only notes *that* you typed, to know you're at the computer.
 - **Truncation is caught.** The latest fingerprint of your record is copied to the relay, so `urd verify` notices if the newest entries were deleted.
 
-The relay is a small server you deploy yourself: `fly launch` with the included `fly.toml` and `Dockerfile` (instructions are at the top of `fly.toml`), or `urd relay` on any host behind HTTPS. Phones need HTTPS for notifications. On iPhone, add the Urd page to your Home Screen first; iOS only allows notifications from Home Screen apps.
+The relay is a small server you deploy yourself: `fly launch` with the included `fly.toml` and `Dockerfile` (instructions are at the top of `fly.toml`), or `urd relay` on any host behind HTTPS. The relay has to stay up: while it's down, approvals can't reach your phone and are denied. On Fly.io that means a paid account, because trial machines are stopped after a few minutes; `urd doctor` checks the relay answers. Phones need HTTPS for notifications. On iPhone, add the Urd page to your Home Screen first; iOS only allows notifications from Home Screen apps.
 
 ### Cursor, MCP servers, and a dashboard
 
@@ -75,7 +75,7 @@ The relay is a small server you deploy yourself: `fly launch` with the included 
 - **Dashboard.** `urd dashboard` opens a live view of everything your agents did, across all of them, with filters and the details of each entry. It only works on this computer, through a fresh secret address, and the only thing it can change is to stop all agents.
 - **Publishing.** Before a publish, Urd asks npm which files would go in the package. If one is a secrets file such as `.env`, the publish is blocked. It catches `npm pub`, `npm --registry X publish`, `npx npm publish` and publishing through a script. If npm can't list the files, the approval request says the check didn't run. A real `--dry-run` passes.
 - **npm scripts.** `npm run release`, `pnpm build` and `npm test` are judged by what the script runs, including npm's automatic pre/post scripts. Ordinary housekeeping inside the project, like `rm -rf dist`, stays quiet, because snapshots cover the project folder. Anything that reaches outside the project, publishes, or touches secrets is reported.
-- **When you're away and the phone doesn't answer within 2 minutes, the answer is no**, because nobody is at the terminal. The agent is told to wait for you. In Claude Code's bypass-permissions and `dontAsk` modes, which may skip prompts, Urd denies instead of asking.
+- **When you're away and the phone doesn't answer in time, the answer is no**, because nobody is at the terminal. The agent is told to wait for you. In Claude Code's bypass-permissions and `dontAsk` modes, which may skip prompts, Urd denies instead of asking.
 
 ### Sprint 5: plain words, and an advisor
 
