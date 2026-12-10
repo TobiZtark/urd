@@ -23,6 +23,7 @@ import { readJson, writeJsonAtomic } from "./daemon/jsonFile.js";
 import { PolicyHolder, timeStats } from "./daemon/policyHolder.js";
 import { UNATTENDED_MODES, who } from "./daemon/rules.js";
 import { Notices } from "./daemon/notices.js";
+import { parseQuery } from "./search.js";
 import { whoIsCalling, type Caller } from "./daemon/caller.js";
 import { DecisionLog, type DecidedBy } from "./daemon/decisionLog.js";
 import { Approvals, oneAtATime, type Allowance } from "./daemon/approvals.js";
@@ -31,7 +32,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.11.0";
+export const VERSION = "0.12.0";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -83,6 +84,20 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   // Checks run off this thread with a time limit, so one slow check can't hold up every agent.
   const checks = new CheckPool(opts.checkWorkers ?? 2, opts.checkLimitMs, log);
   const checkTimes: number[] = [];
+  // Older entries (from before search, or a big record) are indexed for search a little at a time.
+  let indexTimer: NodeJS.Timeout | null = setInterval(() => {
+    try {
+      if (ledger.indexSome(1000)) {
+        clearInterval(indexTimer!);
+        indexTimer = null;
+      }
+    } catch (e) {
+      log(`search index: ${(e as Error).message}`);
+      clearInterval(indexTimer!);
+      indexTimer = null;
+    }
+  }, 250);
+  indexTimer.unref();
   /**
    * Things you should hear about at your desk: an agent waiting for your approval, or an alert.
    * urd notify listens to these and shows them as desktop notifications. Memory only.
@@ -914,6 +929,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
             return send(res, 200, { sessions, total: ledger.sessionCount(since) });
           }
           case "/page": {
+            const q = (url.searchParams.get("q") || "").trim().slice(0, 300);
+            const searchQuery = q ? parseQuery(q) : null;
             const n = (k: string) => (url.searchParams.get(k) !== null ? Number(url.searchParams.get(k)) : undefined);
             const entries = ledger
               .page({
@@ -922,14 +939,21 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
                 session: url.searchParams.get("session") ?? undefined,
                 cwd: url.searchParams.get("cwd") ?? undefined,
                 show: url.searchParams.get("show") || undefined,
-                q: (url.searchParams.get("q") || "").slice(0, 200) || undefined,
+                search: searchQuery ?? undefined,
+                q: q || undefined,
                 notes: url.searchParams.get("notes") === "1",
                 tool: url.searchParams.get("tool") || undefined,
                 before: n("before"),
                 limit: n("limit") ?? 50,
               })
               .map((e) => ({ ...e, explain: explainEntry(e) }));
-            return send(res, 200, { entries, related: ledger.related(entries.map((e) => e.seq)), agents: ledger.agents() });
+            return send(res, 200, {
+              entries,
+              related: ledger.related(entries.map((e) => e.seq)),
+              agents: ledger.agents(),
+              // How the search was read, and whether older entries are still being indexed.
+              ...(searchQuery ? { understood: searchQuery.understood, indexing: !ledger.searchReady() } : {}),
+            });
           }
           case "/digest": {
             const d = await digestNow();
@@ -1288,6 +1312,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           new Promise<void>((r) => {
             closed = true;
             checks.close();
+            if (indexTimer) clearInterval(indexTimer);
             decisionLog.close();
             notices.close();
             clearInterval(digestTimer);

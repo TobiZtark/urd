@@ -76,6 +76,7 @@ Usage:
   urd mcp wrap FILE             Put Urd in front of every local server in an MCP config file
   urd pair --relay URL          Pair your phone (needs sudo). Shows a QR code to scan
   urd unpair [--all]            Remove paired phones (needs sudo)
+  urd search WORDS              Search the record: deleted, .env, agent:cursor blocked 7d, project:shop-api
   urd notify [--test]           Show desktop notifications when an agent needs your approval (the
                                 installer starts this for you); --test also tests your phone
   urd decisions [--slow|--denied|--problems] [--agent ID] [-n N] [--json]
@@ -768,6 +769,9 @@ async function main(argv: string[]): Promise<number> {
     case "notify":
       return notifyCommand(args);
 
+    case "search":
+      return searchCommand(args);
+
     // Does nothing: urd doctor times it to measure how long each hook call takes to start.
     case "noop":
       return 0;
@@ -1429,6 +1433,39 @@ async function notifyCommand(args: string[]): Promise<number> {
       await new Promise((r) => setTimeout(r, 5000));
     }
   }
+}
+
+/** Search the record in everyday words: urd search deleted agent:cursor 7d */
+async function searchCommand(args: string[]): Promise<number> {
+  const q = args.filter((a, i) => !a.startsWith("--") && !["--port", "--socket", "-n"].includes(args[i - 1] ?? "") && a !== "-n").join(" ").trim();
+  if (!q) {
+    console.log('Search the record: urd search WORDS   for example:  urd search deleted 7d   urd search agent:cursor blocked .env');
+    console.log("Filters: agent:NAME project:FOLDER blocked asked high today yesterday 7d. Everyday words work too: deleted, secrets, root, pushed.");
+    return 0;
+  }
+  const n = Math.min(Math.max(Number(flag(args, "-n") ?? 30) || 30, 1), 200);
+  const p = new URLSearchParams({ q, limit: String(n) });
+  if (args.includes("--notes")) p.set("notes", "1");
+  const r = (await request(endpointFrom(args), "GET", `/page?${p}`, undefined, 15_000)).json as {
+    entries: Array<LedgerEntry & { explain: string | null }>;
+    understood?: string[];
+    indexing?: boolean;
+  };
+  console.log(`Searching for ${r.understood?.length ? r.understood.join(" · ") : `"${q}"`}${r.indexing ? " (older entries are still being indexed)" : ""}\n`);
+  if (!r.entries.length) {
+    console.log("Nothing found.");
+    return 0;
+  }
+  for (const e of r.entries) {
+    const input = JSON.parse(e.input) as Record<string, unknown>;
+    const what = (input.command ?? input.file_path ?? input.notebook_path ?? input.path ?? input.url ?? "") as string;
+    const label = DECISION_LABEL[e.decision] ?? e.decision;
+    const where = e.cwd ? ` in ${path.basename(e.cwd)}` : "";
+    console.log(`#${e.seq} ${new Date(e.ts).toLocaleString()}  ${agentLabel(e.agent)}${where}  ${label}  ${e.tool} ${String(what).slice(0, 100)}`);
+    if (e.explain) console.log(`      ${e.explain}`);
+  }
+  if (r.entries.length === n) console.log(`\nShowing the newest ${n}. More: -n ${Math.min(n * 4, 200)}`);
+  return 0;
 }
 
 /** Read the decision log: who was slow or denied, and why. */

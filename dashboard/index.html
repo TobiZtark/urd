@@ -26,11 +26,25 @@
 
   /* Top bar */
   .bar { background: var(--surface); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
-  .bar .wrap { display: flex; align-items: center; gap: 20px; height: 64px; }
+  .bar .wrap { display: flex; align-items: center; gap: 24px; min-height: 64px; }
   .brand { font-size: 20px; font-weight: 700; letter-spacing: .2px; }
-  .brand-sub { color: var(--muted); }
+  /* Search takes the room in the middle; the status and the stop button keep their size. */
+  .searchbox { flex: 1 1 auto; max-width: 560px; position: relative; display: flex; align-items: center; color: var(--muted); }
+  .searchbox svg { position: absolute; left: 12px; pointer-events: none; }
+  .searchbox input[type=search] { height: 40px; padding: 0 40px 0 40px; background: var(--paper); border-color: transparent; }
+  .searchbox input[type=search]:hover { border-color: var(--line); }
+  .searchbox input[type=search]:focus { background: var(--surface); border-color: var(--thread); outline: none; }
+  .searchbox kbd { position: absolute; right: 10px; font: 12px/1 ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; background: var(--surface); pointer-events: none; }
+  .searchbox:focus-within kbd { display: none; }
+  .status { margin-left: auto; display: flex; flex-direction: column; line-height: 1.25; white-space: nowrap; }
+  .status .route { font-size: 13px; }
+  .understood { color: var(--muted); margin: 0 0 12px; font-size: 14px; }
+  .understood strong { color: var(--ink, inherit); font-weight: 600; }
+  .tries { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .tries button { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 4px 12px; cursor: pointer; font: inherit; }
   .grow { flex: 1; }
-  .state { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+  .state { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 15px; }
+  #btn-stop { white-space: nowrap; flex: none; }
   .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--fine); }
   .state.stopped { color: var(--stop); } .state.stopped .dot { background: var(--stop); }
   .route.warn { color: var(--stop); font-weight: 600; }
@@ -150,9 +164,15 @@
   .more { text-align: center; padding: 20px 0; }
   .error { color: var(--stop); padding: 12px 0; }
 
+  @media (max-width: 980px) {
+    .status .route:not(.warn) { display: none; }
+  }
   @media (max-width: 640px) {
-    .bar .wrap { height: 56px; gap: 12px; }
-    .brand-sub, .route { display: none; }
+    /* Two rows: name, status and stop on top, search across the full width below. */
+    .bar .wrap { flex-wrap: wrap; gap: 8px 12px; padding-top: 10px; padding-bottom: 10px; }
+    .searchbox { order: 3; flex-basis: 100%; max-width: none; }
+    .searchbox kbd { display: none; }
+    .route { display: none; }
     .story { padding: 28px 0 24px; }
     .story h1 { font-size: 24px; }
     .range { display: flex; } .range button { flex: 1; padding: 6px 4px; }
@@ -177,11 +197,16 @@
 <body>
 <header class="bar">
   <div class="wrap">
-    <span class="brand">Urd</span>
-    <span class="brand-sub">What your agents did</span>
-    <span class="grow"></span>
-    <span class="state" id="state"><span class="dot"></span><span id="state-text">Checking…</span></span>
-    <span class="route" id="route"></span>
+    <span class="brand" title="What your agents did">Urd</span>
+    <label class="searchbox">
+      <svg aria-hidden="true" viewBox="0 0 20 20" width="18" height="18"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13 13l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <input type="search" id="g-search" placeholder="Search: deleted, .env, agent:cursor" aria-label="Search everything Urd recorded" autocomplete="off">
+      <kbd aria-hidden="true">/</kbd>
+    </label>
+    <div class="status">
+      <span class="state" id="state"><span class="dot"></span><span id="state-text">Checking…</span></span>
+      <span class="route" id="route"></span>
+    </div>
     <button class="btn danger" id="btn-stop">Stop all agents</button>
   </div>
 </header>
@@ -228,10 +253,11 @@
             <option value="blocked">Only what was blocked</option>
             <option value="undo">Only what can be undone</option>
           </select>
-          <input type="search" id="f-text" placeholder="Search by file, command or project" aria-label="Search">
+          <input type="search" id="f-text" placeholder="Search: words, files, agent:cursor, blocked, 7d…" aria-label="Search">
         </div>
         <label class="check"><input type="checkbox" id="f-notes"> Include Urd's own notes (snapshots, approvals, settings)</label>
         <div id="f-chip"></div>
+        <p class="understood" id="understood" hidden></p>
         <table>
           <thead><tr><th>When</th><th>Agent</th><th>What happened</th><th>Result</th></tr></thead>
           <tbody id="rows"></tbody>
@@ -303,6 +329,8 @@ const agentName = (a) => AGENTS[a] || (a.startsWith("mcp:") ? `MCP server "${a.s
 let summary = null;           // counts for the chosen range
 let sessions = [], sessTotal = 0, sessPages = 1;
 let rows = [], cursors = [];  // the Everything page shown, and the pages before it
+let understood = null, indexing = false; // how the last search was read, and whether older entries are still being indexed
+const TRIES = ["deleted", "secrets", "blocked 7d", "agent:cursor", ".env", "root"];
 let alerts = [];
 const rel = new Map();        // Approval and Snapshot notes for calls on screen, by the seq they belong to
 let lastSeq = 0;
@@ -512,6 +540,16 @@ function renderEverything() {
     c.append(x);
     chip.append(c);
   }
+  // Say how the search was read, so a surprising result explains itself.
+  const u = $("understood");
+  const q = $("f-text").value.trim();
+  u.hidden = !q;
+  u.replaceChildren();
+  if (q) {
+    u.append("Searching for ", el("strong", "", understood && understood.length ? understood.join(" · ") : `“${q}”`));
+    if (indexing) u.append(". Older entries are still being indexed, so some may be missing");
+    u.append(".");
+  }
   const tbody = $("rows");
   tbody.replaceChildren();
   for (const e of rows) {
@@ -530,6 +568,13 @@ function renderEverything() {
   if (!rows.length) {
     const tr = el("tr");
     const td = el("td", "empty", cursors.length ? "Nothing older." : `Nothing matches ${range === "all" ? "these filters" : "these filters " + RANGE_WORDS[range]}.`);
+    if (q && !cursors.length) {
+      // Show what a search can do, ready to click.
+      const tries = el("div", "tries");
+      tries.append(el("span", "", "Try:"));
+      for (const t of TRIES) tries.append(btn(t, "", () => search(t, true)));
+      td.append(tries);
+    }
     td.colSpan = 4; tr.append(td); tbody.append(tr);
   }
   const from = cursors.length * PAGE + 1;
@@ -737,7 +782,7 @@ async function refresh() {
     ]);
     if (mine !== generation) return;
     summary = sm; alerts = al.entries;
-    if (tab === "sessions") applySessions(page); else { rows = page.entries; remember(page.related); fillAgents(page.agents); }
+    if (tab === "sessions") applySessions(page); else { rows = page.entries; understood = page.understood || null; indexing = !!page.indexing; remember(page.related); fillAgents(page.agents); }
     lastSeq = Math.max(lastSeq, summary.last || 0);
     render();
   } catch (e) { toast(e.message, true); }
@@ -764,8 +809,8 @@ async function poll() {
     $("state-text").textContent = stopped ? "All agents stopped" : st.stops?.length ? `Running, ${plural(st.stops.length, "stop")} in place` : "Agents running";
     const relayDown = st.phones.length && st.relayHealth && !st.relayHealth.ok;
     $("route").textContent = relayDown
-      ? `The relay isn't answering, so approvals can't reach your phone and are denied while you're away`
-      : st.away && st.phones.length ? "Approvals go to your phone" : "Approvals stay on this computer";
+      ? "Relay down: approvals can't reach your phone"
+      : st.away && st.phones.length ? "Approvals go to your phone" : "Approvals on this computer";
     $("route").classList.toggle("warn", !!relayDown);
     $("btn-stop").disabled = stopped;
     const fresh = r.entries.length > 0;
@@ -813,7 +858,33 @@ document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawe
 for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => switchTab(b.dataset.tab);
 for (const id of ["f-agent", "f-show", "f-notes"]) $(id).onchange = reloadPage;
 let typing;
-$("f-text").oninput = () => { clearTimeout(typing); typing = setTimeout(reloadPage, 300); };
+$("f-text").oninput = () => { $("g-search").value = $("f-text").value; clearTimeout(typing); typing = setTimeout(reloadPage, 300); };
+/** Search from anywhere: show Everything, across all time, filtered by the query. */
+function search(text, now) {
+  $("f-text").value = text;
+  $("g-search").value = text;
+  if (tab !== "everything" || range !== "all") {
+    range = "all";
+    for (const x of document.querySelectorAll(".range button")) x.setAttribute("aria-pressed", String(x.dataset.range === "all"));
+    if (tab !== "everything") { switchTab("everything"); return; }
+  }
+  clearTimeout(typing);
+  if (now) reloadPage(); else typing = setTimeout(reloadPage, 300);
+}
+$("g-search").oninput = () => search($("g-search").value);
+$("g-search").onkeydown = (e) => {
+  if (e.key !== "Enter") return;
+  search($("g-search").value, true);
+  // The results are further down the page: go there.
+  setTimeout(() => window.scrollTo({ top: $("tab-everything").offsetTop - 140, behavior: "smooth" }), 400);
+};
+// "/" jumps to the search box, as on most sites, unless you're typing somewhere.
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "/" || e.metaKey || e.ctrlKey) return;
+  if (/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) return;
+  e.preventDefault();
+  $("g-search").focus();
+});
 document.addEventListener("click", (e) => { for (const d of document.querySelectorAll("details.menu[open]")) if (!d.contains(e.target)) d.open = false; });
 
 refresh().then(poll).then(verify).catch((e) => toast(e.message, true));

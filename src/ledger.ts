@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
-import { redactSecrets } from "./explain.js";
+import { agentLabel, explainEntry, redactSecrets } from "./explain.js";
+import { ftsQuery, type ParsedQuery } from "./search.js";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -143,7 +144,59 @@ export class Ledger {
     } catch {
       // best effort
     }
+    // A search index beside the record. It's not part of the record (nothing is signed or chained
+    // in it) and can be rebuilt from the record at any time.
+    try {
+      this.db.exec(`
+        CREATE VIRTUAL TABLE IF NOT EXISTS entries_fts USING fts5(text, tokenize = 'unicode61 remove_diacritics 2');
+        CREATE TABLE IF NOT EXISTS search_state (k TEXT PRIMARY KEY, v INTEGER NOT NULL);
+      `);
+      this.searchable = true;
+    } catch {
+      this.searchable = false; // read-only, or SQLite without full-text search: searching falls back to plain matching
+    }
     if (opts.keyDir) this.loadKeys(opts.keyDir);
+  }
+
+  private searchable = false;
+
+  private indexedUpTo(): number {
+    const r = this.db.prepare("SELECT v FROM search_state WHERE k = 'indexed'").get() as { v: number } | undefined;
+    return r?.v ?? 0;
+  }
+
+  /** Add entries to the search index in order. Returns how many were added. */
+  private indexEntries(list: LedgerEntry[]): void {
+    const add = this.db.prepare("INSERT INTO entries_fts (rowid, text) VALUES (?, ?)");
+    for (const e of list) if (e.decision !== "ran") add.run(e.seq, searchText(e));
+    if (list.length) this.db.prepare("INSERT INTO search_state (k, v) VALUES ('indexed', ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v").run(list[list.length - 1]!.seq);
+  }
+
+  /**
+   * Index up to `n` entries the index doesn't have yet (older records, or after an upgrade).
+   * The daemon calls this a little at a time, so it never holds up an agent for long.
+   * Returns true when the index has caught up.
+   */
+  indexSome(n = 2000): boolean {
+    if (!this.searchable) return true;
+    const from = this.indexedUpTo();
+    const list = this.db.prepare("SELECT * FROM entries WHERE seq > ? ORDER BY seq LIMIT ?").all(from, n) as unknown as LedgerEntry[];
+    if (!list.length) return true;
+    this.db.exec("BEGIN");
+    try {
+      this.indexEntries(list);
+      this.db.exec("COMMIT");
+    } catch (e) {
+      this.db.exec("ROLLBACK");
+      throw e;
+    }
+    return list.length < n;
+  }
+
+  /** Whether every entry can be found by search yet. */
+  searchReady(): boolean {
+    if (!this.searchable) return true;
+    return this.indexedUpTo() >= (this.last()?.seq ?? 0);
   }
 
   /** Load the Ed25519 signing key, creating it on first use. Only Urd's own user can read it. */
@@ -205,6 +258,8 @@ export class Ledger {
         const sig = crypto.sign(null, Buffer.from(entry.hash, "hex"), this.privateKey).toString("base64");
         this.db.prepare("INSERT INTO signatures (seq, sig) VALUES (?, ?)").run(entry.seq, sig);
       }
+      // Searchable straight away, unless older entries are still being indexed (they're done in order).
+      if (this.searchable && this.indexedUpTo() === entry.seq - 1) this.indexEntries([entry]);
       this.db.exec("COMMIT");
       return entry;
     } catch (e) {
@@ -342,7 +397,7 @@ export class Ledger {
   }
 
   /** One page of the record, filtered, newest first. `before` is the last page's oldest entry. */
-  page(f: { since?: string; agent?: string; session?: string; cwd?: string; show?: string; q?: string; notes?: boolean; tool?: string; before?: number; limit: number }): LedgerEntry[] {
+  page(f: { since?: string; agent?: string; session?: string; cwd?: string; show?: string; q?: string; search?: ParsedQuery; notes?: boolean; tool?: string; before?: number; limit: number }): LedgerEntry[] {
     const where: string[] = ["decision != 'ran'"];
     const args: Array<string | number> = [];
     if (f.since) where.push("ts >= ?"), args.push(f.since);
@@ -355,7 +410,31 @@ export class Ledger {
     if (f.show === "needed") where.push("decision = 'ask'");
     if (f.show === "blocked") where.push("decision = 'deny'");
     if (f.show === "undo") where.push("seq IN (SELECT json_extract(input, '$.for') FROM entries WHERE tool = 'Snapshot' AND json_extract(input, '$.skipped') IS NULL)");
-    if (f.q) {
+    // A query of symbols only ("%", "->") has nothing to look up by word: match it as text.
+    const sq = f.search && (f.search.groups.length || f.search.understood.length) ? f.search : undefined;
+    if (sq) {
+      if (sq.agent && !f.agent) where.push("agent = ?"), args.push(sq.agent);
+      if (sq.decision) where.push("decision = ?"), args.push(sq.decision);
+      if (sq.tier) where.push("tier = ?"), args.push(sq.tier);
+      if (sq.tool) where.push("tool = ? COLLATE NOCASE"), args.push(sq.tool);
+      if (sq.since && (!f.since || sq.since > f.since)) where.push("ts >= ?"), args.push(sq.since);
+      if (sq.project) {
+        // The project is the folder's name, wherever it is.
+        where.push("(cwd = ? OR cwd LIKE ? ESCAPE '\\')");
+        args.push(sq.project, `%/${sq.project.replace(/[\\%_]/g, (c) => "\\" + c)}`);
+      }
+      if (sq.groups.length && this.searchable) {
+        where.push("seq IN (SELECT rowid FROM entries_fts WHERE entries_fts MATCH ?)");
+        args.push(ftsQuery(sq.groups));
+      } else if (sq.groups.length) {
+        // No full-text index here: each word must appear somewhere, as plain text.
+        for (const g of sq.groups) {
+          const likes = g.map((t) => `%${t.replace(/^"|"\*$/g, "").replace(/[\\%_]/g, (c) => "\\" + c)}%`);
+          where.push(`(${likes.map(() => "(input LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' OR cwd LIKE ? ESCAPE '\\')").join(" OR ")})`);
+          for (const l of likes) args.push(l, l, l);
+        }
+      }
+    } else if (f.q) {
       where.push("(input LIKE ? ESCAPE '\\' OR summary LIKE ? ESCAPE '\\' OR cwd LIKE ? ESCAPE '\\' OR tool LIKE ? ESCAPE '\\')");
       const like = `%${f.q.replace(/[\\%_]/g, (c) => "\\" + c)}%`;
       args.push(like, like, like, like);
@@ -442,4 +521,27 @@ export class Ledger {
   close(): void {
     this.db.close();
   }
+}
+
+/** What search looks through for one entry: what it did, where, who, and Urd's words for it. */
+export function searchText(e: LedgerEntry): string {
+  let input: Record<string, unknown> = {};
+  try {
+    input = JSON.parse(e.input) as Record<string, unknown>;
+  } catch {
+    // keep going with the rest
+  }
+  const parts: string[] = [e.tool, e.agent, agentLabel(e.agent), e.cwd ?? "", e.summary];
+  for (const k of ["command", "file_path", "notebook_path", "path", "url", "pattern", "query", "skill", "of"]) {
+    const v = input[k];
+    if (typeof v === "string") parts.push(v.slice(0, 4000));
+  }
+  try {
+    parts.push((JSON.parse(e.rules) as string[]).join(" "));
+  } catch {
+    // no rules
+  }
+  const words = explainEntry(e);
+  if (words) parts.push(words);
+  return parts.join("\n");
 }

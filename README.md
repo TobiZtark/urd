@@ -106,6 +106,12 @@ The relay is a small server you deploy yourself: `fly launch` with the included 
 - **Fail-closed drills** run with every release: the daemon killed mid-session (Claude Code, Cursor, Urd's shell and `urd run` all block), the daemon hung (hooks give up inside their own time limit and block), a restart (the record verifies, nothing that was blocked appears as allowed), and the relay gone while you're away (a risky call is denied, not waved through, and ordinary work carries on).
 - **The bypass suite** (`test/bypass.test.ts`) lists over 90 scripted attempts to get around Urd, by kind: taking Urd out of the way, other routes to a blocked command, hiding it in a script, indirect secret reads, sending data out, rewriting history, and things that run later. Alongside them, ordinary work that must go through without a prompt. Every way around Urd that a review finds is added to it.
 
+### v0.12: search
+
+- **Search the record in everyday words**, from the box at the top of the dashboard (press `/`) or with `urd search`. Several words at once, matched against commands, files, projects, agents and Urd's own description of each action. Everyday words find what the record calls something else: "deleted" finds `rm` and `unlink`, "secrets" finds `.env` reads, "root" finds `sudo`. Filters can be typed or written as words: `agent:cursor`, `project:shop-api`, `blocked`, `asked`, `high`, `today`, `yesterday`, `7d`. The dashboard says how it read your search, and suggests searches when nothing matches.
+- It's a full-text index beside the record, built on your computer; nothing is sent anywhere. Older records are indexed in the background after updating. Not semantic search: that would need an AI model fed your record, and a security record needs exact answers.
+- A tidier top bar on the dashboard, on wide screens and phones.
+
 ### v0.11: notifications, and who sent each call
 
 - **Desktop notifications.** When an agent waits for your approval, or Urd raises an alert, your Mac shows a notification, so you don't have to watch the terminal or the dashboard. The installer starts `urd notify` at login. `urd notify --test` sends a test to this computer and to your phone.
