@@ -196,3 +196,12 @@ test("managed install writes a drop-in file that hookStatus prefers", () => {
     assert.equal(st.failsClosed, true);
   });
 });
+
+test("Claude Code doesn't wait for Urd's note after each call; it does wait for the check before", () => {
+  const file = path.join(tmp, "async-settings.json");
+  installHook(commandHandler("/usr/local/lib/urd/bin/urd hook --deadline 170"), file);
+  const s = JSON.parse(fs.readFileSync(file, "utf8"));
+  assert.equal(s.hooks.PostToolUse[0].hooks[0].async, true);
+  assert.equal(s.hooks.PreToolUse[0].hooks[0].async, undefined);
+  assert.equal(s.hooks.UserPromptSubmit[0].hooks[0].async, undefined, "a stopped agent's prompts are still blocked");
+});

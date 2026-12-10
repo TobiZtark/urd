@@ -168,6 +168,32 @@ done
 
 
 echo
+# Desktop notifications when an agent needs your approval. They have to run in your login
+# session (the daemon's own user can't show any), so this is a LaunchAgent of yours.
+TARGET_UID=$(id -u "$TARGET_USER")
+AGENT_PLIST="$TARGET_HOME/Library/LaunchAgents/dev.urd.notify.plist"
+sudo -u "$TARGET_USER" mkdir -p "$TARGET_HOME/Library/LaunchAgents"
+cat > "$AGENT_PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.urd.notify</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>$LIB/bin/urd</string>
+    <string>notify</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Interactive</string>
+</dict>
+</plist>
+EOF
+chown "$TARGET_USER" "$AGENT_PLIST"; chmod 644 "$AGENT_PLIST"
+launchctl bootout "gui/$TARGET_UID/dev.urd.notify" 2>/dev/null || true
+launchctl bootstrap "gui/$TARGET_UID" "$AGENT_PLIST" 2>/dev/null || echo "  (Desktop notifications start next time you log in)"
+
 sudo -u "$TARGET_USER" URD_USER_HOME="$TARGET_HOME" "$LIB/bin/urd" doctor || true
 echo
 echo "Done: Urd $VERSION. Restart Claude Code and Cursor so they load the new hooks."

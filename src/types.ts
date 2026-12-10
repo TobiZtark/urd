@@ -39,6 +39,11 @@ export interface ToolCall {
   urd_files?: Record<string, string> | null;
   /** Added by Urd: secrets files inside the folder a command works in, for recursive searches. */
   urd_nearby_secrets?: string[] | null;
+  /**
+   * Set by the daemon, never by the caller: which process sent this, according to the operating
+   * system. null when it couldn't be told. See daemon/caller.ts.
+   */
+  urd_caller?: { check: "verified" | "urd-client" | "other"; pid: number; agent?: string; program?: string } | null;
 }
 
 export interface RuleMatch {

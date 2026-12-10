@@ -1,6 +1,6 @@
 // Agents Urd has no hook for. Urd can't check what they do, so the next best thing is to notice
 // when one is running and say so plainly, with the way to put it behind Urd: `urd run`.
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import path from "node:path";
 
 export interface KnownAgent {
@@ -73,19 +73,38 @@ export interface Proc {
   user?: string;
 }
 
-/** Every process on this computer: pid, parent and full command line. */
+const PS_ARGS = ["-ww", "-o", "pid=,ppid=,uid=,args="];
+
+function parsePs(out: string): Proc[] {
+  const list: Proc[] = [];
+  for (const line of out.split("\n")) {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line);
+    if (m) list.push({ pid: Number(m[1]), ppid: Number(m[2]), user: m[3] === "0" ? "root" : m[3], args: m[4]! });
+  }
+  return list;
+}
+
+/** Every process on this computer: pid, parent and full command line. For the command line tools. */
 export function listProcesses(): Proc[] {
   try {
-    const out = execFileSync("ps", ["-A", "-ww", "-o", "pid=,ppid=,uid=,args="], { encoding: "utf8", timeout: 5000, maxBuffer: 32 * 1024 * 1024 });
-    const list: Proc[] = [];
-    for (const line of out.split("\n")) {
-      const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line);
-      if (m) list.push({ pid: Number(m[1]), ppid: Number(m[2]), user: m[3] === "0" ? "root" : m[3], args: m[4]! });
-    }
-    return list;
+    return parsePs(execFileSync("ps", ["-A", ...PS_ARGS], { encoding: "utf8", timeout: 5000, maxBuffer: 32 * 1024 * 1024 }));
   } catch {
     return [];
   }
+}
+
+/** The same, without blocking: the daemon must keep answering agents while ps runs. */
+export function listProcessesAsync(): Promise<Proc[]> {
+  return new Promise((resolve) => {
+    execFile("ps", ["-A", ...PS_ARGS], { encoding: "utf8", timeout: 5000, maxBuffer: 32 * 1024 * 1024 }, (err, out) => resolve(err ? [] : parsePs(out)));
+  });
+}
+
+/** One process, or null if it doesn't exist. */
+export function processInfo(pid: number): Promise<Proc | null> {
+  return new Promise((resolve) => {
+    execFile("ps", ["-p", String(pid), ...PS_ARGS], { encoding: "utf8", timeout: 5000 }, (err, out) => resolve(err ? null : (parsePs(out).find((p) => p.pid === pid) ?? null)));
+  });
 }
 
 export interface Unconnected {
@@ -141,7 +160,8 @@ const HOOKED_AGENTS: KnownAgent[] = [
   { id: "cursor", label: "Cursor", names: ["cursor-agent"], pattern: /Cursor\.app\/Contents\/MacOS\/[^/\s]+(\s|$)/ },
 ];
 
-function anyAgentOf(args: string): KnownAgent | null {
+/** Any agent Urd knows, connected through hooks or not. */
+export function anyAgentOf(args: string): KnownAgent | null {
   const prog = programOf(args);
   for (const a of HOOKED_AGENTS) {
     if (a.names?.includes(prog) && !/\.app\/Contents\//.test(args)) return a;

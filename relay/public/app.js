@@ -511,7 +511,7 @@ function setupNotifications() {
   const ios = /iPhone|iPad/.test(navigator.userAgent);
   $("install-hint").hidden = !(ios && !isStandalone());
   const supported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
-  $("btn-notify").hidden = !supported || Notification.permission === "granted";
+  $("notify-box").hidden = !supported || Notification.permission === "granted";
   if (supported && Notification.permission === "granted") subscribe().catch(() => {});
 }
 async function registerWorker() {
@@ -533,9 +533,12 @@ async function subscribe() {
 }
 async function enableNotifications() {
   try {
-    if ((await Notification.requestPermission()) !== "granted") return error("Notifications were not allowed.");
+    if ((await Notification.requestPermission()) !== "granted") {
+      // Once refused, the browser won't ask again; only its own settings can change it.
+      return error("Notifications are blocked for this page. In Chrome, tap the icon left of the address, then Permissions, then Notifications, and choose Allow. Then come back and tap Turn on notifications.");
+    }
     await subscribe();
-    $("btn-notify").hidden = true;
+    $("notify-box").hidden = true;
   } catch (e) {
     error(e.message);
   }

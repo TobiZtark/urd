@@ -626,6 +626,8 @@ function detectCommand(cmd: SimpleCommand, ctx: DetectorContext, add: (d: string
       const sub = args.find((a) => !a.startsWith("-"));
       if (sub === "undo") add("urd-undo", "Runs urd undo, which rewrites files");
       if (sub && ["uninstall-hook", "install-hook", "install-shims", "install", "init", "pair", "unpair", "resume", "here", "auto", "advisor", "unlock"].includes(sub)) add("tamper-urd", `Runs urd ${sub}, which changes Urd itself`);
+      // Only agents run urd hook, never a command an agent types: from a shell it would add made-up entries to the record.
+      if (sub === "hook") add("tamper-urd", "Runs urd hook by hand, which would add made-up entries to Urd's record");
       break;
     }
     case "kill":

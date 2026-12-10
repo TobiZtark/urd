@@ -24,6 +24,9 @@ if [[ -n "${SUDO_USER:-}" && -x /usr/local/lib/urd/bin/urd ]]; then
   TARGET_HOME=$(dscl . -read "/Users/$SUDO_USER" NFSHomeDirectory | awk '{print $2}')
   sudo -u "$SUDO_USER" URD_USER_HOME="$TARGET_HOME" /usr/local/lib/urd/bin/urd uninstall-hook >/dev/null 2>&1 || true
   sudo -u "$SUDO_USER" URD_USER_HOME="$TARGET_HOME" /usr/local/lib/urd/bin/urd uninstall-hook --antigravity >/dev/null 2>&1 || true
+  # Desktop notifications
+  launchctl bootout "gui/$(id -u "$SUDO_USER")/dev.urd.notify" 2>/dev/null || true
+  rm -f "$TARGET_HOME/Library/LaunchAgents/dev.urd.notify.plist"
 fi
 
 echo "2/4 Stopping the daemon"

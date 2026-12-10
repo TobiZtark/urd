@@ -122,9 +122,12 @@ function groupsFor(handler: HookHandler): Record<string, MatcherGroup[]> {
   // Only the deciding hook blocks on failure; the recording hooks must never get in the way.
   const recorder: HookHandler = { ...handler, timeout: 15 };
   delete recorder.onFailure;
+  // The note after each call only records that it ran, so Claude Code needn't wait for it.
+  // Background running exists for command hooks only.
+  const background: HookHandler = handler.type === "command" ? { ...recorder, async: true } : recorder;
   return {
     PreToolUse: [{ matcher: "*", hooks: [handler] }],
-    PostToolUse: [{ matcher: "*", hooks: [recorder] }],
+    PostToolUse: [{ matcher: "*", hooks: [background] }],
     SessionStart: [{ hooks: [recorder] }],
     // Tells Urd you're at the computer. Only the time is kept, never what you typed.
     UserPromptSubmit: [{ hooks: [recorder] }],

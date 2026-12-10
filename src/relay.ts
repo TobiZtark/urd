@@ -186,14 +186,17 @@ export function startRelay(opts: RelayOptions): Promise<RunningRelay> {
     return `${proto}://${req.headers.host}`;
   };
 
-  const push = async (phone: { id: string; push_sub: string | null }, title: string, body: string) => {
-    if (!phone.push_sub) return;
+  const testPushAt = new Map<string, number>();
+  const push = async (phone: { id: string; push_sub: string | null }, title: string, body: string): Promise<boolean> => {
+    if (!phone.push_sub) return false;
     try {
       await webpush.sendNotification(JSON.parse(phone.push_sub), JSON.stringify({ title, body }), { TTL: 300, urgency: "high" });
+      return true;
     } catch (e) {
       const status = (e as { statusCode?: number }).statusCode;
       if (status === 404 || status === 410) db.prepare("UPDATE phones SET push_sub = NULL WHERE id = ?").run(phone.id);
       log(`push to ${phone.id} failed: ${status ?? (e as Error).message}`);
+      return false;
     }
   };
 
@@ -299,6 +302,23 @@ export function startRelay(opts: RelayOptions): Promise<RunningRelay> {
         rows = take();
       }
       return [200, { messages: rows }];
+    }
+
+    // Which of this computer's phones can be notified, so urd doctor can say when one can't.
+    if (m === "GET" && p === "/v1/device/phones") {
+      const dev = authDevice(req);
+      return [200, { phones: phonesOf(dev.id).map((r) => ({ id: r.id, push: !!r.push_sub })) }];
+    }
+
+    // A test notification to every phone of this computer, at most once a minute.
+    if (m === "POST" && p === "/v1/device/test-push") {
+      const dev = authDevice(req);
+      const last = testPushAt.get(dev.id) ?? 0;
+      if (Date.now() - last < 60_000) return [429, { error: "a test was sent less than a minute ago" }];
+      testPushAt.set(dev.id, Date.now());
+      const phones = phonesOf(dev.id);
+      const results = await Promise.all(phones.map((ph) => push(ph, "Urd test notification", "Notifications from your computer reach this phone.")));
+      return [200, { phones: phones.length, sent: results.filter(Boolean).length }];
     }
 
     // Urd is shutting down. If the computer doesn't check in again soon (a restart takes a minute or

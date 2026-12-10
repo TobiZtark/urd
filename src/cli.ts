@@ -18,6 +18,7 @@ import { controlTokenPath, snapshotSummary, startDaemon, VERSION } from "./serve
 import { APPROVAL_WAIT_MAX, APPROVAL_WAIT_MIN, loadE2EKey, readRelayConfig, relayConfigPath, e2eKeyPath, relayFetch, writeRelayConfig } from "./phoneLink.js";
 import { verificationCode } from "./urd-crypto.js";
 import { projectFacts } from "./publishCheck.js";
+import { agentLabel } from "./explain.js";
 import { CHECK_TIME_LIMIT_MS } from "./limits.js";
 import { RotatingFile } from "./daemon/rotatingFile.js";
 import { prepareUndo, runUndo } from "./undo.js";
@@ -75,6 +76,8 @@ Usage:
   urd mcp wrap FILE             Put Urd in front of every local server in an MCP config file
   urd pair --relay URL          Pair your phone (needs sudo). Shows a QR code to scan
   urd unpair [--all]            Remove paired phones (needs sudo)
+  urd notify [--test]           Show desktop notifications when an agent needs your approval (the
+                                installer starts this for you); --test also tests your phone
   urd decisions [--slow|--denied|--problems] [--agent ID] [-n N] [--json]
                                 Each decision with its timing: which agent was slow or denied, and why
   urd approval-wait [seconds]   How long to wait for your phone (needs sudo to change)
@@ -272,7 +275,13 @@ async function main(argv: string[]): Promise<number> {
         const ran = typeof input._tool_use_id === "string" && ranIds.has(input._tool_use_id) && r.decision !== "ran" ? " (ran)" : "";
         const isEvent = ["Snapshot", "SessionStart", "Undo", "Approval", "Freeze", "Resume", "Pairing", "Mode"].includes(r.tool);
         const detail = isEvent ? r.summary : `${String(what).slice(0, 80)}${ran}`;
-        console.log(`#${r.seq} ${r.ts} ${label.padEnd(5)} ${r.tier.padEnd(8)} ${r.tool} ${detail}`);
+        // Who sent it, according to the operating system: only worth showing when it wasn't an agent's hook.
+        const caller = input._caller as { check?: string; pid?: number; program?: string } | null | undefined;
+        const from =
+          caller?.check === "other" ? `  [NOT FROM A HOOK: pid ${caller.pid}${caller.program ? `, ${caller.program.slice(0, 60)}` : ""}]`
+          : caller?.check === "urd-client" ? "  [hook, agent not recognised]"
+          : "";
+        console.log(`#${r.seq} ${r.ts} ${label.padEnd(5)} ${r.tier.padEnd(8)} ${r.tool} ${detail}${from}`);
         if (r.tier !== "low" && !isEvent) console.log(`      ${r.summary}`);
       }
       return 0;
@@ -756,6 +765,9 @@ async function main(argv: string[]): Promise<number> {
     case "decisions":
       return decisionsCommand(args);
 
+    case "notify":
+      return notifyCommand(args);
+
     // Does nothing: urd doctor times it to measure how long each hook call takes to start.
     case "noop":
       return 0;
@@ -1133,6 +1145,11 @@ async function doctor(args: string[]): Promise<number> {
     else ok(line);
   }
 
+  // Desktop notifications come from `urd notify` running in your login session.
+  const notifier = listProcesses().some((p) => /\bnotify\b/.test(p.args) && /urd|cli\.js/.test(p.args) && !/--test/.test(p.args));
+  if (notifier) ok("Desktop notifications are on: you'll see one when an agent needs your approval");
+  else warn("Desktop notifications are off. Run the install script again, or start them with: urd notify &");
+
   const hs = hookStatus();
   if (!hs.installed) bad("Claude Code is not connected; run: urd install-hook");
   else if (!hs.failsClosed) bad(`Claude Code is connected but would let calls through if Urd is down (${hs.target})`);
@@ -1157,9 +1174,14 @@ async function doctor(args: string[]): Promise<number> {
       relay?: string | null;
       relayHealth?: { ok: boolean; downSince: number | null; error: string | null } | null;
       approvalWaitSeconds?: number;
+      phonePush?: Array<{ id: string; name: string; push: boolean }> | null;
     };
     if (st.frozen) warn("All agents are stopped (frozen). Resume with: sudo urd resume");
     if (st.phones?.length) ok(`${st.phones.length} phone(s) paired through ${st.relay}; Urd waits ${st.approvalWaitSeconds ?? 120}s for an answer`);
+    for (const p of st.phonePush ?? []) {
+      if (p.push) ok(`${p.name} can get notifications (test with: urd notify --test)`);
+      else bad(`${p.name} can't get notifications, so approvals won't make it buzz. Open the Urd page on it and tap "Turn on notifications"`);
+    }
     if (st.relay) {
       let reached = st.relayHealth?.ok !== false;
       let why = st.relayHealth?.error ?? "";
@@ -1334,6 +1356,79 @@ async function pairCommand(args: string[]): Promise<number> {
   console.log(`Paired. On your phone, tap "They match", then turn on notifications.`);
   console.log("Approvals go to your phone when you're away (see: urd status).");
   return 0;
+}
+
+/** Show a desktop notification. Text goes in as arguments, never into a script. */
+function desktopNotify(title: string, subtitle: string, text: string): boolean {
+  if (process.platform === "darwin") {
+    const r = spawnSync("osascript", [
+      "-e", "on run argv",
+      "-e", 'display notification (item 3 of argv) with title (item 1 of argv) subtitle (item 2 of argv) sound name "Glass"',
+      "-e", "end run",
+      title, subtitle, text,
+    ], { stdio: "ignore", timeout: 10_000 });
+    return r.status === 0;
+  }
+  const r = spawnSync("notify-send", ["--app-name=Urd", "--urgency=critical", title, subtitle ? `${subtitle}\n${text}` : text], { stdio: "ignore", timeout: 10_000 });
+  return r.status === 0;
+}
+
+/**
+ * Desktop notifications for things that need you: an agent waiting for your approval, and alerts.
+ * Runs in your login session (the installer starts it), since the daemon's own user can't show any.
+ */
+async function notifyCommand(args: string[]): Promise<number> {
+  const ep = endpointFrom(args);
+  if (args.includes("--test")) {
+    const r = (await request(ep, "POST", "/notices/test", "{}", 20_000)).json as { phone: { phones: number; sent: number } | { error: string } | null };
+    const shown = desktopNotify("Urd", "Test", "Notifications from Urd reach this computer.");
+    console.log(shown ? "Sent a test notification to this computer." : "Couldn't show a notification on this computer.");
+    if (!r.phone) console.log("No phone is paired.");
+    else if ("error" in r.phone) console.log(`Couldn't send a test to your phone: ${r.phone.error}`);
+    else if (r.phone.sent === r.phone.phones) console.log(`Sent a test notification to ${r.phone.sent} phone(s). If it doesn't arrive, check the phone's notification settings for your browser.`);
+    else console.log(`Sent to ${r.phone.sent} of ${r.phone.phones} phone(s). On the others, open the Urd page and tap "Turn on notifications".`);
+    return 0;
+  }
+  let after: number | null = null;
+  let quietUntil = 0;
+  let failures = 0;
+  for (;;) {
+    try {
+      if (after === null) {
+        after = ((await request(ep, "GET", "/notices", undefined, 5000)).json as { last: number }).last;
+        continue;
+      }
+      const r = (await request(ep, "GET", `/notices?after=${after}&wait=25`, undefined, 40_000)).json as {
+        notices: Array<{ id: number; kind: string; where?: string; agent: string; project: string; text: string; seq?: number }>;
+        last: number;
+      };
+      // A restarted daemon counts from 1 again.
+      if (r.last < after) after = 0;
+      failures = 0;
+      for (const n of r.notices) {
+        after = Math.max(after, n.id);
+        const who = n.agent ? `${agentLabel(n.agent)}${n.project ? ` in ${n.project}` : ""}` : "";
+        if (n.kind === "approval") {
+          desktopNotify(n.where === "phone" ? "Urd: approve on your phone" : "Urd: an agent needs your approval", who, n.text);
+        } else if (n.kind === "alert") {
+          desktopNotify("Urd alert", who, n.text);
+        } else if (n.kind === "test") {
+          desktopNotify("Urd", "Test", n.text);
+        }
+      }
+      failures = 0;
+    } catch {
+      // The daemon is restarting or not running: try again shortly. If it stays down for
+      // a minute (not just an update restarting it), say so, once every half hour.
+      failures++;
+      if (failures >= 12 && Date.now() > quietUntil) {
+        desktopNotify("Urd isn't answering", "", "Agents' calls are blocked until it's back. Run urd doctor to see why.");
+        quietUntil = Date.now() + 30 * 60_000;
+      }
+      after = null;
+      await new Promise((r) => setTimeout(r, 5000));
+    }
+  }
 }
 
 /** Read the decision log: who was slow or denied, and why. */

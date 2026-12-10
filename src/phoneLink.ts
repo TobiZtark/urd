@@ -254,6 +254,39 @@ export class PhoneLink {
     else this.health.error = msg;
   }
 
+  private pushCache: { at: number; phones: Array<{ id: string; push: boolean }> | null } = { at: 0, phones: null };
+
+  /** Which paired phones the relay can notify. Asked at most once a minute; null if the relay can't say. */
+  async phonePush(): Promise<Array<{ id: string; name: string; push: boolean }> | null> {
+    await this.refresh();
+    const c = this.config;
+    if (!c) return null;
+    if (Date.now() - this.pushCache.at > 60_000) {
+      this.pushCache.at = Date.now();
+      try {
+        const r = await relayFetch(c.relay, c.deviceToken, "GET", "/v1/device/phones", undefined, AbortSignal.timeout(5000));
+        this.pushCache.phones = (r.phones as Array<{ id: string; push: boolean }>) ?? null;
+        this.relayAnswered();
+      } catch (e) {
+        this.relayFailed(e);
+        this.pushCache.phones = null;
+      }
+    }
+    const known = this.pushCache.phones;
+    if (!known) return null;
+    return c.phones.map((p) => ({ id: p.id, name: p.name, push: known.find((k) => k.id === p.id)?.push ?? false }));
+  }
+
+  /** Ask the relay to send every paired phone a test notification. */
+  async testPush(): Promise<{ phones: number; sent: number }> {
+    await this.refresh();
+    const c = this.config;
+    if (!c) throw new Error("no phone is paired");
+    const r = await relayFetch(c.relay, c.deviceToken, "POST", "/v1/device/test-push", {});
+    this.pushCache.at = 0;
+    return { phones: Number(r.phones ?? 0), sent: Number(r.sent ?? 0) };
+  }
+
   /** How long to wait for an answer from your phone. */
   approvalWaitMs(): number {
     const s = this.config?.approvalWaitSeconds;

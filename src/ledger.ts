@@ -216,6 +216,9 @@ export class Ledger {
   append(agent: string, call: ToolCall, verdict: Verdict): LedgerEntry {
     const input = redactInput(call.tool_input);
     if (call.tool_use_id) input._tool_use_id = call.tool_use_id;
+    // Only the daemon says who called; anything a caller put under that name is dropped.
+    delete input._caller;
+    if (call.urd_caller !== undefined) input._caller = call.urd_caller;
     return this.write({
       agent,
       session_id: call.session_id ?? null,

@@ -14,7 +14,7 @@ import { agentLabel, explainCall, explainEntry, projectOf, redactSecrets } from 
 import { AlertWatcher, digestFacts, readAdvisorConfig, touchesBait, writeDigest, type Alert, type Bait } from "./advisor.js";
 import { antigravityResponse, antigravityToCall, type AntigravityInput } from "./antigravity.js";
 import { CURSOR_PERMISSION_EVENTS, cursorResponse, cursorToCall, type CursorInput } from "./cursor.js";
-import { agentsAsRoot, findUnconnected, listProcesses, runHint, unconnectedText, type Proc, type Unconnected } from "./agents.js";
+import { agentsAsRoot, findUnconnected, listProcessesAsync, processInfo, runHint, unconnectedText, type Proc, type Unconnected } from "./agents.js";
 import type { ToolCall, Verdict } from "./types.js";
 
 import { claudeCodeResponse, DEFAULT_DEADLINE_MS, describeCall, FROZEN_REASON, isRecord, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
@@ -22,6 +22,8 @@ import { deadlineOf, readBody, send } from "./daemon/http.js";
 import { readJson, writeJsonAtomic } from "./daemon/jsonFile.js";
 import { PolicyHolder, timeStats } from "./daemon/policyHolder.js";
 import { UNATTENDED_MODES, who } from "./daemon/rules.js";
+import { Notices } from "./daemon/notices.js";
+import { whoIsCalling, type Caller } from "./daemon/caller.js";
 import { DecisionLog, type DecidedBy } from "./daemon/decisionLog.js";
 import { Approvals, oneAtATime, type Allowance } from "./daemon/approvals.js";
 import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writeState, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
@@ -29,7 +31,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.10.4";
+export const VERSION = "0.11.0";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -57,7 +59,7 @@ export interface DaemonOptions {
    * Look for agents Urd has no hook for, every `intervalMs` (default 20 s). `list` replaces the
    * process list in tests. false turns the scan off.
    */
-  agentScan?: false | { intervalMs?: number; list?: () => Proc[] };
+  agentScan?: false | { intervalMs?: number; list?: () => Proc[] | Promise<Proc[]> };
   /** Worker threads for policy checks (default 2). */
   checkWorkers?: number;
   /** How long one check may take before Urd stops it and asks (default 2 s). */
@@ -81,6 +83,12 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   // Checks run off this thread with a time limit, so one slow check can't hold up every agent.
   const checks = new CheckPool(opts.checkWorkers ?? 2, opts.checkLimitMs, log);
   const checkTimes: number[] = [];
+  /**
+   * Things you should hear about at your desk: an agent waiting for your approval, or an alert.
+   * urd notify listens to these and shows them as desktop notifications. Memory only.
+   */
+  const notices = new Notices();
+
   const decisionLog = new DecisionLog(opts.decisionLogFile ?? path.join(opts.dataDir ?? opts.keyDir ?? urdHome(), "decisions.jsonl"));
   const ledger = new Ledger(opts.ledgerFile, { keyDir: opts.keyDir ?? urdHome() });
   const snapshotsInDaemon = opts.snapshotsInDaemon ?? !opts.socket;
@@ -154,6 +162,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   const raise = (a: Alert, ctx: { cwd?: string | null; session?: string | null } = {}) => {
     const e = ledger.appendEvent({ agent: "urd", tool: "Alert", input: { kind: a.kind, agent: a.agent, project: a.project, host: a.host ?? null }, tier: "high", decision: "recorded", summary: a.text });
     log(`#${e.seq} ALERT ${a.text}`);
+    notices.add({ kind: "alert", seq: e.seq, agent: a.agent, project: a.project, text: a.text });
     // Muting quiets the phone for ordinary alerts; a touched decoy always gets through.
     if (a.kind !== "bait" && a.kind !== "root-agent" && Date.now() < alertsMutedUntil) return;
     link.notify("alert", { kind: a.kind, text: a.text, seq: e.seq, agent: a.agent, project: a.project, host: a.host ?? null, cwd: ctx.cwd ?? null, session: ctx.session ?? null });
@@ -238,19 +247,24 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     }
   };
   const viaHooks = (agent: string) => Date.now() - (hookSeen.get(agent) ?? 0) < 6 * 3_600_000;
-  const scanOpts = opts.agentScan === false ? null : { intervalMs: opts.agentScan?.intervalMs ?? 20_000, list: opts.agentScan?.list ?? listProcesses };
+  const scanOpts = opts.agentScan === false ? null : { intervalMs: opts.agentScan?.intervalMs ?? 20_000, list: opts.agentScan?.list ?? listProcessesAsync };
   let closed = false;
-  const scanAgents = () => {
-    if (!scanOpts || closed) return;
+  let scanning = false;
+  const scanAgents = async () => {
+    if (!scanOpts || closed || scanning) return;
+    scanning = true;
     try {
-      scanAgentsNow(scanOpts);
+      // ps runs in the background: agents keep getting answers while it does.
+      const procs = await scanOpts.list();
+      if (!closed) scanAgentsNow(procs);
     } catch (e) {
       // A failed scan must never take the daemon down.
       log(`agent scan failed: ${(e as Error).message}`);
+    } finally {
+      scanning = false;
     }
   };
-  const scanAgentsNow = (scanOpts: { list: () => Proc[] }) => {
-    const procs = scanOpts.list();
+  const scanAgentsNow = (procs: Proc[]) => {
     if (!procs.length) return;
     const alive = new Set(procs.map((p) => p.pid));
     for (const pid of [...runs.keys()]) if (!alive.has(pid)) runs.delete(pid);
@@ -488,7 +502,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   const handlePreToolUse = async (
     call: HookInput,
     agent = "claude-code",
-    opts: { phoneEvenIfHere?: boolean; deadlineMs?: number; signal?: AbortSignal } = {},
+    opts: { phoneEvenIfHere?: boolean; deadlineMs?: number; signal?: AbortSignal; caller?: Promise<Caller | null> } = {},
   ): Promise<Record<string, unknown> | null> => {
     const started = Date.now();
     // Answer before the agent stops waiting. An agent that gives up on its hook runs the
@@ -501,6 +515,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     if (state.frozen || stopped) {
       const reason = stopped ? stoppedReason(stopped) : FROZEN_REASON;
       const v: Verdict = { tier: "critical", decision: "deny", matches: [{ ruleId: "urd-frozen", tier: "critical", reason: stopped ? `stopped: ${stopped.label}` : "agents are stopped" }], summary: stopped ? `Stopped: ${stopped.label}` : "Agents are stopped" };
+      call.urd_caller = await (opts.caller ?? null);
       const entry = ledger.append(agent, call, v);
       log(`#${entry.seq} DENY (stopped) ${agent} ${call.tool_name}`);
       decisionLog.write({ seq: entry.seq, agent, session: call.session_id ?? null, project: projectOf(call.cwd), tool: call.tool_name, tier: v.tier, decision: "deny", by: "stopped", rules: ["urd-frozen"], checkMs: null, totalMs: Date.now() - started });
@@ -532,6 +547,16 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       verdict.summary = verdict.matches[verdict.matches.length - 1]!.reason;
     }
     // Record first. If the record can't be written, the call is not allowed.
+    // Who sent it was being worked out while the call was checked.
+    call.urd_caller = await (opts.caller ?? null);
+    if (call.urd_caller?.check === "other") {
+      const c = call.urd_caller;
+      log(`a program that isn't one of Urd's hooks sent a ${agent} call: pid ${c.pid} (${c.program ?? "?"})`);
+      if (Date.now() - (warnedAt.get("not-a-hook") ?? 0) > 6 * 3_600_000) {
+        warnedAt.set("not-a-hook", Date.now());
+        raise({ kind: "not-a-hook", agent, project: projectOf(call.cwd), text: `A program that isn't one of Urd's hooks is sending calls to Urd as ${agentLabel(agent)} (pid ${c.pid}: ${(c.program ?? "unknown").slice(0, 80)}). Its entries are marked in the record. If you don't recognise it, something may be trying to fill the record with made-up activity.` });
+      }
+    }
     const entry = ledger.append(agent, call, verdict);
     log(`#${entry.seq} ${verdict.decision.toUpperCase()} ${verdict.tier} ${agent} ${call.tool_name}: ${verdict.summary}`);
     let response = claudeCodeResponse(verdict);
@@ -586,6 +611,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       const left = deadlineMs - (Date.now() - started) - 3000;
       const cancel = new AbortController();
       waitingNow.set(entry.seq, { seq: entry.seq, explain: explainCall(call, verdict), agent, project: projectOf(call.cwd), tier: verdict.tier, expires: Date.now() + Math.min(left, link.approvalWaitMs()), session: call.session_id, cwd: call.cwd ?? null, cancel });
+      if (left >= 5000) notices.add({ kind: "approval", where: "phone", seq: entry.seq, agent, project: projectOf(call.cwd), text: explainCall(call, verdict) });
       const asked =
         left < 5000
           ? { answer: "too-short" as PhoneAnswer, minutes: undefined }
@@ -716,6 +742,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       }
     }
     const told = (response.hookSpecificOutput as { permissionDecision?: string } | undefined)?.permissionDecision ?? "pass";
+    // The agent will ask you on screen: say so, in case you're in another window.
+    if (told === "ask") notices.add({ kind: "approval", where: "agent", seq: entry.seq, agent, project: projectOf(call.cwd), text: explainCall(call, verdict) });
     decisionLog.write({
       seq: entry.seq,
       agent,
@@ -734,21 +762,24 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   };
 
   /** You typed a prompt: you're at the computer. Only the time is kept, never the prompt. */
-  const handleUserPromptSubmit = (call: HookInput): Record<string, unknown> => {
-    lastPresence = Date.now();
+  const handleUserPromptSubmit = (call: HookInput, caller: Caller | null = null): Record<string, unknown> => {
+    // Only a real hook says you're here: anything else could be an agent pretending, to keep
+    // approvals off your phone.
+    if (caller?.check !== "other") lastPresence = Date.now();
+    else log(`ignored a "you're here" signal from a program that isn't one of Urd's hooks: pid ${caller.pid}`);
     if (state.frozen) return { decision: "block", reason: FROZEN_REASON };
     const x = stopFor("claude-code", call.session_id, call.cwd);
     if (x) return { decision: "block", reason: stoppedReason(x) };
     return {};
   };
 
-  const handlePostToolUse = (call: HookInput, agent = "claude-code"): Record<string, unknown> => {
+  const handlePostToolUse = (call: HookInput, agent = "claude-code", caller: Caller | null = null): Record<string, unknown> => {
     const resp = call.tool_response as Record<string, unknown> | undefined;
     const failed = !!resp && typeof resp === "object" && (resp.is_error === true || resp.success === false || typeof resp.error === "string");
     ledger.appendEvent({
       agent,
       tool: call.tool_name ?? "unknown",
-      input: { _tool_use_id: call.tool_use_id ?? null, _event: "PostToolUse" },
+      input: { _tool_use_id: call.tool_use_id ?? null, _event: "PostToolUse", _caller: caller },
       tier: "low",
       decision: "ran",
       summary: failed ? "Ran, and reported an error" : "Ran",
@@ -791,6 +822,9 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         return send(res, 403, { error: "unexpected host" });
       }
       const url = new URL(req.url ?? "/", "http://localhost");
+      // For hook calls over the socket, start finding out who sent it while the call is read and checked.
+      const callerP: Promise<Caller | null> =
+        opts.socket && req.method === "POST" && url.pathname.startsWith("/hook/") ? whoIsCalling(req.socket).catch(() => null) : Promise.resolve(null);
 
       if (req.method === "GET") {
         switch (url.pathname) {
@@ -818,6 +852,14 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           }
           case "/verify":
             return send(res, 200, ledger.verify());
+          case "/notices": {
+            // urd notify waits here for things to show as desktop notifications.
+            const after = url.searchParams.get("after");
+            if (after === null) return send(res, 200, { notices: [], last: notices.last() });
+            const wait = Math.min(Math.max(Number(url.searchParams.get("wait") ?? 25) || 0, 0), 30) * 1000;
+            const list = await notices.after(Number(after) || 0, wait, gone.signal);
+            return send(res, 200, { notices: list, last: notices.last() });
+          }
           case "/entry": {
             const e = ledger.get(Number(url.searchParams.get("seq")));
             return e ? send(res, 200, { entry: e }) : send(res, 404, { error: "no such entry" });
@@ -842,6 +884,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
               relay: link.relayUrl(),
               relayHealth: link.relayUrl() ? link.relayHealth() : null,
               approvalWaitSeconds: Math.round(link.approvalWaitMs() / 1000),
+              phonePush: link.paired() ? await link.phonePush() : null,
               phones: link.phones().map((p) => ({ id: p.id, name: p.name, paired: p.paired })),
               grants: grantList(),
               allowances: approvals.allowanceList(),
@@ -922,7 +965,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         const server = String(b.server ?? "unknown").replace(/[^\w-]/g, "_");
         const tool = String(b.tool ?? "unknown");
         const call = { hook_event_name: "PreToolUse", tool_name: `mcp__${server}__${tool}`, tool_input: b.arguments ?? {}, cwd: b.cwd } as HookInput;
-        const r = await handlePreToolUse(call, `mcp:${server}`, { phoneEvenIfHere: true, deadlineMs: deadlineOf(b, url), signal: gone.signal });
+        const r = await handlePreToolUse(call, `mcp:${server}`, { phoneEvenIfHere: true, deadlineMs: deadlineOf(b, url), signal: gone.signal, caller: callerP });
         anchorSoon();
         if (!r) return send(res, 400, { error: "invalid call" });
         const out = r.hookSpecificOutput as { permissionDecision?: string; permissionDecisionReason?: string } | undefined;
@@ -944,7 +987,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         if (b.urd_scripts !== undefined) call.urd_scripts = b.urd_scripts;
         if (b.urd_files) call.urd_files = b.urd_files;
         if (b.urd_nearby_secrets) call.urd_nearby_secrets = b.urd_nearby_secrets;
-        const r = await handlePreToolUse(call, agent, { phoneEvenIfHere: true, deadlineMs: deadlineOf(b, url), signal: gone.signal });
+        const r = await handlePreToolUse(call, agent, { phoneEvenIfHere: true, deadlineMs: deadlineOf(b, url), signal: gone.signal, caller: callerP });
         anchorSoon();
         if (!r) return send(res, 400, { error: "invalid call" });
         const out = r.hookSpecificOutput as { permissionDecision?: string; permissionDecisionReason?: string } | undefined;
@@ -966,7 +1009,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           runs.delete(pid);
           return send(res, 200, { ok: true });
         }
-        const proc = (scanOpts?.list ?? listProcesses)().find((p) => p.pid === pid);
+        const proc = opts.agentScan && opts.agentScan.list ? (await opts.agentScan.list()).find((p) => p.pid === pid) : await processInfo(pid);
         if (scanOpts && !proc) return send(res, 400, { error: "no such process" });
         if (proc && !/\brun\b/.test(proc.args)) return send(res, 403, { error: "that process isn't urd run" });
         const agent = String(b.agent || "shell").toLowerCase().replace(/[^a-z0-9._-]/g, "-").slice(0, 40);
@@ -998,13 +1041,13 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
             return send(res, 200, { decision: "allow" });
           }
           for (const k of ["urd_publish", "urd_scripts", "urd_files", "urd_nearby_secrets"] as const) if (input[k] !== undefined) (call as unknown as Record<string, unknown>)[k] = input[k];
-          const r = await handlePreToolUse(call as HookInput, "antigravity", { deadlineMs: deadlineOf(input, url), signal: gone.signal });
+          const r = await handlePreToolUse(call as HookInput, "antigravity", { deadlineMs: deadlineOf(input, url), signal: gone.signal, caller: callerP });
           if (!r) return send(res, 400, { error: "invalid call" });
           return send(res, 200, antigravityResponse(r));
         }
         if (event === "PostToolUse") {
           const call = antigravityToCall(input);
-          if (call) handlePostToolUse(call as HookInput, "antigravity");
+          if (call) handlePostToolUse(call as HookInput, "antigravity", await callerP);
           return send(res, 200, {});
         }
         if (event === "SessionStart") {
@@ -1030,16 +1073,17 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           // Cursor can't ask about reads and edits; with a paired phone, ask there instead of refusing.
           const phoneEvenIfHere = event === "beforeReadFile" || event === "preToolUse";
           (call as HookInput).session_id = input.conversation_id;
-          const r = await handlePreToolUse(call as HookInput, "cursor", { phoneEvenIfHere, deadlineMs: deadlineOf(input, url), signal: gone.signal });
+          const r = await handlePreToolUse(call as HookInput, "cursor", { phoneEvenIfHere, deadlineMs: deadlineOf(input, url), signal: gone.signal, caller: callerP });
           if (!r) return send(res, 400, { error: "missing tool_name or tool_input" });
           return send(res, 200, cursorResponse(event, r));
         }
         if (event === "postToolUse") {
           const tool = String(input.tool_name ?? "unknown");
-          return send(res, 200, (handlePostToolUse({ ...input, tool_name: tool === "Shell" ? "Bash" : tool, tool_input: {}, session_id: input.conversation_id } as HookInput, "cursor"), {}));
+          const caller = await callerP;
+          return send(res, 200, (handlePostToolUse({ ...input, tool_name: tool === "Shell" ? "Bash" : tool, tool_input: {}, session_id: input.conversation_id } as HookInput, "cursor", caller), {}));
         }
         if (event === "beforeSubmitPrompt") {
-          lastPresence = Date.now();
+          if ((await callerP)?.check !== "other") lastPresence = Date.now();
           const x = state.frozen ? null : stopFor("cursor", input.conversation_id, input.workspace_roots?.[0]);
           return send(res, 200, state.frozen ? { continue: false, user_message: FROZEN_REASON } : x ? { continue: false, user_message: stoppedReason(x) } : { continue: true });
         }
@@ -1069,14 +1113,14 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         if (event === "PreToolUse") {
           // In modes where Claude Code may decide prompts without you, a request goes to your phone.
           const unattended = UNATTENDED_MODES.has(String((call as { permission_mode?: unknown }).permission_mode ?? ""));
-          const response = await handlePreToolUse(call, "claude-code", { phoneEvenIfHere: unattended, deadlineMs: deadlineOf(call, url), signal: gone.signal });
+          const response = await handlePreToolUse(call, "claude-code", { phoneEvenIfHere: unattended, deadlineMs: deadlineOf(call, url), signal: gone.signal, caller: callerP });
           // Fail closed: an error status makes Claude Code block the call.
           if (!response) return send(res, 400, { error: "missing tool_name or tool_input" });
           return send(res, 200, response);
         }
-        if (event === "PostToolUse") return send(res, 200, handlePostToolUse(call));
+        if (event === "PostToolUse") return send(res, 200, handlePostToolUse(call, "claude-code", await callerP));
         if (event === "SessionStart") return send(res, 200, handleSessionStart(call));
-        if (event === "UserPromptSubmit") return send(res, 200, handleUserPromptSubmit(call));
+        if (event === "UserPromptSubmit") return send(res, 200, handleUserPromptSubmit(call, await callerP));
         return send(res, 200, {});
       }
 
@@ -1159,6 +1203,20 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         for (const w of waitingNow.values()) w.cancel.abort();
         return send(res, 200, { denied: n });
       }
+      // A test notification: on this computer through urd notify, and on every paired phone.
+      if (req.method === "POST" && url.pathname === "/notices/test") {
+        notices.add({ kind: "test", agent: "", project: "", text: "Notifications from Urd reach this computer." });
+        let phone: { phones: number; sent: number } | { error: string } | null = null;
+        if (link.paired()) {
+          try {
+            phone = await link.testPush();
+          } catch (e) {
+            phone = { error: (e as Error).message };
+          }
+        }
+        return send(res, 200, { ok: true, phone });
+      }
+
       if (req.method === "POST" && url.pathname === "/allowances/remove") {
         const b = JSON.parse((await readBody(req)) || "{}") as { id?: string };
         removeAllowance(b.id ?? "all", "the dashboard or command line");
@@ -1231,6 +1289,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
             closed = true;
             checks.close();
             decisionLog.close();
+            notices.close();
             clearInterval(digestTimer);
             clearTimeout(firstScan);
             if (scanTimer) clearInterval(scanTimer);

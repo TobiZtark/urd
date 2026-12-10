@@ -121,3 +121,22 @@ test("while one agent's check is stuck, other agents are still answered", async 
     await d.close();
   }
 });
+
+test("a slow process scan doesn't hold up agents", async () => {
+  // ps taking 3 seconds, as on a busy machine.
+  const slowList = () => new Promise<never[]>((r) => setTimeout(() => r([]), 3000));
+  const d = await startDaemon({ host: "127.0.0.1", port: 0, ledgerFile: path.join(tmp, "scan.db"), policyFile: path.join(tmp, "none.yaml"), log: () => {}, agentScan: { intervalMs: 100, list: slowList } });
+  try {
+    await new Promise((r) => setTimeout(r, 1200)); // the first scan is under way
+    const t = Date.now();
+    const r = await fetch(`http://127.0.0.1:${d.port}/hook/claude-code`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ hook_event_name: "PreToolUse", session_id: "s", ...bash("ls") }),
+    });
+    assert.equal(r.status, 200);
+    assert.ok(Date.now() - t < 500, `waited ${Date.now() - t} ms`);
+  } finally {
+    await d.close();
+  }
+});
