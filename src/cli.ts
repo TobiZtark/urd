@@ -19,6 +19,7 @@ import { APPROVAL_WAIT_MAX, APPROVAL_WAIT_MIN, loadE2EKey, readRelayConfig, rela
 import { verificationCode } from "./urd-crypto.js";
 import { projectFacts } from "./publishCheck.js";
 import { CHECK_TIME_LIMIT_MS } from "./limits.js";
+import { RotatingFile } from "./daemon/rotatingFile.js";
 import { prepareUndo, runUndo } from "./undo.js";
 import { runMcpProxy, wrapMcpConfig } from "./mcpProxy.js";
 import { BAIT_NAME, plantBait, readAdvisorConfig } from "./advisor.js";
@@ -74,6 +75,8 @@ Usage:
   urd mcp wrap FILE             Put Urd in front of every local server in an MCP config file
   urd pair --relay URL          Pair your phone (needs sudo). Shows a QR code to scan
   urd unpair [--all]            Remove paired phones (needs sudo)
+  urd decisions [--slow|--denied|--problems] [--agent ID] [-n N] [--json]
+                                Each decision with its timing: which agent was slow or denied, and why
   urd approval-wait [seconds]   How long to wait for your phone (needs sudo to change)
   urd away | here | auto        Send approvals to your phone, keep them in the terminal,
                                 or switch automatically when you stop typing (default)
@@ -150,7 +153,16 @@ async function main(argv: string[]): Promise<number> {
 
     case "daemon": {
       const socket = flag(args, "--socket") ?? process.env.URD_SOCKET;
-      const d = await startDaemon({ host: "127.0.0.1", port: port(args), socket, ledgerFile: ledgerPath() });
+      // Installed daemons keep their own log, rotated at 5 MB, with the decision log beside it.
+      const logFile = flag(args, "--log-file");
+      const out = logFile ? new RotatingFile(logFile) : null;
+      const d = await startDaemon({
+        host: "127.0.0.1",
+        port: port(args),
+        socket,
+        ledgerFile: ledgerPath(),
+        ...(out ? { log: (l: string) => out.write(`${new Date().toISOString()} ${l}`), decisionLogFile: path.join(path.dirname(logFile!), "urd-decisions.jsonl") } : {}),
+      });
       const stop = () => d.close().then(() => process.exit(0));
       process.on("SIGINT", stop);
       process.on("SIGTERM", stop);
@@ -741,6 +753,9 @@ async function main(argv: string[]): Promise<number> {
     case "doctor":
       return doctor(args);
 
+    case "decisions":
+      return decisionsCommand(args);
+
     // Does nothing: urd doctor times it to measure how long each hook call takes to start.
     case "noop":
       return 0;
@@ -1318,6 +1333,61 @@ async function pairCommand(args: string[]): Promise<number> {
   handOver(dir, [relayConfigPath(dir)]);
   console.log(`Paired. On your phone, tap "They match", then turn on notifications.`);
   console.log("Approvals go to your phone when you're away (see: urd status).");
+  return 0;
+}
+
+/** Read the decision log: who was slow or denied, and why. */
+async function decisionsCommand(args: string[]): Promise<number> {
+  let file = flag(args, "--file");
+  if (!file) {
+    try {
+      file = ((await request(endpointFrom(args), "GET", "/health", undefined, 2000)).json as { decisionLog?: string }).decisionLog;
+    } catch {
+      // daemon not answering
+    }
+  }
+  file ??= path.join(urdHome(), "decisions.jsonl");
+  const files = [`${file}.1`, file].filter((f) => fs.existsSync(f));
+  if (!files.length) {
+    console.log(`No decisions logged yet (${file}).`);
+    return 0;
+  }
+  let lines: string[];
+  try {
+    lines = files.flatMap((f) => fs.readFileSync(f, "utf8").split("\n").filter(Boolean));
+  } catch (e) {
+    console.error(`Can't read ${file}: ${(e as Error).message}. It belongs to Urd's own user; try: sudo urd decisions`);
+    return 1;
+  }
+  type D = { at: string; seq: number; agent: string; project: string; tool: string; tier: string; decision: string; by: string; rules: string[]; checkMs: number | null; totalMs: number; problem?: string };
+  let ds = lines.flatMap((l) => {
+    try {
+      return [JSON.parse(l) as D];
+    } catch {
+      return [];
+    }
+  });
+  if (args.includes("--slow")) ds = ds.filter((d) => (d.checkMs ?? 0) >= 500 || (d.by !== "phone" && d.totalMs >= 1000));
+  if (args.includes("--denied")) ds = ds.filter((d) => d.decision === "deny");
+  if (args.includes("--problems")) ds = ds.filter((d) => d.problem);
+  const agentFilter = flag(args, "--agent");
+  if (agentFilter) ds = ds.filter((d) => d.agent === agentFilter);
+  const n = Number(flag(args, "-n") ?? 30);
+  ds = ds.slice(-Math.max(1, n));
+  if (!ds.length) {
+    console.log("Nothing matches.");
+    return 0;
+  }
+  if (args.includes("--json")) {
+    for (const d of ds) console.log(JSON.stringify(d));
+    return 0;
+  }
+  for (const d of ds) {
+    const when = new Date(d.at).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
+    const timing = `check ${d.checkMs ?? "-"} ms, answered in ${d.totalMs} ms`;
+    const why = d.rules.length ? ` [${d.rules.join(", ")}]` : "";
+    console.log(`#${d.seq}  ${when}  ${d.agent} in ${d.project}: ${d.tool} → ${d.decision} (${d.tier}, by ${d.by})${why}  ${timing}${d.problem ? `  PROBLEM: ${d.problem}` : ""}`);
+  }
   return 0;
 }
 

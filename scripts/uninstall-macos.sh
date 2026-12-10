@@ -36,7 +36,7 @@ rm -rf /usr/local/lib/urd /usr/local/var/run/urd
 if [[ $KEEP -eq 1 ]]; then
   echo "    Kept the policy (/usr/local/etc/urd) and the record (/usr/local/var/urd)"
 else
-  rm -rf /usr/local/etc/urd /usr/local/var/urd /usr/local/var/log/urd.log
+  rm -rf /usr/local/etc/urd /usr/local/var/urd /usr/local/var/log/urd.log /usr/local/var/log/urd
 fi
 
 echo "4/4 Removing the _urd system user"

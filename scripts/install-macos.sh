@@ -39,7 +39,9 @@ LIB=/usr/local/lib/urd
 ETC=/usr/local/etc/urd
 VAR=/usr/local/var/urd
 RUN=/usr/local/var/run/urd
-LOG=/usr/local/var/log/urd.log
+# Urd writes and rotates its own logs here (5 MB, 3 old copies): urd.log and urd-decisions.jsonl.
+LOGDIR=/usr/local/var/log/urd
+LOG=$LOGDIR/urd.log
 SOCK="$RUN/urd.sock"
 PLIST=/Library/LaunchDaemons/dev.urd.daemon.plist
 
@@ -85,11 +87,13 @@ mkdir -p /usr/local/bin
 ln -sf "$LIB/bin/urd" /usr/local/bin/urd
 
 echo "3/6 Creating folders for the policy, the record and the socket"
-mkdir -p "$ETC" "$VAR" "$RUN" "$(dirname "$LOG")"
+mkdir -p "$ETC" "$VAR" "$RUN" "$LOGDIR"
 chown root:wheel "$ETC"; chmod 755 "$ETC"
 chown _urd:_urd "$VAR"; chmod 700 "$VAR"
 chown _urd:_urd "$RUN"; chmod 755 "$RUN"
+chown _urd:_urd "$LOGDIR"; chmod 755 "$LOGDIR"
 touch "$LOG"; chown _urd:_urd "$LOG"; chmod 644 "$LOG"
+rm -f /usr/local/var/log/urd.log  # where older versions logged
 if [[ ! -f "$ETC/policy.yaml" ]]; then
   URD_POLICY="$ETC/policy.yaml" URD_HOME="$VAR" "$LIB/node" --no-warnings "$LIB/dist/src/cli.js" init
   chown root:wheel "$ETC/policy.yaml"; chmod 644 "$ETC/policy.yaml"
@@ -123,6 +127,8 @@ cat > "$PLIST" <<EOF
     <string>daemon</string>
     <string>--socket</string>
     <string>$SOCK</string>
+    <string>--log-file</string>
+    <string>$LOG</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
@@ -132,8 +138,8 @@ cat > "$PLIST" <<EOF
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>StandardErrorPath</key><string>$LOG</string>
-  <key>StandardOutPath</key><string>$LOG</string>
+  <key>StandardErrorPath</key><string>$LOGDIR/crash.log</string>
+  <key>StandardOutPath</key><string>$LOGDIR/crash.log</string>
 </dict>
 </plist>
 EOF
@@ -148,7 +154,7 @@ for _ in 1 2 3 4 5; do
 done
 if [[ $STARTED -ne 1 ]]; then
   # Already loaded: restart it in place instead.
-  launchctl kickstart -k system/dev.urd.daemon || { echo "Couldn't start the daemon. See $LOG" >&2; exit 1; }
+  launchctl kickstart -k system/dev.urd.daemon || { echo "Couldn't start the daemon. See $LOG and $LOGDIR/crash.log" >&2; exit 1; }
 fi
 
 echo "6/6 Waiting for the new daemon"
@@ -158,7 +164,7 @@ for _ in $(seq 1 40); do
   if URD_SOCKET="$SOCK" "$LIB/bin/urd" ping --version "$VERSION" >/dev/null 2>&1; then OK=1; break; fi
   sleep 0.25
 done
-[[ $OK -eq 1 ]] || { echo "The daemon didn't come up as version $VERSION. See $LOG" >&2; exit 1; }
+[[ $OK -eq 1 ]] || { echo "The daemon didn't come up as version $VERSION. See $LOG and $LOGDIR/crash.log" >&2; exit 1; }
 
 
 echo

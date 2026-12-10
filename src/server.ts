@@ -17,105 +17,20 @@ import { CURSOR_PERMISSION_EVENTS, cursorResponse, cursorToCall, type CursorInpu
 import { agentsAsRoot, findUnconnected, listProcesses, runHint, unconnectedText, type Proc, type Unconnected } from "./agents.js";
 import type { ToolCall, Verdict } from "./types.js";
 
-export const VERSION = "0.10.3";
-export type Mode = "auto" | "here" | "away";
-export const MODES: readonly Mode[] = ["auto", "here", "away"];
+import { claudeCodeResponse, DEFAULT_DEADLINE_MS, describeCall, FROZEN_REASON, isRecord, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
+import { deadlineOf, readBody, send } from "./daemon/http.js";
+import { readJson, writeJsonAtomic } from "./daemon/jsonFile.js";
+import { PolicyHolder, timeStats } from "./daemon/policyHolder.js";
+import { UNATTENDED_MODES, who } from "./daemon/rules.js";
+import { DecisionLog, type DecidedBy } from "./daemon/decisionLog.js";
+import { Approvals, oneAtATime, type Allowance } from "./daemon/approvals.js";
+import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writeState, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-/** A stop that covers part of the agents: one session, one agent everywhere, or every agent in one project. */
-export interface Stop {
-  id: string;
-  scope: "session" | "agent" | "project";
-  agent?: string;
-  session?: string;
-  cwd?: string;
-  /** For people: "claude-code in shop-api (this session)". */
-  label: string;
-  at: string;
-  by: string;
-}
+export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
+export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-/** What survives a restart: the mode, whether all agents are stopped, and partial stops. */
-export interface DaemonState {
-  mode: Mode;
-  frozen: boolean;
-  frozenAt: string | null;
-  frozenBy: string | null;
-  stops: Stop[];
-}
-
-export const statePath = (dir: string) => path.join(dir, "state.json");
-/**
- * Who to record an action as. Anything that came through the socket without the control token
- * may have come from any program running as you, agents included, so it isn't recorded as you.
- */
-const LOCAL_SOURCES = new Set(["the command line", "the dashboard or command line", "the dashboard"]);
-const who = (by: string) => (LOCAL_SOURCES.has(by) ? "local" : "user");
-
-const ONE_AT_A_TIME = new Set(["admin-rights", "sudo-password", "tamper-urd", "bait-touched"]);
-
-/** Claude Code permission modes where a prompt may be answered without you seeing it. */
-const UNATTENDED_MODES = new Set(["bypassPermissions", "dontAsk", "auto"]);
-
-export const controlTokenPath = (dir: string) => path.join(dir, "control-token");
-
-export function readState(dir: string): DaemonState {
-  const base: DaemonState = { mode: "auto", frozen: false, frozenAt: null, frozenBy: null, stops: [] };
-  try {
-    const s = JSON.parse(fs.readFileSync(statePath(dir), "utf8")) as Partial<DaemonState>;
-    return {
-      mode: MODES.includes(s.mode as Mode) ? (s.mode as Mode) : "auto",
-      frozen: s.frozen === true,
-      frozenAt: typeof s.frozenAt === "string" ? s.frozenAt : null,
-      frozenBy: typeof s.frozenBy === "string" ? s.frozenBy : null,
-      stops: Array.isArray(s.stops) ? s.stops.filter((x) => x && typeof x.id === "string" && ["session", "agent", "project"].includes(x.scope)) : [],
-    };
-  } catch {
-    return base;
-  }
-}
-
-function writeState(dir: string, s: DaemonState): void {
-  const file = statePath(dir);
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(s, null, 2) + "\n", { mode: 0o600 });
-  fs.renameSync(tmp, file);
-}
-
-/** A secret only Urd's user and root can read. `sudo urd resume` proves itself with it. */
-function ensureControlToken(dir: string): string {
-  const file = controlTokenPath(dir);
-  try {
-    return fs.readFileSync(file, "utf8").trim();
-  } catch {
-    const t = crypto.randomBytes(32).toString("hex");
-    fs.writeFileSync(file, t + "\n", { mode: 0o600 });
-    return t;
-  }
-}
-
-/** How long the caller will wait for an answer: from `urd hook --deadline`, the hook URL, or the old 30-second default. */
-function deadlineOf(body: unknown, url: URL): number | undefined {
-  const fromBody = Number((body as { urd_deadline_ms?: unknown } | null)?.urd_deadline_ms);
-  if (Number.isFinite(fromBody) && fromBody > 0) return fromBody;
-  const fromUrl = Number(url.searchParams.get("deadline"));
-  if (Number.isFinite(fromUrl) && fromUrl > 0) return fromUrl * 1000 - 3000;
-  return undefined;
-}
-
-/** One line describing what a tool call would do, for the phone. */
-export function describeCall(call: ToolCall): string {
-  const i = call.tool_input;
-  const s =
-    typeof i.command === "string" ? i.command
-    : typeof i.file_path === "string" ? `${call.tool_name} ${i.file_path}`
-    : typeof i.notebook_path === "string" ? `${call.tool_name} ${i.notebook_path}`
-    : typeof i.url === "string" ? `${call.tool_name} ${i.url}`
-    : `${call.tool_name} ${JSON.stringify(i)}`;
-  return s.length > 500 ? s.slice(0, 497) + "..." : s;
-}
-const MAX_BODY = 1024 * 1024;
+export const VERSION = "0.10.4";
 const TOKEN_TTL_MS = 120_000;
-const FILE_WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 
 export interface DaemonOptions {
   host: string;
@@ -147,6 +62,8 @@ export interface DaemonOptions {
   checkWorkers?: number;
   /** How long one check may take before Urd stops it and asks (default 2 s). */
   checkLimitMs?: number;
+  /** Where to write one line per decision (default: decisions.jsonl in the data folder). */
+  decisionLogFile?: string;
 }
 
 export interface RunningDaemon {
@@ -158,141 +75,13 @@ export interface RunningDaemon {
 /** Hook input from Claude Code, plus facts `urd hook` adds for session checks. */
 type HookInput = ToolCall & { tool_response?: unknown; urd_session?: SessionFacts; source?: string };
 
-/** Median and slowest of recent check times, for urd doctor. */
-function timeStats(times: number[]): { recent: number; median: number; slowest: number } | null {
-  if (!times.length) return null;
-  const sorted = [...times].sort((a, b) => a - b);
-  return { recent: times.length, median: sorted[Math.floor(sorted.length / 2)]!, slowest: sorted[sorted.length - 1]! };
-}
-
-/** Without a stated limit, assume Claude Code's old 30-second hook and answer within 25. */
-const DEFAULT_DEADLINE_MS = 25_000;
-
-const FROZEN_REASON =
-  "Urd has stopped all agents, so this was not run. Don't try another way. Tell the user; they can let agents run again from their phone or with: sudo urd resume";
-
-/** Reloads the policy when the file changes. A broken edit keeps the last good policy. */
-class PolicyHolder {
-  private policy: Policy;
-  private mtimeMs = -1;
-  lastError: string | null = null;
-
-  constructor(private file: string, private log: (l: string) => void) {
-    this.policy = loadPolicy(file);
-    this.mtimeMs = this.statMtime();
-  }
-
-  private statMtime(): number {
-    try {
-      return fs.statSync(this.file).mtimeMs;
-    } catch {
-      return -1;
-    }
-  }
-
-  get(): Policy {
-    const m = this.statMtime();
-    if (m !== this.mtimeMs) {
-      this.mtimeMs = m;
-      try {
-        this.policy = loadPolicy(this.file);
-        this.lastError = null;
-        this.log(`policy reloaded from ${this.policy.source}`);
-      } catch (e) {
-        this.lastError = e instanceof PolicyError ? e.message : String(e);
-        this.log(`policy NOT reloaded, keeping the previous one: ${this.lastError}`);
-      }
-    }
-    return this.policy;
-  }
-}
-
-/** Claude Code's response format for a PreToolUse hook. */
-export function claudeCodeResponse(v: Verdict): Record<string, unknown> {
-  if (v.decision === "pass") return {};
-  return {
-    hookSpecificOutput: {
-      hookEventName: "PreToolUse",
-      permissionDecision: v.decision,
-      permissionDecisionReason:
-        v.decision === "deny"
-          ? `Blocked by Urd (${v.tier} risk): ${v.summary}`
-          : `Urd flagged this as ${v.tier} risk: ${v.summary}`,
-    },
-  };
-}
-
-/** Which snapshot, if any, a tool call needs before it runs. */
-export function snapshotNeeded(call: ToolCall, verdict: Verdict, policy: Policy): Omit<SnapshotRequest, "token" | "for"> | null {
-  if (verdict.decision === "deny") return null;
-  const cwd = call.cwd ?? process.cwd();
-  if (FILE_WRITE_TOOLS.has(call.tool_name) && policy.snapshots.fileEdits) {
-    const raw = call.tool_input.file_path ?? call.tool_input.notebook_path;
-    if (typeof raw !== "string" || raw === "") return null;
-    return { kind: "file", target: resolveFrom(raw, cwd, userHome()), settings: policy.snapshots.settings };
-  }
-  if (call.tool_name === "Bash" && policy.snapshots.folderOnTiers.includes(verdict.tier)) {
-    return { kind: "folder", target: path.resolve(cwd), settings: policy.snapshots.settings };
-  }
-  return null;
-}
-
-export function snapshotSummary(r: SnapshotRecord): string {
-  if (r.skipped) return `Snapshot skipped: ${r.skipped}`;
-  const mb = r.bytes / 1048576;
-  const size = mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(r.bytes / 1024))} KB`;
-  const file = path.join(r.root, r.file ?? "");
-  return r.kind === "file"
-    ? r.files === 0
-      ? `Noted that ${file} didn't exist yet`
-      : `Saved ${file} (${size})`
-    : `Saved ${r.files} files (${size}) from ${r.root}`;
-}
-
-function readBody(req: http.IncomingMessage): Promise<string> {
-  return new Promise((resolve, reject) => {
-    let size = 0;
-    const chunks: Buffer[] = [];
-    req.on("data", (c: Buffer) => {
-      size += c.length;
-      if (size > MAX_BODY) {
-        reject(new Error("request too large"));
-        req.destroy();
-        return;
-      }
-      chunks.push(c);
-    });
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-    req.on("error", reject);
-  });
-}
-
-function send(res: http.ServerResponse, status: number, body: object): void {
-  const text = JSON.stringify(body);
-  res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(text) });
-  res.end(text);
-}
-
-function isRecord(v: unknown): v is SnapshotRecord {
-  if (typeof v !== "object" || v === null) return false;
-  const r = v as Record<string, unknown>;
-  return (
-    typeof r.for === "number" &&
-    (r.kind === "file" || r.kind === "folder") &&
-    typeof r.root === "string" &&
-    (r.id === null || (typeof r.id === "string" && /^[\w.-]+$/.test(r.id))) &&
-    (r.manifestHash === null || (typeof r.manifestHash === "string" && /^[0-9a-f]{64}$/.test(r.manifestHash))) &&
-    typeof r.files === "number" &&
-    typeof r.bytes === "number"
-  );
-}
-
 export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   const log = opts.log ?? ((l: string) => process.stderr.write(`[urd] ${l}\n`));
   const policies = new PolicyHolder(opts.policyFile ?? policyPath(), log);
   // Checks run off this thread with a time limit, so one slow check can't hold up every agent.
   const checks = new CheckPool(opts.checkWorkers ?? 2, opts.checkLimitMs, log);
   const checkTimes: number[] = [];
+  const decisionLog = new DecisionLog(opts.decisionLogFile ?? path.join(opts.dataDir ?? opts.keyDir ?? urdHome(), "decisions.jsonl"));
   const ledger = new Ledger(opts.ledgerFile, { keyDir: opts.keyDir ?? urdHome() });
   const snapshotsInDaemon = opts.snapshotsInDaemon ?? !opts.socket;
   const dataDir = opts.dataDir ?? opts.keyDir ?? urdHome();
@@ -325,7 +114,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       return false;
     }
     setState({ frozen: true, frozenAt: new Date().toISOString(), frozenBy: by });
-    grants = []; // stopping agents also ends every time-limited approval
+    approvals.endGrants("all"); // stopping agents also ends every time-limited approval
     const e = ledger.appendEvent({ agent: who(by), tool: "Freeze", input: { by }, tier: "low", decision: "recorded", summary: `All agents stopped by ${by}` });
     log(`#${e.seq} ${e.summary}`);
     link.notifyStatus(true, statusExtra());
@@ -347,27 +136,19 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     return true;
   };
 
-  /** Time-limited approvals you gave from the phone ("approve for 10 minutes"). Kept in memory only. */
-  interface Grant { id: string; of: number; rules: string[]; agent: string; cwd: string | null; until: number; explain: string; project: string }
-  let grants: Grant[] = [];
-  const liveGrants = () => (grants = grants.filter((g) => g.until > Date.now()));
-  /** Approvals that can't cover more than the one action: getting root could switch Urd off. */
-  const oneAtATime = (verdict: Verdict) => verdict.tier === "critical" || verdict.matches.some((m) => ONE_AT_A_TIME.has(m.ruleId));
-  const grantFor = (verdict: Verdict, agent: string, cwd: string | null): Grant | undefined => {
-    if (oneAtATime(verdict)) return undefined;
-    const needed = verdict.matches.filter((m) => m.tier !== "low").map((m) => m.ruleId);
-    return liveGrants().find((g) => g.agent === agent && g.cwd === cwd && needed.every((r) => g.rules.includes(r)));
-  };
-  const grantList = () => liveGrants().map((g) => ({ id: g.id, of: g.of, explain: g.explain, project: g.project, agent: g.agent, until: g.until }));
+  const approvals = new Approvals(dataDir, (why) => log(why));
+  const grantList = () => approvals.grantList();
   // --- Advisor: alerts, decoys and the daily digest ---
   const watcher = new AlertWatcher(path.join(dataDir, "known-hosts.json"));
   const baitFile = path.join(dataDir, "baits.json");
+  // Losing this file would quietly disarm the decoys, so a damaged one is reported.
+  let baitsDamaged: string | null = null;
   const readBaits = (): Bait[] => {
-    try {
-      return JSON.parse(fs.readFileSync(baitFile, "utf8")) as Bait[];
-    } catch {
-      return [];
-    }
+    const b = readJson<unknown>(baitFile, [], (why) => {
+      baitsDamaged = why;
+      log(why);
+    });
+    return Array.isArray(b) ? (b as Bait[]) : [];
   };
   let baits = readBaits();
   const raise = (a: Alert, ctx: { cwd?: string | null; session?: string | null } = {}) => {
@@ -401,9 +182,12 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   // A mark that Urd is running, refreshed every minute and removed on a clean stop. Finding it at
   // start-up means the last run ended without stopping cleanly: a crash, lost power, or a forced kill.
   const runningFile = path.join(dataDir, "running");
+  // Alerts found while starting go out once the phone link exists.
+  const startupAlerts: Alert[] = [];
+  if (baitsDamaged) startupAlerts.push({ kind: "bait", text: `Urd's list of decoy credentials couldn't be read (${baitsDamaged}), so decoys aren't being watched. Plant them again with: urd bait add`, agent: "", project: "" });
   try {
     const last = fs.statSync(runningFile).mtime;
-    raise({ kind: "unclean-stop", text: `Urd stopped without shutting down properly, at about ${last.toLocaleString()}. That happens after a crash, a power cut, or when something forces it to stop. Check urd log for anything you don't expect around then.`, agent: "", project: "" });
+    startupAlerts.push({ kind: "unclean-stop", text: `Urd stopped without shutting down properly, at about ${last.toLocaleString()}. That happens after a crash, a power cut, or when something forces it to stop. Check urd log for anything you don't expect around then.`, agent: "", project: "" });
   } catch {
     // no mark: the last stop was clean, or this is the first start
   }
@@ -439,20 +223,16 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   // Agents connected through their own hooks (Antigravity): heard from in the last 6 hours.
   // Kept on disk, so a restart doesn't make a connected agent look unchecked.
   const hookSeenFile = path.join(dataDir, "hooks-seen.json");
-  const hookSeen = new Map<string, number>((() => {
-    try {
-      return Object.entries(JSON.parse(fs.readFileSync(hookSeenFile, "utf8")) as Record<string, number>).filter(([, t]) => typeof t === "number");
-    } catch {
-      return [];
-    }
-  })());
+  const hookSeen = new Map<string, number>(
+    Object.entries(readJson<Record<string, unknown>>(hookSeenFile, {})).filter((e): e is [string, number] => typeof e[1] === "number"),
+  );
   let hookSeenSaved = 0;
   const sawHook = (agent: string) => {
     hookSeen.set(agent, Date.now());
     if (Date.now() - hookSeenSaved < 60_000) return;
     hookSeenSaved = Date.now();
     try {
-      fs.writeFileSync(hookSeenFile, JSON.stringify(Object.fromEntries(hookSeen)), { mode: 0o600 });
+      writeJsonAtomic(hookSeenFile, Object.fromEntries(hookSeen));
     } catch {
       // not fatal: only the warning depends on it
     }
@@ -544,7 +324,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     since: state.frozenAt,
     grants: grantList(),
     stops: state.stops,
-    allowances: allowances.map((a) => ({ id: a.id, explain: a.explain, agent: a.agent, project: a.project, created: a.created })),
+    allowances: approvals.allowanceList(),
     mutedUntil: alertsMutedUntil > Date.now() ? alertsMutedUntil : null,
     mode: state.mode,
     away: isAway(),
@@ -564,9 +344,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     glanceTimer.unref();
   };
   const revoke = (id: string | undefined, by: string) => {
-    const ended = liveGrants().filter((g) => id === "all" || g.id === id);
+    const ended = id === undefined ? [] : approvals.endGrants(id);
     if (!ended.length) return;
-    grants = grants.filter((g) => !ended.includes(g));
     for (const g of ended) {
       const e = ledger.appendEvent({ agent: who(by), tool: "Approval", input: { grant: g.id, ended: true }, tier: "low", decision: "recorded", summary: `Time-limited approval from #${g.of} ended early by ${by}` });
       log(`#${e.seq} ${e.summary}`);
@@ -669,7 +448,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     for (const w of waitingNow.values()) {
       if ((scope === "agent" && w.agent === stop.agent) || (scope === "session" && w.agent === stop.agent && w.session === stop.session) || (scope === "project" && inside(w.cwd, stop.cwd!))) w.cancel.abort();
     }
-    grants = grants.filter((g) => !((scope === "agent" && g.agent === stop.agent) || (scope === "project" && inside(g.cwd, stop.cwd!))));
+    approvals.endGrants((g) => (scope === "agent" && g.agent === stop.agent) || (scope === "project" && inside(g.cwd, stop.cwd!)));
     const e = ledger.appendEvent({ agent: who(by), tool: "Freeze", input: { stop }, tier: "low", decision: "recorded", summary: `Stopped ${label}, by ${by}` });
     log(`#${e.seq} ${e.summary}`);
     link.notifyStatus(state.frozen, statusExtra());
@@ -689,27 +468,9 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     return gone.length;
   };
 
-  // --- Standing approvals: "always allow this here" ---
-  interface Allowance { id: string; rules: string[]; agent: string; cwd: string | null; explain: string; project: string; created: string; by: string }
-  const allowFile = path.join(dataDir, "allowances.json");
-  let allowances: Allowance[] = (() => {
-    try {
-      return JSON.parse(fs.readFileSync(allowFile, "utf8")) as Allowance[];
-    } catch {
-      return [];
-    }
-  })();
-  const saveAllowances = () => fs.writeFileSync(allowFile, JSON.stringify(allowances, null, 2) + "\n", { mode: 0o600 });
-  const allowanceFor = (verdict: Verdict, agent: string, cwd: string | null): Allowance | undefined => {
-    if (oneAtATime(verdict)) return undefined;
-    const needed = verdict.matches.filter((m) => m.tier !== "low").map((m) => m.ruleId);
-    return allowances.find((a) => a.agent === agent && a.cwd === cwd && needed.every((r) => a.rules.includes(r)));
-  };
   const removeAllowance = (id: string, by: string) => {
-    const gone = allowances.filter((a) => id === "all" || a.id === id);
+    const gone = approvals.removeAllowances(id);
     if (!gone.length) return;
-    allowances = allowances.filter((a) => !gone.includes(a));
-    saveAllowances();
     for (const a of gone) ledger.appendEvent({ agent: who(by), tool: "Approval", input: { allowance: a.id, removed: true }, tier: "low", decision: "recorded", summary: `Standing approval removed by ${by}: ${a.explain}` });
     link.notifyStatus(state.frozen, statusExtra());
   };
@@ -742,6 +503,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       const v: Verdict = { tier: "critical", decision: "deny", matches: [{ ruleId: "urd-frozen", tier: "critical", reason: stopped ? `stopped: ${stopped.label}` : "agents are stopped" }], summary: stopped ? `Stopped: ${stopped.label}` : "Agents are stopped" };
       const entry = ledger.append(agent, call, v);
       log(`#${entry.seq} DENY (stopped) ${agent} ${call.tool_name}`);
+      decisionLog.write({ seq: entry.seq, agent, session: call.session_id ?? null, project: projectOf(call.cwd), tool: call.tool_name, tier: v.tier, decision: "deny", by: "stopped", rules: ["urd-frozen"], checkMs: null, totalMs: Date.now() - started });
       return {
         continue: false,
         stopReason: reason,
@@ -755,6 +517,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       Object.assign(call, projectFacts(cmd, call.cwd ?? process.cwd()));
     }
     const checked = await checks.check(call, policy);
+    let decidedBy: DecidedBy = "policy";
+    let problem: string | undefined = checked.problem;
     const verdict = checked.verdict;
     checkTimes.push(checked.ms);
     if (checkTimes.length > 200) checkTimes.shift();
@@ -781,8 +545,9 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     glanceSoon();
 
     // You approved this kind of action for a while from your phone: it's approved, and recorded as such.
-    const standing = verdict.decision === "ask" ? allowanceFor(verdict, agent, call.cwd ?? null) : undefined;
+    const standing = verdict.decision === "ask" ? approvals.allowanceFor(verdict, agent, call.cwd ?? null) : undefined;
     if (standing) {
+      decidedBy = "standing";
       const g = ledger.appendEvent({
         agent: "user",
         tool: "Approval",
@@ -797,8 +562,9 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       noteDecision({ seq: entry.seq, at: Date.now(), explain: explainCall(call, verdict), outcome: "approved (always allowed here)", agent, project: projectOf(call.cwd) });
       response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: `Approved by your standing approval on your phone (always allowed here)` } };
     }
-    const grant = !standing && verdict.decision === "ask" ? grantFor(verdict, agent, call.cwd ?? null) : undefined;
+    const grant = !standing && verdict.decision === "ask" ? approvals.grantFor(verdict, agent, call.cwd ?? null) : undefined;
     if (grant) {
+      decidedBy = "time-limited";
       const until = new Date(grant.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
       const g = ledger.appendEvent({
         agent: "user",
@@ -840,6 +606,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
               { timeoutMs: left, signal: opts.signal, cancel: cancel.signal },
             );
       const answer = asked.answer;
+      decidedBy = "phone";
+      if (answer !== "allow" && answer !== "deny") problem = answer;
       waitingNow.delete(entry.seq);
       if (answer === "allow" && asked.always && !state.frozen && !oneAtATime(verdict)) {
         const a: Allowance = {
@@ -852,13 +620,12 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           created: new Date().toISOString(),
           by: "your phone",
         };
-        allowances.push(a);
-        saveAllowances();
+        approvals.addAllowance(a);
         ledger.appendEvent({ agent: "user", tool: "Approval", input: { allowance: a.id, rules: a.rules, cwd: a.cwd, agent }, tier: "medium", decision: "recorded", summary: `Standing approval added from your phone: ${a.explain} (${agent} in ${a.project})` });
         link.notifyStatus(state.frozen, statusExtra());
       }
       if (answer === "allow" && asked.minutes && !state.frozen && !oneAtATime(verdict)) {
-        grants.push({
+        approvals.addGrant({
           id: crypto.randomUUID().slice(0, 8),
           of: entry.seq,
           rules: verdict.matches.filter((m) => m.tier !== "low").map((m) => m.ruleId),
@@ -930,6 +697,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     const prompted = (response.hookSpecificOutput as { permissionDecision?: string } | undefined)?.permissionDecision === "ask";
     if (prompted && UNATTENDED_MODES.has(String(mode ?? ""))) {
       allowedToRun = false;
+      decidedBy = "unattended-mode";
       response = {
         hookSpecificOutput: {
           hookEventName: "PreToolUse",
@@ -947,6 +715,21 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         response.urd = { seq: entry.seq, snapshot: { ...need, for: entry.seq, token: issueToken(entry.seq) } };
       }
     }
+    const told = (response.hookSpecificOutput as { permissionDecision?: string } | undefined)?.permissionDecision ?? "pass";
+    decisionLog.write({
+      seq: entry.seq,
+      agent,
+      session: call.session_id ?? null,
+      project: projectOf(call.cwd),
+      tool: call.tool_name,
+      tier: verdict.tier,
+      decision: told,
+      by: decidedBy,
+      rules: verdict.matches.map((m) => m.ruleId),
+      checkMs: checked.ms,
+      totalMs: Date.now() - started,
+      ...(problem ? { problem } : {}),
+    });
     return response;
   };
 
@@ -1021,6 +804,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
               entries: ledger.count(),
               keyId: ledger.keyId(),
               checkMs: timeStats(checkTimes),
+              decisionLog: decisionLog.file,
             });
           }
           case "/log": {
@@ -1060,7 +844,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
               approvalWaitSeconds: Math.round(link.approvalWaitMs() / 1000),
               phones: link.phones().map((p) => ({ id: p.id, name: p.name, paired: p.paired })),
               grants: grantList(),
-              allowances: allowances.map((a) => ({ id: a.id, explain: a.explain, agent: a.agent, project: a.project, created: a.created })),
+              allowances: approvals.allowanceList(),
               mutedUntil: alertsMutedUntil > Date.now() ? alertsMutedUntil : null,
               unconnected: unconnectedNow,
               asRoot: asRootNow,
@@ -1351,7 +1135,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         if (existing && existing.marker !== b.marker && !tokenOk((b as { token?: string }).token)) return send(res, 409, { error: "a decoy is already planted there; replacing it needs sudo" });
         if (existing && existing.marker === b.marker) return send(res, 200, { ok: true, already: true });
         baits = [...readBaits().filter((x) => x.path !== b.path), { path: b.path, marker: b.marker, created: b.created ?? new Date().toISOString() }];
-        fs.writeFileSync(baitFile, JSON.stringify(baits, null, 2) + "\n", { mode: 0o600 });
+        writeJsonAtomic(baitFile, baits);
+        baitsDamaged = null;
         const e = ledger.appendEvent({ agent: "local", tool: "Bait", input: { path: b.path }, tier: "low", decision: "recorded", summary: `Decoy credentials planted at ${b.path}` });
         log(`#${e.seq} ${e.summary}`);
         return send(res, 200, { ok: true });
@@ -1426,6 +1211,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     server.once("error", reject);
     const onListening = () => {
       link.start();
+      for (const a of startupAlerts.splice(0)) raise(a);
       void link.refresh().then((p) => p && log(`phone link: ${link.phones().length} phone(s) via ${link.relayUrl()}`));
       const addr = server.address();
       const port = typeof addr === "object" && addr ? addr.port : opts.port;
@@ -1444,6 +1230,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           new Promise<void>((r) => {
             closed = true;
             checks.close();
+            decisionLog.close();
             clearInterval(digestTimer);
             clearTimeout(firstScan);
             if (scanTimer) clearInterval(scanTimer);

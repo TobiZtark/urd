@@ -1,0 +1,82 @@
+/** What Urd answers each agent, and what a call needs before it runs. */
+import path from "node:path";
+import { resolveFrom, userHome } from "../paths.js";
+import type { Policy } from "../policy.js";
+import type { SnapshotRecord, SnapshotRequest } from "../snapshot.js";
+import type { ToolCall, Verdict } from "../types.js";
+
+const FILE_WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
+
+/** Without a stated limit, assume Claude Code's old 30-second hook and answer within 25. */
+export const DEFAULT_DEADLINE_MS = 25_000;
+
+export const FROZEN_REASON =
+  "Urd has stopped all agents, so this was not run. Don't try another way. Tell the user; they can let agents run again from their phone or with: sudo urd resume";
+
+/** One line describing what a tool call would do, for the phone. */
+export function describeCall(call: ToolCall): string {
+  const i = call.tool_input;
+  const s =
+    typeof i.command === "string" ? i.command
+    : typeof i.file_path === "string" ? `${call.tool_name} ${i.file_path}`
+    : typeof i.notebook_path === "string" ? `${call.tool_name} ${i.notebook_path}`
+    : typeof i.url === "string" ? `${call.tool_name} ${i.url}`
+    : `${call.tool_name} ${JSON.stringify(i)}`;
+  return s.length > 500 ? s.slice(0, 497) + "..." : s;
+}
+
+/** Claude Code's response format for a PreToolUse hook. */
+export function claudeCodeResponse(v: Verdict): Record<string, unknown> {
+  if (v.decision === "pass") return {};
+  return {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: v.decision,
+      permissionDecisionReason:
+        v.decision === "deny"
+          ? `Blocked by Urd (${v.tier} risk): ${v.summary}`
+          : `Urd flagged this as ${v.tier} risk: ${v.summary}`,
+    },
+  };
+}
+
+/** Which snapshot, if any, a tool call needs before it runs. */
+export function snapshotNeeded(call: ToolCall, verdict: Verdict, policy: Policy): Omit<SnapshotRequest, "token" | "for"> | null {
+  if (verdict.decision === "deny") return null;
+  const cwd = call.cwd ?? process.cwd();
+  if (FILE_WRITE_TOOLS.has(call.tool_name) && policy.snapshots.fileEdits) {
+    const raw = call.tool_input.file_path ?? call.tool_input.notebook_path;
+    if (typeof raw !== "string" || raw === "") return null;
+    return { kind: "file", target: resolveFrom(raw, cwd, userHome()), settings: policy.snapshots.settings };
+  }
+  if (call.tool_name === "Bash" && policy.snapshots.folderOnTiers.includes(verdict.tier)) {
+    return { kind: "folder", target: path.resolve(cwd), settings: policy.snapshots.settings };
+  }
+  return null;
+}
+
+export function snapshotSummary(r: SnapshotRecord): string {
+  if (r.skipped) return `Snapshot skipped: ${r.skipped}`;
+  const mb = r.bytes / 1048576;
+  const size = mb >= 1 ? `${mb.toFixed(1)} MB` : `${Math.max(1, Math.round(r.bytes / 1024))} KB`;
+  const file = path.join(r.root, r.file ?? "");
+  return r.kind === "file"
+    ? r.files === 0
+      ? `Noted that ${file} didn't exist yet`
+      : `Saved ${file} (${size})`
+    : `Saved ${r.files} files (${size}) from ${r.root}`;
+}
+
+export function isRecord(v: unknown): v is SnapshotRecord {
+  if (typeof v !== "object" || v === null) return false;
+  const r = v as Record<string, unknown>;
+  return (
+    typeof r.for === "number" &&
+    (r.kind === "file" || r.kind === "folder") &&
+    typeof r.root === "string" &&
+    (r.id === null || (typeof r.id === "string" && /^[\w.-]+$/.test(r.id))) &&
+    (r.manifestHash === null || (typeof r.manifestHash === "string" && /^[0-9a-f]{64}$/.test(r.manifestHash))) &&
+    typeof r.files === "number" &&
+    typeof r.bytes === "number"
+  );
+}
