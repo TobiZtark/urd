@@ -4,7 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import { Ledger, type LedgerEntry } from "./ledger.js";
 import { CheckPool } from "./checkPool.js";
-import { atLeast, loadPolicy, PolicyError, type Policy } from "./policy.js";
+import { atLeast, builtInTiers, loadPolicy, PolicyError, type Policy } from "./policy.js";
 import { policyPath, resolveFrom, urdHome, userHome } from "./paths.js";
 import { collectSessionFacts, reviewSession, type SessionFacts } from "./session.js";
 import { takeSnapshot, type SnapshotRecord, type SnapshotRequest } from "./snapshot.js";
@@ -25,7 +25,8 @@ import { UNATTENDED_MODES, who } from "./daemon/rules.js";
 import { Notices } from "./daemon/notices.js";
 import { parseQuery } from "./search.js";
 import { Watches } from "./daemon/watches.js";
-import { FleetLink, readFleet } from "./fleet.js";
+import { FleetLink, policyKeyFor, readFleet } from "./fleet.js";
+import { CompanyPolicyStore } from "./companyPolicy.js";
 import { LeftoverWatch } from "./daemon/leftovers.js";
 import { readsSecret, sendsOut, SessionTaint } from "./sessionRisk.js";
 import { whoIsCalling, type Caller } from "./daemon/caller.js";
@@ -36,7 +37,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.16.0";
+export const VERSION = "0.17.0";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -112,6 +113,10 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   const ledger = new Ledger(opts.ledgerFile, { keyDir: opts.keyDir ?? urdHome() });
   const snapshotsInDaemon = opts.snapshotsInDaemon ?? !opts.socket;
   const dataDir = opts.dataDir ?? opts.keyDir ?? urdHome();
+  // Joined to a company: its signed policy is added to yours as minimums.
+  const fleetCfg = readFleet(dataDir);
+  const company = fleetCfg ? new CompanyPolicyStore(dataDir, fleetCfg.org, () => policyKeyFor(dataDir, fleetCfg), log) : null;
+  const policyNow = () => (company ? company.mergeInto(policies.get(), builtInTiers()) : policies.get());
   const idleMs = opts.idleMs ?? Number(process.env.URD_IDLE_MINUTES ?? 10) * 60_000;
   let state = readState(dataDir);
   const controlToken = ensureControlToken(dataDir);
@@ -329,7 +334,6 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   firstScan.unref();
 
   // --- Joined to a company: check in with its control centre ---
-  const fleetCfg = readFleet(dataDir);
   const fleet = fleetCfg ? new FleetLink(dataDir, fleetCfg, VERSION) : null;
   const checkIn = () => {
     if (!fleet || closed || fleet.state.revoked) return;
@@ -339,8 +343,19 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       agents: [...hookSeen.values()].filter((t) => Date.now() - t < 6 * 3_600_000).length,
       unchecked: unconnectedNow.length,
       recordSeq: ledger.last()?.seq ?? 0,
-    }, ledger.publicKeyPem()).then(() => {
-      if (fleet.state.revoked) log("this machine was removed from the company's control centre; check-ins stopped");
+      companyPolicy: company?.status(),
+    }, ledger.publicKeyPem()).then(async () => {
+      if (fleet.state.revoked) return log("this machine was removed from the company's control centre; check-ins stopped");
+      // A newer company policy: fetch it, check the company signed it, apply it. Told at the next check-in.
+      if (company && fleet.policyVersion && fleet.policyVersion !== company.current?.version) {
+        company.latest = fleet.policyVersion;
+        try {
+          const got = await fleet.fetchPolicy();
+          if (got) company.apply(got.doc, got.sig);
+        } catch (e) {
+          company.error = `couldn't fetch version ${fleet.policyVersion}: ${(e as Error).message}`;
+        }
+      }
     });
   };
   const fleetTimer = fleet ? setInterval(checkIn, Math.max(15, fleet.cfg.heartbeatSeconds) * 1000) : null;
@@ -650,7 +665,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     // call anyway, so a late "no" is worth nothing. Unknown limit: assume an old 30-second hook.
     const deadlineMs = opts.deadlineMs ?? DEFAULT_DEADLINE_MS;
     if (typeof call.tool_name !== "string" || typeof call.tool_input !== "object" || call.tool_input === null) return null;
-    const policy = policies.get();
+    const policy = policyNow();
 
     const stopped = state.frozen ? null : stopFor(agent, call.session_id, call.cwd);
     if (state.frozen || stopped) {
@@ -1005,7 +1020,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       if (req.method === "GET") {
         switch (url.pathname) {
           case "/health": {
-            const p = policies.get();
+            const p = policyNow();
             return send(res, 200, {
               ok: true,
               version: VERSION,
@@ -1015,7 +1030,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
               keyId: ledger.keyId(),
               checkMs: timeStats(checkTimes),
               decisionLog: decisionLog.file,
-              fleet: fleet ? { org: fleet.cfg.org.name, controlUrl: fleet.cfg.controlUrl, machineId: fleet.cfg.machineId, ...fleet.state, recordAcked: fleet.recordAcked, recordSeq: ledger.last()?.seq ?? 0, recordError: fleet.recordError } : null,
+              fleet: fleet ? { org: fleet.cfg.org.name, controlUrl: fleet.cfg.controlUrl, machineId: fleet.cfg.machineId, ...fleet.state, recordAcked: fleet.recordAcked, recordSeq: ledger.last()?.seq ?? 0, recordError: fleet.recordError, companyPolicy: company ? { ...company.status(), publishedBy: company.current?.publishedBy, publishedAt: company.current?.publishedAt } : null } : null,
             });
           }
           case "/log": {
@@ -1542,9 +1557,9 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         // Any local user may ask Urd for a verdict; only Urd's own user can
         // create files in the socket's folder, so nobody can impersonate it.
         fs.chmodSync(opts.socket, 0o666);
-        log(`listening on ${opts.socket} (policy: ${policies.get().source}, key ${ledger.keyId() ?? "none"})`);
+        log(`listening on ${opts.socket} (policy: ${policyNow().source}, key ${ledger.keyId() ?? "none"})`);
       } else {
-        log(`listening on http://${opts.host}:${port} (policy: ${policies.get().source}, key ${ledger.keyId() ?? "none"})`);
+        log(`listening on http://${opts.host}:${port} (policy: ${policyNow().source}, key ${ledger.keyId() ?? "none"})`);
       }
       resolve({
         server,

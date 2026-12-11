@@ -34,6 +34,8 @@ export interface Policy {
   protectedBranches: string[];
   detectorTiers: Record<string, Tier>;
   rules: CustomRule[];
+  /** A company policy merged in: its secrets can't be unlocked by this machine's "not secret" list. */
+  company?: { name: string; version: number; secretPaths: string[]; notSecretPaths: string[] };
   /** Where it came from, for messages. */
   source: string;
 }
@@ -155,7 +157,7 @@ export function atLeast(t: Tier, floor: Tier | undefined): Tier {
   return floor && ORDER.indexOf(floor) > ORDER.indexOf(t) ? floor : t;
 }
 
-function builtInTiers(): Record<string, Tier> {
+export function builtInTiers(): Record<string, Tier> {
   shippedTiers ??= parsePolicy(DEFAULT_POLICY_YAML, "built-in default policy").detectorTiers;
   return shippedTiers;
 }
@@ -177,6 +179,16 @@ export function findingVerdict(detector: string, reason: string, policy: Policy)
 export function loadPolicy(file = policyPath()): Policy {
   if (!fs.existsSync(file)) return defaultPolicy();
   return parsePolicy(fs.readFileSync(file, "utf8"), file);
+}
+
+/** Not a secret, for a look-alike such as .env.example. A company's secret stays secret whatever this machine's list says. */
+export function notSecret(file: string, policy: Policy, home: string): boolean {
+  const c = policy.company;
+  if (c) {
+    if (matchesAny(file, c.notSecretPaths, home)) return true;
+    if (matchesAny(file, c.secretPaths, home)) return false;
+  }
+  return matchesAny(file, policy.notSecretPaths, home);
 }
 
 export function evaluate(call: ToolCall, policy: Policy, cwdOverride?: string): Verdict {
@@ -228,7 +240,7 @@ export function evaluate(call: ToolCall, policy: Policy, cwdOverride?: string): 
   // A publish that would upload a secrets file: public, and not really undoable.
   if (tool === "Bash" && call.urd_publish?.files) {
     const leaked = call.urd_publish.files.filter(
-      (f) => matchesAny(f, policy.secretPaths, home) && !matchesAny(f, policy.notSecretPaths, home),
+      (f) => matchesAny(f, policy.secretPaths, home) && !notSecret(f, policy, home),
     );
     if (leaked.length) {
       const names = leaked.map((f) => path.relative(cwd, f) || f);
@@ -242,7 +254,7 @@ export function evaluate(call: ToolCall, policy: Policy, cwdOverride?: string): 
   // Look-alike files such as .env.example are not secrets.
   findings = findings.filter((f) => {
     if (f.detector !== "secret-access") return true;
-    return !(f.path && matchesAny(f.path, policy.notSecretPaths, home));
+    return !(f.path && notSecret(f.path, policy, home));
   });
 
   const matches: RuleMatch[] = findings.map((f) => ({

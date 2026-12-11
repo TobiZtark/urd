@@ -18,10 +18,24 @@ export interface FleetConfig {
   org: { id: string; name: string };
   heartbeatSeconds: number;
   enrolledAt: string;
+  /** The company's policy-signing key, pinned when this machine joined. */
+  policyKey?: string;
 }
 
 export const fleetPath = (dir: string) => path.join(dir, "fleet.json");
 export const machineKeyPath = (dir: string) => path.join(dir, "machine-key.pem");
+/** For machines that joined before company policies: the key from the first check-in that had one. */
+export const pinnedPolicyKeyPath = (dir: string) => path.join(dir, "company-policy-key.pem");
+
+/** The company's policy key this machine trusts: from joining, or else pinned at the first check-in that carried one. */
+export function policyKeyFor(dir: string, cfg: FleetConfig): string | null {
+  if (cfg.policyKey) return cfg.policyKey;
+  try {
+    return fs.readFileSync(pinnedPolicyKeyPath(dir), "utf8");
+  } catch {
+    return null;
+  }
+}
 
 export function readFleet(dir: string): FleetConfig | null {
   try {
@@ -54,12 +68,21 @@ export async function enroll(dir: string, controlUrl: string, token: string, ver
     body: JSON.stringify({ token, publicKey: publicKey.export({ format: "der", type: "spki" }).toString("base64"), ...machineInfo(version) }),
     signal: AbortSignal.timeout(20_000),
   });
-  const j = (await res.json().catch(() => ({}))) as { machineId?: string; org?: { id: string; name: string }; heartbeatSeconds?: number; error?: string };
+  const j = (await res.json().catch(() => ({}))) as { machineId?: string; org?: { id: string; name: string }; heartbeatSeconds?: number; policyKey?: string; error?: string };
   if (!res.ok || !j.machineId || !j.org) throw new Error(j.error ?? `The control centre answered ${res.status}`);
   fs.writeFileSync(machineKeyPath(dir), privateKey.export({ format: "pem", type: "pkcs8" }), { mode: 0o600 });
-  const cfg: FleetConfig = { controlUrl: url.origin, machineId: j.machineId, org: j.org, heartbeatSeconds: j.heartbeatSeconds ?? 60, enrolledAt: new Date().toISOString() };
+  const cfg: FleetConfig = { controlUrl: url.origin, machineId: j.machineId, org: j.org, heartbeatSeconds: j.heartbeatSeconds ?? 60, enrolledAt: new Date().toISOString(), ...(validKey(j.policyKey) ? { policyKey: j.policyKey } : {}) };
   fs.writeFileSync(fleetPath(dir), JSON.stringify(cfg, null, 2) + "\n", { mode: 0o600 });
   return cfg;
+}
+
+function validKey(pem: unknown): pem is string {
+  if (typeof pem !== "string" || pem.length > 1000) return false;
+  try {
+    return crypto.createPublicKey(pem).asymmetricKeyType === "ed25519";
+  } catch {
+    return false;
+  }
 }
 
 export interface FleetState {
@@ -115,10 +138,23 @@ export class FleetLink {
     try {
       const j = await this.post("/api/v1/heartbeat", { ...machineInfo(this.version), status, ...(recordKey ? { recordKey } : {}) });
       if (typeof j.recordFrom === "number") this.recordAcked = j.recordFrom;
+      if (typeof j.policyVersion === "number") this.policyVersion = j.policyVersion;
+      // Joined before company policies existed: trust the first key the control centre gives, then keep it.
+      if (!policyKeyFor(this.dir, this.cfg) && validKey(j.policyKey)) fs.writeFileSync(pinnedPolicyKeyPath(this.dir), j.policyKey, { mode: 0o600, flag: "wx" });
       this.state = { ok: true, lastOk: Date.now(), error: null, revoked: false };
     } catch (e) {
       if (!this.state.revoked) this.state = { ...this.state, ok: false, error: (e as Error).message };
     }
+  }
+
+  /** The newest company policy version, as the control centre last said. */
+  policyVersion: number | null = null;
+
+  /** Fetch the company's current policy: the signed document, checked by the caller. */
+  async fetchPolicy(): Promise<{ doc: string; sig: string } | null> {
+    const j = await this.post("/api/v1/policy", {});
+    if (typeof j.doc !== "string" || typeof j.sig !== "string") return null;
+    return { doc: j.doc, sig: j.sig };
   }
 
   private syncing = false;
