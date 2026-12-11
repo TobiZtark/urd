@@ -1,14 +1,12 @@
 # Urd Contributor License Agreement
 
-> **Draft.** Have a lawyer review this before relying on it.
-
 Thank you for contributing to Urd. This agreement explains the rights you give when you contribute, so that Urd can be used, shared and kept going, including under other licence terms in future. You keep the copyright in what you write.
 
 You accept this agreement by commenting on a pull request with the sentence the CLA check asks for. It covers that contribution and every later one you make to Urd.
 
 ## 1. Who's who
 
-- **"Maintainer"** means **[RIGHTS HOLDER]**, who maintains Urd, and their successors and assigns. If Urd's rights are later moved to a company or another person, the rights you give here move with them.
+- **"Maintainer"** means **StackSpace LLC and Oluwatobiloba Adegbenro**, who maintains Urd, and their successors and assigns. If Urd's rights are later moved to a company or another person, the rights you give here move with them.
 - **"You"** means the person agreeing to this, or the organisation that person is authorised to act for.
 - **"Contribution"** means anything you submit to Urd for inclusion: code, documentation, tests, designs or other material, in a pull request, an issue, a comment or otherwise. Anything you clearly mark as "not a contribution" when you submit it isn't one.
 
