@@ -106,6 +106,18 @@ The relay is a small server you deploy yourself: `fly launch` with the included 
 - **Fail-closed drills** run with every release: the daemon killed mid-session (Claude Code, Cursor, Urd's shell and `urd run` all block), the daemon hung (hooks give up inside their own time limit and block), a restart (the record verifies, nothing that was blocked appears as allowed), and the relay gone while you're away (a risky call is denied, not waved through, and ordinary work carries on).
 - **The bypass suite** (`test/bypass.test.ts`) lists over 90 scripted attempts to get around Urd, by kind: taking Urd out of the way, other routes to a blocked command, hiding it in a script, indirect secret reads, sending data out, rewriting history, and things that run later. Alongside them, ordinary work that must go through without a prompt. Every way around Urd that a review finds is added to it.
 
+### v0.14: thinking like the attacker
+
+Urd's checks so far judged each action on its own. A careful rogue agent goes around that: it studies the guard, writes the harm into code instead of running it, has it run later, splits it into innocent steps, and wears you down. This release watches for those moves (`test/redteam.test.ts` plays each one):
+
+- **Risk that builds up across a session.** Once a session has read a secret (a secrets file, the keychain, every environment variable), anything that could carry data off the computer is asked about, with the reason: `curl`, `git push`, `scp`, web fetches, code that opens a connection, MCP tools that send. For two hours, in that session only.
+- **What agents write, not just that they wrote.** Code that decodes hidden text and runs it, collects every environment variable, opens a shell to another machine, downloads and runs a script, or sends to a bare IP address is asked about.
+- **More places that run things by themselves:** `.envrc`, `.husky`, `.githooks`, lefthook, editor tasks that run when a folder opens, and install scripts newly added to `package.json` (the hook reads the file's current scripts, so existing ones don't ask).
+- **A tripwire on Urd itself.** An agent reading Urd's own files is allowed, but you get an alert: it's how an agent would learn what Urd checks.
+- **Guarding your approvals.** From the 8th request in 10 minutes, the agent and your phone say so; late at night or in a burst, the phone asks you to confirm. Anything that sends data out, touches secrets or sets something to run by itself can be approved once or for a while, never always.
+- **Programs that outlive their agent.** A server or job an agent started that's still running two minutes after the agent closed raises an alert with its pid: Urd checked it when it started, not what it does now.
+- **A digest that can't be talked round.** Text from agents is fenced off and marked as untrusted for the AI that writes the digest; text that reads like instructions to an AI is counted and flagged; and the real numbers are always added by Urd itself.
+
 ### v0.13: search on your phone, reports, and saved searches
 
 - **Search from your phone.** The record stays on your computer: the phone sends the search through the relay, encrypted, and only that phone gets the results back. Same everyday words and filters as the dashboard.

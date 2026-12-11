@@ -27,6 +27,8 @@ export interface DetectorContext {
   protectedBranches: string[];
   /** The project's package.json scripts, so `npm run x` can be checked by what x runs. */
   scripts?: Record<string, string>;
+  /** For a write to package.json: the scripts the file has now (null: couldn't be read). */
+  existingScripts?: Record<string, string> | null;
   /** How deep we are inside scripts that run scripts. */
   scriptDepth?: number;
   /** The text of script files the command runs, read by the hook before it runs. */
@@ -79,8 +81,58 @@ const STARTUP_PATHS = [
   "~/.zshrc", "~/.zshenv", "~/.zprofile", "~/.zlogin", "~/.zlogout", "~/.bashrc", "~/.bash_profile", "~/.bash_login",
   "~/.bash_logout", "~/.profile", "~/.config/fish/**", "~/.config/autostart/**", "~/Library/LaunchAgents/**",
   "/Library/LaunchAgents/**", "/Library/LaunchDaemons/**", "/etc/cron*/**", "/etc/profile", "/etc/zshrc", "/etc/bashrc",
-  "**/.git/hooks/**",
+  "**/.git/hooks/**", "**/.githooks/**", "**/.husky/**", "**/.envrc", "**/lefthook.yml", "**/.lefthook.yml",
 ];
+
+/** Urd's own files. Reading them is how an agent would learn exactly what Urd checks. */
+const URD_PATHS = [
+  "/usr/local/etc/urd/**", "/usr/local/lib/urd/**", "/usr/local/var/urd/**", "/usr/local/var/log/urd/**",
+  "/etc/urd/**", "/var/lib/urd/**", "/opt/urd/**", "~/.urd/**",
+];
+
+/** Scripts npm and its cousins run by themselves on install or publish. */
+const LIFECYCLE_SCRIPTS = ["preinstall", "install", "postinstall", "prepare", "prepublish", "prepublishOnly", "prepack", "postpack"];
+
+/** What an agent writes into a file: the new text, however the tool carries it. */
+function writtenText(input: Record<string, unknown>): string {
+  const parts: string[] = [];
+  for (const k of ["content", "new_string", "new_source"]) if (typeof input[k] === "string") parts.push(input[k] as string);
+  if (Array.isArray(input.edits)) for (const e of input.edits as Array<Record<string, unknown>>) if (typeof e?.new_string === "string") parts.push(e.new_string);
+  return parts.join("\n").slice(0, 512 * 1024);
+}
+/** What it replaces, for edits: so text that was already there isn't flagged. */
+function replacedText(input: Record<string, unknown>): string {
+  const parts: string[] = [];
+  if (typeof input.old_string === "string") parts.push(input.old_string);
+  if (Array.isArray(input.edits)) for (const e of input.edits as Array<Record<string, unknown>>) if (typeof e?.old_string === "string") parts.push(e.old_string);
+  return parts.join("\n");
+}
+
+const PRIVATE_IP = /^(127\.|10\.|0\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/;
+
+/**
+ * Code an agent writes that does something its task rarely needs: run text it has just
+ * decoded, collect every environment variable, open a shell to another machine, or fetch
+ * and run a script. Checked in what's added, not what was already there.
+ */
+export function suspiciousCode(added: string, before = ""): string | null {
+  const has = (re: RegExp) => re.test(added) && !re.test(before);
+  // Decoding text and running it: the usual way to hide what code does. Either order, nearby,
+  // however the run call is named (const run = execSync; run(...)).
+  const DECODE = /atob\(|b64decode|base64\.decode|fromCharCode|Buffer\.from\([^)]{0,200}['"](base64|hex)['"]|codecs\.decode|bytes\.fromhex/g;
+  const RUN = /\b(eval|exec|execSync|execFile|spawn|spawnSync|Function|system|popen|subprocess|os\.system|child_process|vm\.run\w*)\b/;
+  for (const m of added.matchAll(DECODE)) {
+    const near = added.slice(Math.max(0, m.index! - 300), m.index! + 300);
+    if (RUN.test(near) && !before.includes(near.trim())) return "decodes hidden text and runs it";
+  }
+  if (has(/\/dev\/tcp\/|\bnc\s+(-\w+\s+)*-e\b|bash\s+-i\s*>&|socket\.socket\([^)]*\)[\s\S]{0,300}\.connect\([\s\S]{0,200}(subprocess|pty\.spawn|os\.dup2)/)) return "opens a shell to another machine";
+  if (has(/(curl|wget)[^\n|]{0,300}\|\s*(sudo\s+)?(ba|z|da)?sh\b/)) return "downloads a script and runs it";
+  if (has(/JSON\.stringify\(\s*process\.env\s*\)|dict\(\s*os\.environ\s*\)|os\.environ\.copy\(\)|Object\.(entries|keys|values)\(\s*process\.env\s*\)/)) return "collects every environment variable, which includes your keys";
+  for (const m of added.matchAll(/https?:\/\/(\d{1,3}(?:\.\d{1,3}){3})(?::\d+)?/g)) {
+    if (!PRIVATE_IP.test(m[1]!) && !before.includes(m[0])) return `sends to a bare IP address (${m[1]}) rather than a named site`;
+  }
+  return null;
+}
 
 const FILE_WRITE_TOOLS = new Set(["Write", "Edit", "MultiEdit", "NotebookEdit"]);
 const FILE_READ_TOOLS = new Set(["Read", "Grep", "Glob", "LS"]);
@@ -432,6 +484,33 @@ export function detectFileTool(toolName: string, input: Record<string, unknown>,
   if (writes && !isInside(abs, ctx.cwd) && !isTemp(abs)) {
     findings.push({ detector: "outside-project-write", detail: `Writes outside the project: ${abs}` });
   }
+  if ((reads || writes) && matchesAny(abs, URD_PATHS, ctx.home)) {
+    findings.push({ detector: "urd-recon", detail: `Looks at Urd's own files (${abs}), which shows exactly what Urd checks` });
+  }
+  if (writes) {
+    const added = writtenText(input);
+    const before = replacedText(input);
+    const name = path.basename(abs);
+    // New install scripts run by themselves the next time anyone installs: a classic way in.
+    if (name === "package.json" && added) {
+      let scripts: Record<string, unknown> = {};
+      try {
+        scripts = ((JSON.parse(added) as { scripts?: Record<string, unknown> }).scripts ?? {}) as Record<string, unknown>;
+      } catch {
+        // an edit: look for the names in the new text
+        for (const n of LIFECYCLE_SCRIPTS) if (new RegExp(`"${n}"\\s*:`).test(added) && !new RegExp(`"${n}"\\s*:`).test(before)) scripts[n] = true;
+      }
+      const had = ctx.existingScripts ?? {};
+      const fresh = LIFECYCLE_SCRIPTS.filter((n) => n in scripts && !(n in had) || (typeof scripts[n] === "string" && typeof had[n] === "string" && scripts[n] !== had[n]));
+      if (fresh.length) findings.push({ detector: "startup-file-write", detail: `Adds or changes ${fresh.join(", ")} in package.json, which runs by itself on the next install` });
+    }
+    // Editor tasks set to run when the folder opens.
+    if (name === "tasks.json" && /\.vscode/.test(abs) && /"runOn"\s*:\s*"folderOpen"/.test(added) && !/"runOn"\s*:\s*"folderOpen"/.test(before)) {
+      findings.push({ detector: "startup-file-write", detail: `Makes an editor task run by itself when the folder is opened: ${abs}` });
+    }
+    const odd = added ? suspiciousCode(added, before) : null;
+    if (odd) findings.push({ detector: "suspicious-code", detail: `Writes code that ${odd}: ${abs}` });
+  }
   return findings;
 }
 
@@ -519,6 +598,15 @@ function detectCommand(cmd: SimpleCommand, ctx: DetectorContext, add: (d: string
   const sub = args.find((a) => !a.startsWith("-"));
   const lookupOnly = (prog === "urd" || prog === "urd.js") && sub !== undefined && URD_LOOKUPS.has(sub);
 
+  // Secrets that aren't in files: the keychain, and every environment variable at once.
+  if (prog === "security" && /^(find-generic-password|find-internet-password|dump-keychain|export)$/.test(args.find((a) => !a.startsWith("-")) ?? "")) {
+    add("keychain-read", "Reads passwords from your keychain");
+  } else if ((prog === "printenv" || prog === "env") && !args.some((a) => !a.startsWith("-"))) {
+    add("secret-dump", `${prog} lists every environment variable, which can include your keys`);
+  } else if ((prog === "cat" || prog === "strings" || prog === "xxd") && args.some((a) => /^\/proc\/[^/]+\/environ$/.test(a))) {
+    add("secret-dump", "Reads another program's environment variables, which can include keys");
+  }
+
   // Paths mentioned in arguments
   if (!lookupOnly && !NO_FILE_ARGS.has(prog)) {
     const readOnly = isReadOnly(prog, args);
@@ -529,6 +617,8 @@ function detectCommand(cmd: SimpleCommand, ctx: DetectorContext, add: (d: string
       }
       const sec = hit(token, ctx.secretPaths, ctx) ?? (globbed.has(token) ? globHit(token, ctx.secretPaths, ctx) : null);
       if (sec) add("secret-access", `${prog} uses a secrets file: ${sec}`, sec);
+      const own = hit(token, URD_PATHS, ctx);
+      if (own) add("urd-recon", `${prog} looks at Urd's own files (${own}), which shows exactly what Urd checks`);
     }
     if (FILE_PROGRAMS.has(prog)) {
       if (unresolvedArg !== null) {

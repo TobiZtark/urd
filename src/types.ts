@@ -39,6 +39,8 @@ export interface ToolCall {
   urd_files?: Record<string, string> | null;
   /** Added by Urd: secrets files inside the folder a command works in, for recursive searches. */
   urd_nearby_secrets?: string[] | null;
+  /** For a write to package.json: the scripts it has now, read by the hook (only you can read your project). */
+  urd_existing_scripts?: Record<string, string> | null;
   /**
    * Set by the daemon, never by the caller: which process sent this, according to the operating
    * system. null when it couldn't be told. See daemon/caller.ts.

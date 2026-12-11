@@ -134,6 +134,16 @@ function sentence(ruleId: string, reason: string, call: ToolCall): string {
       return "Undo an earlier change (urd undo)";
     case "unanalyzable":
       return "Run a command Urd can't fully read";
+    case "keychain-read":
+      return "Read passwords from your keychain";
+    case "secret-dump":
+      return "List every environment variable, which can include your keys";
+    case "after-secret-outbound":
+      return "Send data out after reading a secret";
+    case "suspicious-code":
+      return "Write code that hides what it does";
+    case "urd-recon":
+      return "Look at Urd's own files";
     case "too-long":
       return "Run a command too long for Urd to check";
     case "check-timeout":

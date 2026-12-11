@@ -386,9 +386,17 @@ function approvalCard(a, now) {
   // Root access is approved one action at a time: with root, an agent could switch Urd off.
   const single = (a.rules || []).some((r) => ["admin-rights", "sudo-password", "tamper-urd", "bait-touched"].includes(r));
   if (single) also.append(el("div", "s", "Administrator (root) access is approved one action at a time."));
-  else also.append(button("Approve for 10 minutes", "text", () => answer(a, "allow", { minutes: 10 })), button("Always allow here", "text", () => answer(a, "allow", { always: true })));
+  else {
+    also.append(button("Approve for 10 minutes", "text", () => answer(a, "allow", { minutes: 10 })));
+    // Sending data out or touching secrets is never approved for good.
+    if (a.noStanding) also.append(el("div", "s", "This kind of action can't be always allowed."));
+    else also.append(button("Always allow here", "text", () => answer(a, "allow", { always: true })));
+  }
+  // A long run of requests, or a late hour, is when a yes is least considered: say so.
+  const caution = [a.burst ? `This is request ${a.burst} from this session in 10 minutes.` : "", a.night ? "It's late: take a second look." : ""].filter(Boolean).join(" ");
+  const cautionEl = caution ? [el("div", "caution", caution)] : [];
   const stopper = button(`Stop ${agentName(a.agent)}…`, "text danger-text stopper", () => openStopSheet({ agent: a.agent, session: a.session, cwd: a.cwd }));
-  card.append(who, what, toggle, cmd, timer, tl, answerRow, also, stopper);
+  card.append(who, what, ...cautionEl, toggle, cmd, timer, tl, answerRow, also, stopper);
   return card;
 }
 
@@ -428,6 +436,7 @@ async function reply(kind, obj) {
 
 async function answer(a, decision, extra = {}) {
   try {
+    if (decision === "allow" && (a.burst || a.night) && !confirm(`${a.burst ? `This session has asked ${a.burst} times in 10 minutes. ` : ""}Approve: ${plain(a.explain || a.summary)}?`)) return;
     if (decision === "allow" && !(await confirmIdentity())) return;
     if (extra.always && !confirm(`Always allow this for ${agentName(a.agent)} in ${a.project}? It won't ask again until you remove it.`)) return;
     await reply("reply", { type: "reply", id: a.id, decision, ...extra });

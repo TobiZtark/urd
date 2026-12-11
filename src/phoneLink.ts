@@ -65,6 +65,12 @@ export interface ApprovalRequest {
   cwd: string | null;
   session?: string | null;
   rules?: string[];
+  /** How many requests this session has made in the last 10 minutes, when it's a lot. */
+  burst?: number;
+  /** Asked late at night, when a tired tap is likeliest. */
+  night?: boolean;
+  /** This kind of action can't be approved for good: it sends data out or touches secrets. */
+  noStanding?: boolean;
 }
 
 /** A sealed command from a trusted phone, already checked for freshness and replays. */

@@ -34,6 +34,17 @@ export interface Allowance {
 export const oneAtATime = (verdict: Verdict): boolean =>
   verdict.tier === "critical" || verdict.matches.some((m) => ONE_AT_A_TIME.has(m.ruleId));
 
+/**
+ * Risks that can be approved once or for a while, never for good: anything that sends data
+ * out, touches secrets or sets something to run by itself. A standing "yes" there is what
+ * an attacker would ask for.
+ */
+export const NO_STANDING = new Set([
+  "secret-access", "keychain-read", "secret-dump", "after-secret-outbound", "network-upload", "package-publish",
+  "publish-unchecked", "publish-secrets", "suspicious-code", "startup-file-write", "pipe-to-shell", "agent-config-write",
+]);
+export const noStanding = (verdict: Verdict): boolean => oneAtATime(verdict) || verdict.matches.some((m) => NO_STANDING.has(m.ruleId));
+
 /** The risks a broader approval has to cover for this call. */
 export const neededRules = (verdict: Verdict): string[] => verdict.matches.filter((m) => m.tier !== "low").map((m) => m.ruleId);
 
@@ -59,7 +70,7 @@ export class Approvals {
   }
 
   allowanceFor(verdict: Verdict, agent: string, cwd: string | null): Allowance | undefined {
-    if (oneAtATime(verdict)) return undefined;
+    if (noStanding(verdict)) return undefined;
     const needed = neededRules(verdict);
     return this.allowances.find((a) => a.agent === agent && a.cwd === cwd && needed.every((r) => a.rules.includes(r)));
   }

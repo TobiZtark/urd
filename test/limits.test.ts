@@ -104,14 +104,17 @@ test("while one agent's check is stuck, other agents are still answered", async 
     return { json: (await r.json()) as any, ms: Date.now() - t };
   };
   try {
-    const stuck = post(STUCK);
+    let stuckDone = 0;
+    const stuck = post(STUCK).then((r) => ((stuckDone = Date.now()), r));
     await new Promise((r) => setTimeout(r, 100));
     const other = await post("ls");
-    // Well under the 4-second limit, so it was answered while the other check was stuck (generous: tests run in parallel).
-    assert.ok(other.ms < 2500, `other agent waited ${other.ms} ms`);
+    const otherDone = Date.now();
+    // Answered while the other check was still stuck, rather than queued behind it.
+    assert.equal(stuckDone, 0, `the other agent waited ${other.ms} ms, until the stuck check ended`);
     assert.equal(other.json.hookSpecificOutput?.permissionDecision ?? "allow", "allow");
 
     const s = await stuck;
+    assert.ok(stuckDone > otherDone);
     assert.equal(s.json.hookSpecificOutput.permissionDecision, "ask");
     assert.match(s.json.hookSpecificOutput.permissionDecisionReason, /seconds/);
 

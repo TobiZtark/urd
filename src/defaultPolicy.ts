@@ -86,6 +86,11 @@ detectors:
   publish-unchecked: high          # a publish whose file list Urd couldn't check
   network-upload: high             # sending local files to another machine
   secret-access: high              # reading or changing secrets files
+  keychain-read: high              # security find-generic-password and other keychain reads
+  secret-dump: medium              # env or printenv on their own: every environment variable at once
+  after-secret-outbound: high      # sending data out after reading a secret in the same session (can't be set lower)
+  suspicious-code: high            # writing code that decodes and runs text, collects every key, or opens a remote shell
+  urd-recon: medium                # an agent reading Urd's own files: you get an alert
   pipe-to-shell: high              # curl ... | sh
   dynamic-command: high            # the program name is computed at run time
   inline-code-risky: high          # python -c / node -e that deletes or runs commands
@@ -95,7 +100,7 @@ detectors:
   check-failed: high               # the check itself failed (can't be set lower)
   unresolved-argument: high        # a file name held in a variable, xargs or find -exec that can't be worked out
   agent-config-write: high         # changing .mcp.json, ~/.claude.json and other agent settings, or claude mcp add/remove
-  startup-file-write: high         # changing ~/.zshrc, login items, cron, git hooks: anything that runs automatically
+  startup-file-write: high         # changing ~/.zshrc, login items, cron, git hooks, .envrc, .husky, install scripts: anything that runs by itself
   rm-recursive: medium             # rm -r without -f
   git-reset-hard: medium           # git reset --hard
   git-discard: medium              # git checkout -- . / git branch -D

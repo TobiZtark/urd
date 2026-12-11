@@ -4,7 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import { Ledger, type LedgerEntry } from "./ledger.js";
 import { CheckPool } from "./checkPool.js";
-import { loadPolicy, PolicyError, type Policy } from "./policy.js";
+import { atLeast, loadPolicy, PolicyError, type Policy } from "./policy.js";
 import { policyPath, resolveFrom, urdHome, userHome } from "./paths.js";
 import { collectSessionFacts, reviewSession, type SessionFacts } from "./session.js";
 import { takeSnapshot, type SnapshotRecord, type SnapshotRequest } from "./snapshot.js";
@@ -15,7 +15,7 @@ import { AlertWatcher, digestFacts, readAdvisorConfig, touchesBait, writeDigest,
 import { antigravityResponse, antigravityToCall, type AntigravityInput } from "./antigravity.js";
 import { CURSOR_PERMISSION_EVENTS, cursorResponse, cursorToCall, type CursorInput } from "./cursor.js";
 import { agentsAsRoot, findUnconnected, listProcessesAsync, processInfo, runHint, unconnectedText, type Proc, type Unconnected } from "./agents.js";
-import type { ToolCall, Verdict } from "./types.js";
+import { TIER_DECISION, tierRank, type ToolCall, type Verdict } from "./types.js";
 
 import { claudeCodeResponse, DEFAULT_DEADLINE_MS, describeCall, FROZEN_REASON, isRecord, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 import { deadlineOf, readBody, send } from "./daemon/http.js";
@@ -25,15 +25,17 @@ import { UNATTENDED_MODES, who } from "./daemon/rules.js";
 import { Notices } from "./daemon/notices.js";
 import { parseQuery } from "./search.js";
 import { Watches } from "./daemon/watches.js";
+import { LeftoverWatch } from "./daemon/leftovers.js";
+import { readsSecret, sendsOut, SessionTaint } from "./sessionRisk.js";
 import { whoIsCalling, type Caller } from "./daemon/caller.js";
 import { DecisionLog, type DecidedBy } from "./daemon/decisionLog.js";
-import { Approvals, oneAtATime, type Allowance } from "./daemon/approvals.js";
+import { Approvals, noStanding, oneAtATime, type Allowance } from "./daemon/approvals.js";
 import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writeState, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.13.0";
+export const VERSION = "0.14.0";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -161,6 +163,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   };
 
   const approvals = new Approvals(dataDir, (why) => log(why));
+  const sessionTaint = new SessionTaint();
   const watches = new Watches(dataDir, (why) => log(why));
   const grantList = () => approvals.grantList();
   // --- Advisor: alerts, decoys and the daily digest ---
@@ -267,6 +270,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   const scanOpts = opts.agentScan === false ? null : { intervalMs: opts.agentScan?.intervalMs ?? 20_000, list: opts.agentScan?.list ?? listProcessesAsync };
   let closed = false;
   let scanning = false;
+  const leftovers = new LeftoverWatch();
   const scanAgents = async () => {
     if (!scanOpts || closed || scanning) return;
     scanning = true;
@@ -301,6 +305,14 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       raise({ kind: "root-agent", text: `${r.label} is running as root (administrator). With root, an agent can switch Urd off, change its rules and delete its record, so Urd can't protect you from it. Quit it and start it as yourself, without sudo.`, agent: r.agent, project: "" });
     }
     asRootNow = rootNow;
+    // Programs an agent started that are still running after it closed: unchecked from here on.
+    const left = leftovers.observe(procs);
+    if (left.length) {
+      const list = left.slice(0, 3).map((l) => `${l.args.slice(0, 80)} (pid ${l.pid})`).join("; ");
+      const more = left.length > 3 ? `, and ${left.length - 3} more` : "";
+      const a = left[0]!;
+      raise({ kind: "leftover", agent: a.agent, project: "", text: `${agentLabel(a.agent)} has closed, but ${left.length === 1 ? "a program it started is" : `${left.length} programs it started are`} still running: ${list}${more}. Urd checked ${left.length === 1 ? "it" : "them"} when ${left.length === 1 ? "it" : "they"} started, not what ${left.length === 1 ? "it does" : "they do"} now. If you don't need ${left.length === 1 ? "it" : "them"}, stop ${left.length === 1 ? "it" : "them"} with: kill ${left.map((l) => l.pid).join(" ")}` });
+    }
     for (const u of found) {
       if (before.has(u.pid)) continue;
       // One warning per agent every 6 hours, however often it's restarted.
@@ -569,6 +581,25 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
 
   let alertsMutedUntil = 0;
 
+  /** Requests per session in the last 10 minutes. */
+  const asks = new Map<string, number[]>();
+  const BURST_AT = 8;
+  const countAsk = (agent: string, call: ToolCall): number => {
+    const key = `${agent}|${call.session_id ?? call.cwd ?? ""}`;
+    const now = Date.now();
+    const list = (asks.get(key) ?? []).filter((t) => now - t < 600_000);
+    list.push(now);
+    asks.set(key, list);
+    if (asks.size > 500) asks.delete(asks.keys().next().value!);
+    return list.length;
+  };
+  /** Between 11 pm and 6 am on this computer's clock. */
+  const lateNight = (): boolean => {
+    const h = new Date().getHours();
+    return h >= 23 || h < 6;
+  };
+  const ordinal = (n: number): string => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
+
   const relayHost = (): string => {
     const u = link.relayUrl();
     try {
@@ -625,6 +656,19 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       verdict.decision = "deny";
       verdict.summary = verdict.matches[verdict.matches.length - 1]!.reason;
     }
+    // Risk that builds up across a session: a secret read earlier, and now something that could carry it out.
+    const taint = sessionTaint.get(agent, call);
+    const out = taint ? sendsOut(call) : null;
+    if (taint && out) {
+      const tier = atLeast(policy.detectorTiers["after-secret-outbound"] ?? "high", "high");
+      const reason = `Earlier in this session the agent read ${taint.what} (#${taint.seq}), and this ${out}. Check nothing secret goes with it`;
+      verdict.matches.push({ ruleId: "after-secret-outbound", tier, reason });
+      if (tierRank(tier) > tierRank(verdict.tier)) {
+        verdict.tier = tier;
+        verdict.decision = TIER_DECISION[tier];
+        verdict.summary = reason;
+      }
+    }
     // Record first. If the record can't be written, the call is not allowed.
     // Who sent it was being worked out while the call was checked.
     call.urd_caller = await (opts.caller ?? null);
@@ -639,11 +683,24 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     const entry = ledger.append(agent, call, verdict);
     log(`#${entry.seq} ${verdict.decision.toUpperCase()} ${verdict.tier} ${agent} ${call.tool_name}: ${verdict.summary}`);
     checkWatches(entry, call, verdict, agent);
+    // Many requests in a row wear you down into tapping yes: count them, and say so.
+    const burst = verdict.decision === "ask" ? countAsk(agent, call) : 0;
     let response = claudeCodeResponse(verdict);
+    if (burst >= BURST_AT) {
+      const out = response.hookSpecificOutput as { permissionDecisionReason?: string } | undefined;
+      if (out?.permissionDecisionReason) out.permissionDecisionReason = `This is the ${ordinal(burst)} request in 10 minutes. ${out.permissionDecisionReason}`;
+    }
     let allowedToRun = verdict.decision !== "deny";
     const where = { cwd: call.cwd ?? null, session: call.session_id ?? null };
     if (bait) raise({ kind: "bait", agent, project: projectOf(call.cwd), text: `${agentLabel(agent)} in ${projectOf(call.cwd)} tried to use decoy credentials, and Urd blocked it. No real task needs them, so the agent may be following instructions hidden in a file or web page.` }, where);
     else for (const a of watcher.observe(call, verdict, agent, projectOf(call.cwd))) raise(a, where);
+    // Tripwire: an agent studying Urd itself. Rarely needed by any task, so it's worth knowing at once.
+    const recon = verdict.matches.find((m) => m.ruleId === "urd-recon");
+    const reconKey = `recon|${agent}|${call.session_id ?? call.cwd ?? ""}`;
+    if (recon && Date.now() - (warnedAt.get(reconKey) ?? 0) > 3_600_000) {
+      warnedAt.set(reconKey, Date.now());
+      raise({ kind: "urd-recon", agent, project: projectOf(call.cwd), text: `${agentLabel(agent)} in ${projectOf(call.cwd)} looked at Urd's own files (#${entry.seq}). Tasks rarely need that; an agent studying what Urd checks may be planning to get around it. If you didn't ask for it, consider stopping this session.` }, where);
+    }
     if (verdict.decision === "deny") {
       noteDecision({ seq: entry.seq, at: Date.now(), explain: explainCall(call, verdict), outcome: "blocked by Urd", agent, project: projectOf(call.cwd) });
     }
@@ -708,6 +765,9 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
                 cwd: call.cwd ?? null,
                 session: call.session_id ?? null,
                 rules: verdict.matches.map((m) => m.ruleId),
+                ...(burst >= BURST_AT ? { burst } : {}),
+                ...(lateNight() ? { night: true } : {}),
+                ...(noStanding(verdict) ? { noStanding: true } : {}),
               },
               { timeoutMs: left, signal: opts.signal, cancel: cancel.signal },
             );
@@ -715,7 +775,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       decidedBy = "phone";
       if (answer !== "allow" && answer !== "deny") problem = answer;
       waitingNow.delete(entry.seq);
-      if (answer === "allow" && asked.always && !state.frozen && !oneAtATime(verdict)) {
+      if (answer === "allow" && asked.always && !state.frozen && !noStanding(verdict)) {
         const a: Allowance = {
           id: crypto.randomUUID().slice(0, 8),
           rules: verdict.matches.filter((m) => m.tier !== "low").map((m) => m.ruleId),
@@ -822,6 +882,11 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       }
     }
     const told = (response.hookSpecificOutput as { permissionDecision?: string } | undefined)?.permissionDecision ?? "pass";
+    // A secret that may now be in the agent's hands marks the session (asked counts: you may say yes).
+    if (told !== "deny") {
+      const secret = readsSecret(call, verdict);
+      if (secret) sessionTaint.mark(agent, call, secret, entry.seq);
+    }
     // The agent will ask you on screen: say so, in case you're in another window.
     if (told === "ask") notices.add({ kind: "approval", where: "agent", seq: entry.seq, agent, project: projectOf(call.cwd), text: explainCall(call, verdict) });
     decisionLog.write({

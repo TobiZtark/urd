@@ -876,6 +876,16 @@ async function hookCommand(args: string[]): Promise<number> {
   if (input.tool_name === "Bash" && typeof command === "string") {
     Object.assign(input, projectFacts(command, typeof input.cwd === "string" ? input.cwd : process.cwd()));
   }
+  // A write to package.json: the scripts it has now, so only new install scripts are asked about.
+  const target = (input.tool_input as { file_path?: unknown } | undefined)?.file_path;
+  if (typeof target === "string" && path.basename(target) === "package.json" && /^(Write|Edit|MultiEdit)$/.test(String(input.tool_name))) {
+    try {
+      const abs = path.resolve(typeof input.cwd === "string" ? input.cwd : process.cwd(), target);
+      input.urd_existing_scripts = (JSON.parse(fs.readFileSync(abs, "utf8")) as { scripts?: Record<string, string> }).scripts ?? {};
+    } catch {
+      input.urd_existing_scripts = fs.existsSync(String(target)) ? null : {};
+    }
+  }
   // Tell the daemon how long it has, leaving time to answer.
   input.urd_deadline_ms = deadline - (Date.now() - startedAt) - 2000;
   const body = Object.keys(input).length ? JSON.stringify(input) : raw;

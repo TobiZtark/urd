@@ -149,9 +149,9 @@ let shippedTiers: Record<string, Tier> | null = null;
  * Checks a policy file can't rate lower than this. Getting root or switching Urd off would let
  * an agent undo every other protection, so these hold whatever an older or edited policy says.
  */
-const FLOORS: Record<string, Tier> = { "too-long": "high", "check-timeout": "high", "check-failed": "high", "app-escape": "high", "admin-rights": "high", "sudo-password": "critical", "tamper-urd": "critical", "bait-touched": "critical" };
+const FLOORS: Record<string, Tier> = { "after-secret-outbound": "high", "too-long": "high", "check-timeout": "high", "check-failed": "high", "app-escape": "high", "admin-rights": "high", "sudo-password": "critical", "tamper-urd": "critical", "bait-touched": "critical" };
 const ORDER: Tier[] = ["low", "medium", "high", "critical"];
-function atLeast(t: Tier, floor: Tier | undefined): Tier {
+export function atLeast(t: Tier, floor: Tier | undefined): Tier {
   return floor && ORDER.indexOf(floor) > ORDER.indexOf(t) ? floor : t;
 }
 
@@ -191,6 +191,7 @@ export function evaluate(call: ToolCall, policy: Policy, cwdOverride?: string): 
     scripts: call.urd_scripts ?? undefined,
     files: call.urd_files ?? undefined,
     nearbySecrets: call.urd_nearby_secrets ?? undefined,
+    existingScripts: call.urd_existing_scripts,
   };
 
   const tool = call.tool_name ?? "";
