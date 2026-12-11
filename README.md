@@ -363,4 +363,8 @@ Urd is a guardrail that reads every command before it runs, not a sandbox. It ca
 
 ## License
 
-Apache 2.0. See [LICENSE](LICENSE).
+Apache 2.0. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+The name "Urd" and its logo aren't covered by the licence: a changed version needs its own name. See [TRADEMARKS.md](TRADEMARKS.md).
+
+Contributors sign a [Contributor License Agreement](CLA.md) once, by commenting on their first pull request.

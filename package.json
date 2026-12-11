@@ -15,7 +15,9 @@
     "docs",
     "README.md",
     "SECURITY.md",
-    "LICENSE"
+    "LICENSE",
+    "NOTICE",
+    "TRADEMARKS.md"
   ],
   "engines": {
     "node": ">=22.13"

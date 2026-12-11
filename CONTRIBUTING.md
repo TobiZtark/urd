@@ -37,4 +37,12 @@ npm test          # about 130 test groups, a few minutes
 - `npm test` passes on your machine.
 - Explain what it protects against or fixes, and anything it makes weaker.
 
-By contributing, you agree your contribution is licensed under the Apache License 2.0, like the rest of Urd.
+## Contributor License Agreement
+
+Before your first pull request is merged, you sign the [Contributor License Agreement](CLA.md), once, by commenting on the pull request with the sentence the CLA check asks for. You keep the copyright in what you write. The agreement lets the project use your contribution under the Apache License 2.0, like the rest of Urd, and under other terms in future if that's ever needed.
+
+Every commit needs to be linked to your GitHub account (its email added to your account), so the check can match it to your signature.
+
+## The name
+
+The code is yours to fork, but a fork needs its own name: see [TRADEMARKS.md](TRADEMARKS.md).
