@@ -1558,7 +1558,9 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
             } catch {
               // closing anyway
             }
-            void link.goodbye().then(() => link.stop()).then(() =>
+            // Tell the company's control centre Urd is stopping, so it shows "Urd stopped", not just "quiet".
+            const leaving = fleet && !fleet.state.revoked ? Promise.race([fleet.heartbeat({ daemon: false, stopping: true }), new Promise((t) => setTimeout(t, 3000))]) : Promise.resolve();
+            void Promise.all([link.goodbye(), leaving]).then(() => link.stop()).then(() =>
               server.close(() => {
                 ledger.close();
                 r();
