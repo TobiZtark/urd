@@ -441,11 +441,17 @@ async function main(argv: string[]): Promise<number> {
         console.error("Urd installs on macOS and Linux.");
         return 1;
       }
-      if (process.getuid?.() !== 0 || !process.env.SUDO_USER) {
-        console.error("Run it with sudo from your own account: sudo urd install");
+      // On a cloud machine there's no one's own account to sudo from: --user names it (Linux).
+      const named = args.includes("--user");
+      if (process.getuid?.() !== 0 || (!process.env.SUDO_USER && !named)) {
+        console.error("Run it with sudo from your own account: sudo urd install\nOn a server or cloud machine (Linux): sudo urd install --user NAME [--enroll URL TOKEN]");
         return 1;
       }
-      const r = spawnSync("bash", [script], { stdio: "inherit", env: process.env });
+      if (process.platform === "darwin" && args.length) {
+        console.error("--user and --enroll are for Linux. On a Mac: sudo urd install, then sudo urd enroll URL TOKEN");
+        return 1;
+      }
+      const r = spawnSync("bash", [script, ...args], { stdio: "inherit", env: process.env });
       return r.status ?? 1;
     }
 

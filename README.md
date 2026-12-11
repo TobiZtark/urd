@@ -151,6 +151,7 @@ Urd's checks so far judged each action on its own. A careful rogue agent goes ar
 
 - **`urd run` adds the operating system's sandbox.** Agents started with `urd run` (Codex, Aider, Gemini CLI…) can't read or change secrets files, or change Urd's files and the agents' hook settings, even with their own code rather than a shell command. macOS uses its built-in sandbox, with patterns, so files created later count too; Linux uses bubblewrap where it's installed. Desktop apps are left out unless you add `--sandbox`, and `--no-sandbox` turns it off for an agent that needs a secrets file. `urd run --test-sandbox` shows what it stops on your computer.
 - **Red team, round five** (done here, against v0.9): `/usr/bin/sudo`, `'sudo'`, `su\do` and `bash -c 'sudo …'` now count as getting root; `sudo --stdin` and `--askpass` are blocked; AppleScript or `open` making Terminal (or another app) run commands now asks you, since what runs there isn't checked; adding a user to the admin group counts as getting root; a new Antigravity tool that names a file is checked as a read or change of it.
+- **Cloud machines and cloud tools:** checks for `aws`, `gcloud`, `az`, `kubectl`, `helm`, `terraform`, `pulumi` and others (deleting resources, reading cloud secrets, changing access), and a Linux install for servers and startup scripts. See [docs/cloud.md](docs/cloud.md).
 - **For beta testers:** [docs/beta.md](docs/beta.md), `urd report` (a file with what's needed to look into a problem, to read before sending), `urd doctor` flags agents running as root, and an uninstaller for Linux. Uninstalling unlocks files locked with `urd lock` first.
 
 ### v0.9: root, locks, docs and releases
@@ -248,7 +249,7 @@ Your agents run as you. If Urd's record, policy and program also belonged to you
 
 ```sh
 sudo bash ./scripts/install-macos.sh     # macOS (launchd); run again to update, keeps your policy and record
-sudo bash ./scripts/install-linux.sh     # Linux (systemd)
+sudo bash ./scripts/install-linux.sh     # Linux (systemd); on a server or cloud machine: --user NAME [--enroll URL TOKEN]
 urd doctor
 sudo bash ./scripts/uninstall-macos.sh   # remove it (add --keep-record to keep the record)
 ```

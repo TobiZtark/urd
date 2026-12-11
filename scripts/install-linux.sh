@@ -4,16 +4,39 @@
 
 set -euo pipefail
 
+#
+# On a cloud machine or server, where no one runs sudo from their own account (cloud-init, a
+# startup script, an image build), name the account the agents run as, and join the company too:
+#   sudo ./scripts/install-linux.sh --user ubuntu --enroll https://control.example.com urd_enroll_…
+
 if [[ $EUID -ne 0 ]]; then echo "Run with sudo: sudo $0" >&2; exit 1; fi
 TARGET_USER="${SUDO_USER:-}"
+ENROLL_URL=""; ENROLL_TOKEN=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --user) TARGET_USER="${2:-}"; shift 2 ;;
+    --enroll) ENROLL_URL="${2:-}"; ENROLL_TOKEN="${3:-}"; shift 3 || { echo "Usage: --enroll <control centre address> <token>" >&2; exit 1; } ;;
+    *) echo "Unknown option: $1 (options: --user NAME, --enroll URL TOKEN)" >&2; exit 1 ;;
+  esac
+done
 if [[ -z "$TARGET_USER" || "$TARGET_USER" == "root" ]]; then
-  echo "Run this with sudo from your own account, so Urd knows whose agents to watch." >&2
+  echo "Name the account your agents run as: sudo $0 --user NAME (or run it with sudo from that account)." >&2
+  echo "Agents running as root can switch Urd off, so Urd watches a normal account." >&2
   exit 1
 fi
+getent passwd "$TARGET_USER" >/dev/null || { echo "There's no account called $TARGET_USER on this machine." >&2; exit 1; }
 TARGET_HOME=$(getent passwd "$TARGET_USER" | cut -d: -f6)
 SRC_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-NODE_BIN="$(sudo -u "$TARGET_USER" bash -lc 'command -v node' || true)"
-[[ -n "$NODE_BIN" ]] || { echo "Node.js 22.13 or later is needed." >&2; exit 1; }
+NODE_BIN="$(sudo -u "$TARGET_USER" bash -lc 'command -v node' 2>/dev/null || command -v node || true)"
+if [[ -z "$NODE_BIN" ]]; then
+  echo "Node.js 22.13 or later is needed. On Ubuntu or Debian:" >&2
+  echo "  curl -fsSL https://deb.nodesource.com/setup_22.x | sudo bash - && sudo apt-get install -y nodejs" >&2
+  exit 1
+fi
+NODE_MAJOR="$("$NODE_BIN" -p 'process.versions.node.split(".").map(Number).slice(0,2).join(".")')"
+if ! "$NODE_BIN" -e 'const [a,b]=process.versions.node.split(".").map(Number); process.exit(a>22||(a===22&&b>=13)?0:1)'; then
+  echo "Node.js 22.13 or later is needed; this machine has $NODE_MAJOR." >&2; exit 1
+fi
 [[ -f "$SRC_DIR/dist/src/cli.js" ]] || { echo "Build Urd first: npm install && npm run build" >&2; exit 1; }
 
 LIB=/opt/urd
@@ -88,4 +111,13 @@ sudo -u "$TARGET_USER" URD_USER_HOME="$TARGET_HOME" "$LIB/bin/urd" install-hook 
 sudo -u "$TARGET_USER" URD_USER_HOME="$TARGET_HOME" "$LIB/bin/urd" uninstall-hook --cursor >/dev/null 2>&1 || true
 # Remove any development-mode hook from the user's own settings.
 sudo -u "$TARGET_USER" URD_USER_HOME="$TARGET_HOME" "$LIB/bin/urd" uninstall-hook >/dev/null || true
+if [[ -n "$ENROLL_URL" ]]; then
+  echo "Joining the company's control centre"
+  if [[ -f "$VAR/fleet.json" ]]; then
+    echo "  Already joined; leaving it as it is."
+  else
+    "$LIB/bin/urd" enroll "$ENROLL_URL" "$ENROLL_TOKEN"
+    systemctl restart urd.service
+  fi
+fi
 echo; echo "Done. Check it with: urd doctor"
