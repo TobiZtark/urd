@@ -107,12 +107,48 @@ export class FleetLink {
     return j;
   }
 
-  async heartbeat(status: Record<string, unknown>): Promise<void> {
+  /** The last record entry the control centre has stored, as it last told us. */
+  recordAcked: number | null = null;
+  recordError: string | null = null;
+
+  async heartbeat(status: Record<string, unknown>, recordKey?: string | null): Promise<void> {
     try {
-      await this.post("/api/v1/heartbeat", { ...machineInfo(this.version), status });
+      const j = await this.post("/api/v1/heartbeat", { ...machineInfo(this.version), status, ...(recordKey ? { recordKey } : {}) });
+      if (typeof j.recordFrom === "number") this.recordAcked = j.recordFrom;
       this.state = { ok: true, lastOk: Date.now(), error: null, revoked: false };
     } catch (e) {
       if (!this.state.revoked) this.state = { ...this.state, ok: false, error: (e as Error).message };
     }
+  }
+
+  private syncing = false;
+
+  /**
+   * Send record entries the control centre doesn't have yet, oldest first, in batches. Each
+   * carries its fingerprint and signature, so the control centre can check nothing was changed.
+   * At most `maxBatches` per call; the rest go next time.
+   */
+  async syncRecord(read: (after: number, limit: number) => Array<Record<string, unknown>>, maxBatches = 20): Promise<number> {
+    if (this.syncing || this.recordAcked === null || this.state.revoked) return 0;
+    this.syncing = true;
+    let sent = 0;
+    try {
+      for (let i = 0; i < maxBatches; i++) {
+        const batch = read(this.recordAcked, 200);
+        if (!batch.length) break;
+        // Keep each request well under the control centre's 1 MB limit.
+        while (batch.length > 1 && JSON.stringify(batch).length > 800_000) batch.pop();
+        const j = await this.post("/api/v1/record", { entries: batch });
+        if (typeof j.acked !== "number" || j.acked <= this.recordAcked) throw new Error("the control centre didn't take the entries");
+        sent += j.acked - this.recordAcked;
+        this.recordAcked = j.acked;
+      }
+      this.recordError = null;
+    } catch (e) {
+      this.recordError = (e as Error).message;
+    } finally {
+      this.syncing = false;
+    }
+    return sent;
   }
 }

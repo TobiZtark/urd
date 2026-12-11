@@ -36,7 +36,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.15.0";
+export const VERSION = "0.16.0";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -339,12 +339,22 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       agents: [...hookSeen.values()].filter((t) => Date.now() - t < 6 * 3_600_000).length,
       unchecked: unconnectedNow.length,
       recordSeq: ledger.last()?.seq ?? 0,
-    }).then(() => {
+    }, ledger.publicKeyPem()).then(() => {
       if (fleet.state.revoked) log("this machine was removed from the company's control centre; check-ins stopped");
     });
   };
   const fleetTimer = fleet ? setInterval(checkIn, Math.max(15, fleet.cfg.heartbeatSeconds) * 1000) : null;
   fleetTimer?.unref();
+  // Forward the record every 15 seconds: new entries reach the company within a minute.
+  const recordTimer = fleet
+    ? setInterval(() => {
+        if (closed) return;
+        void fleet.syncRecord((after, limit) => ledger.exportFrom(after, limit) as unknown as Array<Record<string, unknown>>).then(() => {
+          if (fleet.recordError) log(`sending the record to the control centre: ${fleet.recordError}`);
+        });
+      }, 15_000)
+    : null;
+  recordTimer?.unref();
   const firstCheckIn = fleet ? setTimeout(checkIn, 2000) : null;
   firstCheckIn?.unref();
 
@@ -1005,7 +1015,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
               keyId: ledger.keyId(),
               checkMs: timeStats(checkTimes),
               decisionLog: decisionLog.file,
-              fleet: fleet ? { org: fleet.cfg.org.name, controlUrl: fleet.cfg.controlUrl, machineId: fleet.cfg.machineId, ...fleet.state } : null,
+              fleet: fleet ? { org: fleet.cfg.org.name, controlUrl: fleet.cfg.controlUrl, machineId: fleet.cfg.machineId, ...fleet.state, recordAcked: fleet.recordAcked, recordSeq: ledger.last()?.seq ?? 0, recordError: fleet.recordError } : null,
             });
           }
           case "/log": {
@@ -1545,6 +1555,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
             checks.close();
             if (indexTimer) clearInterval(indexTimer);
             if (fleetTimer) clearInterval(fleetTimer);
+            if (recordTimer) clearInterval(recordTimer);
             if (firstCheckIn) clearTimeout(firstCheckIn);
             decisionLog.close();
             notices.close();

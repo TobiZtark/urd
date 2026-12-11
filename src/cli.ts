@@ -1204,13 +1204,16 @@ async function doctor(args: string[]): Promise<number> {
       approvalWaitSeconds?: number;
       phonePush?: Array<{ id: string; name: string; push: boolean }> | null;
     };
-    const hh = (await request(ep, "GET", "/health", undefined, 2000)).json as { fleet?: { org: string; controlUrl: string; ok: boolean; lastOk: number | null; error: string | null; revoked: boolean } | null };
+    const hh = (await request(ep, "GET", "/health", undefined, 2000)).json as { fleet?: { org: string; controlUrl: string; ok: boolean; lastOk: number | null; error: string | null; revoked: boolean; recordAcked: number | null; recordSeq: number; recordError: string | null } | null };
     const f = hh.fleet;
     if (f) {
       if (f.revoked) bad(`${f.org} removed this machine from its control centre (${f.controlUrl}). Ask an admin, or leave with: sudo urd unenroll`);
       else if (f.ok) ok(`Joined to ${f.org}; last check-in with ${f.controlUrl} worked`);
       else if (f.error) bad(`Joined to ${f.org}, but checking in with ${f.controlUrl} failed: ${f.error}`);
       else ok(`Joined to ${f.org} (${f.controlUrl}); first check-in shortly`);
+      if (f.recordError) bad(`Sending the record to ${f.org} failed: ${f.recordError}`);
+      else if (f.recordAcked !== null && f.recordSeq - f.recordAcked > 1000) warn(`${f.recordSeq - f.recordAcked} record entries are still to be sent to ${f.org}; they go in batches`);
+      else if (f.recordAcked !== null) ok(`${f.org} has this machine's record up to entry ${f.recordAcked} of ${f.recordSeq}`);
     }
     if (st.frozen) warn("All agents are stopped (frozen). Resume with: sudo urd resume");
     if (st.phones?.length) ok(`${st.phones.length} phone(s) paired through ${st.relay}; Urd waits ${st.approvalWaitSeconds ?? 120}s for an answer`);

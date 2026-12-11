@@ -21,6 +21,8 @@ let publicKey: crypto.KeyObject | null = null;
 let lastTime = 0;
 let revoked = false;
 const seen: Array<Record<string, unknown>> = [];
+let stored = 0;
+const batches: number[] = [];
 const server = http.createServer(async (req, res) => {
   let body = "";
   for await (const c of req) body += c;
@@ -36,8 +38,16 @@ const server = http.createServer(async (req, res) => {
   if (!ok || Number(time) <= lastTime) return (res.statusCode = 401), res.end(JSON.stringify({ error: "Bad signature" }));
   lastTime = Number(time);
   if (revoked) return (res.statusCode = 403), res.end(JSON.stringify({ error: "removed", revoked: true }));
-  seen.push(JSON.parse(body));
-  res.end(JSON.stringify({ ok: true }));
+  const b = JSON.parse(body);
+  if (req.url === "/api/v1/record") {
+    const seqs = (b.entries as Array<{ seq: number }>).map((e) => e.seq);
+    if (seqs[0] !== stored + 1) return (res.statusCode = 422), res.end(JSON.stringify({ error: "gap", acked: stored }));
+    stored = seqs[seqs.length - 1]!;
+    batches.push(seqs.length);
+    return res.end(JSON.stringify({ acked: stored }));
+  }
+  seen.push(b);
+  res.end(JSON.stringify({ ok: true, recordFrom: stored }));
 });
 await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
 after(() => server.close());
@@ -71,4 +81,19 @@ test("an agent can't join or leave a company for you", () => {
     const v = evaluate({ tool_name: "Bash", tool_input: { command }, cwd: tmp } as any, defaultPolicy());
     assert.equal(v.decision, "deny", command);
   }
+});
+
+test("the record is sent on from where the control centre says it got to, in batches, and only once", async () => {
+  revoked = false;
+  const link = new FleetLink(dir, readFleet(dir)!, "0.16.0");
+  const entries = Array.from({ length: 450 }, (_, i) => ({ seq: i + 1, hash: "h" + (i + 1) }));
+  const read = (afterSeq: number, limit: number) => entries.filter((e) => e.seq > afterSeq).slice(0, limit);
+  assert.equal(await link.syncRecord(read), 0, "nothing is sent before a check-in says where to start");
+  stored = 100; // the control centre already has the first 100
+  await link.heartbeat({ daemon: true }, "PEM");
+  assert.equal(link.recordAcked, 100);
+  assert.equal(await link.syncRecord(read), 350);
+  assert.deepEqual(batches, [200, 150]);
+  assert.equal(await link.syncRecord(read), 0, "nothing new, nothing sent");
+  assert.equal(stored, 450);
 });

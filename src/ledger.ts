@@ -489,6 +489,13 @@ export class Ledger {
   }
 
   /** The signature of one entry's hash (base64), if it was signed. */
+  /** Entries after `after`, oldest first, each with its signature: what a control centre is sent. */
+  exportFrom(after: number, limit = 200): Array<LedgerEntry & { sig: string | null }> {
+    return this.db
+      .prepare("SELECT e.*, s.sig FROM entries e LEFT JOIN signatures s ON s.seq = e.seq WHERE e.seq > ? ORDER BY e.seq LIMIT ?")
+      .all(after, limit) as unknown as Array<LedgerEntry & { sig: string | null }>;
+  }
+
   signatureOf(seq: number): string | null {
     const r = this.db.prepare("SELECT sig FROM signatures WHERE seq = ?").get(seq) as { sig: string } | undefined;
     return r?.sig ?? null;
