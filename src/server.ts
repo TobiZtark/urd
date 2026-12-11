@@ -25,6 +25,7 @@ import { UNATTENDED_MODES, who } from "./daemon/rules.js";
 import { Notices } from "./daemon/notices.js";
 import { parseQuery } from "./search.js";
 import { Watches } from "./daemon/watches.js";
+import { FleetLink, readFleet } from "./fleet.js";
 import { LeftoverWatch } from "./daemon/leftovers.js";
 import { readsSecret, sendsOut, SessionTaint } from "./sessionRisk.js";
 import { whoIsCalling, type Caller } from "./daemon/caller.js";
@@ -35,7 +36,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.14.0";
+export const VERSION = "0.15.0";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -326,6 +327,26 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   scanTimer?.unref();
   const firstScan = setTimeout(scanAgents, 1000);
   firstScan.unref();
+
+  // --- Joined to a company: check in with its control centre ---
+  const fleetCfg = readFleet(dataDir);
+  const fleet = fleetCfg ? new FleetLink(dataDir, fleetCfg, VERSION) : null;
+  const checkIn = () => {
+    if (!fleet || closed || fleet.state.revoked) return;
+    void fleet.heartbeat({
+      daemon: true,
+      frozen: state.frozen,
+      agents: [...hookSeen.values()].filter((t) => Date.now() - t < 6 * 3_600_000).length,
+      unchecked: unconnectedNow.length,
+      recordSeq: ledger.last()?.seq ?? 0,
+    }).then(() => {
+      if (fleet.state.revoked) log("this machine was removed from the company's control centre; check-ins stopped");
+    });
+  };
+  const fleetTimer = fleet ? setInterval(checkIn, Math.max(15, fleet.cfg.heartbeatSeconds) * 1000) : null;
+  fleetTimer?.unref();
+  const firstCheckIn = fleet ? setTimeout(checkIn, 2000) : null;
+  firstCheckIn?.unref();
 
   /** Requests waiting on your phone right now, for the dashboard. */
   const waitingNow = new Map<number, { seq: number; explain: string; agent: string; project: string; tier: string; expires: number; session?: string; cwd: string | null; cancel: AbortController }>();
@@ -984,6 +1005,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
               keyId: ledger.keyId(),
               checkMs: timeStats(checkTimes),
               decisionLog: decisionLog.file,
+              fleet: fleet ? { org: fleet.cfg.org.name, controlUrl: fleet.cfg.controlUrl, machineId: fleet.cfg.machineId, ...fleet.state } : null,
             });
           }
           case "/log": {
@@ -1522,6 +1544,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
             closed = true;
             checks.close();
             if (indexTimer) clearInterval(indexTimer);
+            if (fleetTimer) clearInterval(fleetTimer);
+            if (firstCheckIn) clearTimeout(firstCheckIn);
             decisionLog.close();
             notices.close();
             clearInterval(digestTimer);

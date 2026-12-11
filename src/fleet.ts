@@ -1,0 +1,118 @@
+/**
+ * Joining a company's Urd control centre, and checking in with it.
+ *
+ * `sudo urd enroll URL TOKEN` makes a key for this machine (Ed25519) and sends the public half;
+ * the private half stays in Urd's own folder, readable only by Urd. Every check-in is signed
+ * with it, and carries a time later than the last, so it can't be replayed.
+ *
+ * A machine not joined to a company works exactly as before: nothing here runs.
+ */
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+export interface FleetConfig {
+  controlUrl: string;
+  machineId: string;
+  org: { id: string; name: string };
+  heartbeatSeconds: number;
+  enrolledAt: string;
+}
+
+export const fleetPath = (dir: string) => path.join(dir, "fleet.json");
+export const machineKeyPath = (dir: string) => path.join(dir, "machine-key.pem");
+
+export function readFleet(dir: string): FleetConfig | null {
+  try {
+    return JSON.parse(fs.readFileSync(fleetPath(dir), "utf8")) as FleetConfig;
+  } catch {
+    return null;
+  }
+}
+
+/** What a machine signs: method, path, time and a fingerprint of the body. Matches the control centre. */
+export function signingText(method: string, urlPath: string, time: string, body: string): string {
+  return `${method}\n${urlPath}\n${time}\n${crypto.createHash("sha256").update(body).digest("hex")}`;
+}
+
+function machineInfo(version: string) {
+  return { hostname: os.hostname(), os: `${os.type() === "Darwin" ? "macOS" : os.type()} ${os.release()}`, urdVersion: version };
+}
+
+/** Join a company. Writes the machine's key and the company's details into Urd's folder. */
+export async function enroll(dir: string, controlUrl: string, token: string, version: string): Promise<FleetConfig> {
+  const url = new URL(controlUrl);
+  if (url.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
+    throw new Error("The control centre's address must start with https://");
+  }
+  if (!/^urd_enroll_[\w-]{20,}$/.test(token)) throw new Error("That doesn't look like an enrolment command's token. Copy the whole command from the control centre.");
+  const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+  const res = await fetch(new URL("/api/v1/enroll", url), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ token, publicKey: publicKey.export({ format: "der", type: "spki" }).toString("base64"), ...machineInfo(version) }),
+    signal: AbortSignal.timeout(20_000),
+  });
+  const j = (await res.json().catch(() => ({}))) as { machineId?: string; org?: { id: string; name: string }; heartbeatSeconds?: number; error?: string };
+  if (!res.ok || !j.machineId || !j.org) throw new Error(j.error ?? `The control centre answered ${res.status}`);
+  fs.writeFileSync(machineKeyPath(dir), privateKey.export({ format: "pem", type: "pkcs8" }), { mode: 0o600 });
+  const cfg: FleetConfig = { controlUrl: url.origin, machineId: j.machineId, org: j.org, heartbeatSeconds: j.heartbeatSeconds ?? 60, enrolledAt: new Date().toISOString() };
+  fs.writeFileSync(fleetPath(dir), JSON.stringify(cfg, null, 2) + "\n", { mode: 0o600 });
+  return cfg;
+}
+
+export interface FleetState {
+  ok: boolean;
+  lastOk: number | null;
+  error: string | null;
+  /** The company removed this machine. */
+  revoked: boolean;
+}
+
+/** Signed requests to the control centre, from the daemon. */
+export class FleetLink {
+  private key: crypto.KeyObject | null = null;
+  private lastTime = 0;
+  state: FleetState = { ok: false, lastOk: null, error: null, revoked: false };
+
+  constructor(
+    private dir: string,
+    readonly cfg: FleetConfig,
+    private version: string,
+  ) {}
+
+  private privateKey(): crypto.KeyObject {
+    this.key ??= crypto.createPrivateKey(fs.readFileSync(machineKeyPath(this.dir)));
+    return this.key;
+  }
+
+  async post(urlPath: string, body: unknown): Promise<Record<string, unknown>> {
+    const text = JSON.stringify(body);
+    // Always later than the last request, even if the clock steps back.
+    const time = String((this.lastTime = Math.max(Date.now(), this.lastTime + 1)));
+    const sig = crypto.sign(null, Buffer.from(signingText("POST", urlPath, time, text)), this.privateKey()).toString("base64");
+    const res = await fetch(new URL(urlPath, this.cfg.controlUrl), {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-urd-machine": this.cfg.machineId, "x-urd-time": time, "x-urd-signature": sig },
+      body: text,
+      signal: AbortSignal.timeout(20_000),
+    });
+    const j = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    if (res.status === 403 && j.revoked) {
+      this.state = { ...this.state, ok: false, revoked: true, error: "This machine was removed from the company" };
+      throw new Error(this.state.error!);
+    }
+    if (!res.ok) throw new Error(String(j.error ?? `The control centre answered ${res.status}`));
+    return j;
+  }
+
+  async heartbeat(status: Record<string, unknown>): Promise<void> {
+    try {
+      await this.post("/api/v1/heartbeat", { ...machineInfo(this.version), status });
+      this.state = { ok: true, lastOk: Date.now(), error: null, revoked: false };
+    } catch (e) {
+      if (!this.state.revoked) this.state = { ...this.state, ok: false, error: (e as Error).message };
+    }
+  }
+}

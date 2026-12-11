@@ -21,6 +21,7 @@ import { projectFacts } from "./publishCheck.js";
 import { agentLabel } from "./explain.js";
 import { CHECK_TIME_LIMIT_MS } from "./limits.js";
 import { RotatingFile } from "./daemon/rotatingFile.js";
+import { enroll, fleetPath, machineKeyPath, readFleet } from "./fleet.js";
 import { prepareUndo, runUndo } from "./undo.js";
 import { runMcpProxy, wrapMcpConfig } from "./mcpProxy.js";
 import { BAIT_NAME, plantBait, readAdvisorConfig } from "./advisor.js";
@@ -78,6 +79,8 @@ Usage:
   urd unpair [--all]            Remove paired phones (needs sudo)
   urd search WORDS [--csv]      Search the record: deleted, .env, agent:cursor blocked 7d, project:shop-api
                                 --csv writes every match as a spreadsheet: urd search blocked 30d --csv > out.csv
+  urd enroll URL TOKEN          Join this machine to your company's control centre (needs sudo)
+  urd unenroll                  Leave the company (needs sudo)
   urd watch [add WORDS]         Saved searches: get an alert whenever an agent does this (sudo urd watch remove ID)
   urd notify [--test]           Show desktop notifications when an agent needs your approval (the
                                 installer starts this for you); --test also tests your phone
@@ -777,6 +780,12 @@ async function main(argv: string[]): Promise<number> {
     case "watch":
       return watchCommand(args);
 
+    case "enroll":
+      return enrollCommand(args);
+
+    case "unenroll":
+      return unenrollCommand();
+
     // Does nothing: urd doctor times it to measure how long each hook call takes to start.
     case "noop":
       return 0;
@@ -1195,6 +1204,14 @@ async function doctor(args: string[]): Promise<number> {
       approvalWaitSeconds?: number;
       phonePush?: Array<{ id: string; name: string; push: boolean }> | null;
     };
+    const hh = (await request(ep, "GET", "/health", undefined, 2000)).json as { fleet?: { org: string; controlUrl: string; ok: boolean; lastOk: number | null; error: string | null; revoked: boolean } | null };
+    const f = hh.fleet;
+    if (f) {
+      if (f.revoked) bad(`${f.org} removed this machine from its control centre (${f.controlUrl}). Ask an admin, or leave with: sudo urd unenroll`);
+      else if (f.ok) ok(`Joined to ${f.org}; last check-in with ${f.controlUrl} worked`);
+      else if (f.error) bad(`Joined to ${f.org}, but checking in with ${f.controlUrl} failed: ${f.error}`);
+      else ok(`Joined to ${f.org} (${f.controlUrl}); first check-in shortly`);
+    }
     if (st.frozen) warn("All agents are stopped (frozen). Resume with: sudo urd resume");
     if (st.phones?.length) ok(`${st.phones.length} phone(s) paired through ${st.relay}; Urd waits ${st.approvalWaitSeconds ?? 120}s for an answer`);
     for (const p of st.phonePush ?? []) {
@@ -1448,6 +1465,55 @@ async function notifyCommand(args: string[]): Promise<number> {
       await new Promise((r) => setTimeout(r, 5000));
     }
   }
+}
+
+/** Join this machine to a company's control centre: sudo urd enroll URL TOKEN */
+async function enrollCommand(args: string[]): Promise<number> {
+  const [url, token] = args.filter((a) => !a.startsWith("--"));
+  if (!url || !token) {
+    console.error("Usage: sudo urd enroll <control centre address> <token>. Get the whole command from your company's control centre, under Add a machine.");
+    return 1;
+  }
+  const dir = urdHome();
+  // Joining a company changes who manages this machine's Urd: only root, never an agent.
+  try {
+    fs.accessSync(dir, fs.constants.W_OK);
+  } catch {
+    console.error("Joining a company needs sudo, so an agent running as you can't do it. Run: sudo urd enroll …");
+    return 1;
+  }
+  const already = readFleet(dir);
+  if (already) {
+    console.error(`This machine is already joined to ${already.org.name} (${already.controlUrl}). To move it, first run: sudo urd unenroll`);
+    return 1;
+  }
+  try {
+    const cfg = await enroll(dir, url, token, VERSION);
+    handOver(dir, [fleetPath(dir), machineKeyPath(dir)]);
+    console.log(`Joined ${cfg.org.name}. This machine will check in with ${cfg.controlUrl} every ${cfg.heartbeatSeconds} seconds.`);
+    console.log("Restart Urd to start: sudo launchctl kickstart -k system/dev.urd.daemon   (Linux: sudo systemctl restart urd)");
+    return 0;
+  } catch (e) {
+    console.error(`Couldn't join: ${(e as Error).message}`);
+    return 1;
+  }
+}
+
+/** Leave the company: this machine stops checking in. Its record stays here. */
+async function unenrollCommand(): Promise<number> {
+  const dir = urdHome();
+  const cfg = readFleet(dir);
+  if (!cfg) return console.log("This machine isn't joined to a company."), 0;
+  try {
+    fs.accessSync(dir, fs.constants.W_OK);
+  } catch {
+    console.error("Leaving a company needs sudo. Run: sudo urd unenroll");
+    return 1;
+  }
+  fs.rmSync(fleetPath(dir), { force: true });
+  fs.rmSync(machineKeyPath(dir), { force: true });
+  console.log(`Left ${cfg.org.name}. Restart Urd for it to stop checking in. The company's control centre will show the machine as quiet; an admin can remove it there.`);
+  return 0;
 }
 
 /** Saved searches that alert you: urd watch add .env project:shop-api */
