@@ -54,7 +54,7 @@ export function sendsOut(call: ToolCall): string | null {
 }
 
 /** Rules that mean the agent has seen a secret. */
-const SECRET_RULES = new Set(["secret-access", "bait-touched", "publish-secrets", "secret-dump", "keychain-read"]);
+const SECRET_RULES = new Set(["secret-access", "bait-touched", "publish-secrets", "secret-dump", "keychain-read", "cloud-secret-read"]);
 
 /** What secret this call reads, in a few words, or null. */
 export function readsSecret(call: ToolCall, verdict: Verdict): string | null {
@@ -63,7 +63,7 @@ export function readsSecret(call: ToolCall, verdict: Verdict): string | null {
   const input = call.tool_input ?? {};
   const file = [input.file_path, input.path, input.notebook_path].find((v) => typeof v === "string") as string | undefined;
   if (file) return path.basename(file);
-  return m.ruleId === "keychain-read" ? "passwords from the keychain" : m.ruleId === "secret-dump" ? "every environment variable" : "a secrets file";
+  return m.ruleId === "keychain-read" ? "passwords from the keychain" : m.ruleId === "secret-dump" ? "every environment variable" : m.ruleId === "cloud-secret-read" ? "a secret from a cloud secret store" : "a secrets file";
 }
 
 /** How long a session stays marked after reading a secret. */

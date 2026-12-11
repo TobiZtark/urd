@@ -110,6 +110,11 @@ detectors:
   app-escape: high                 # making Terminal or another app run commands, where Urd can't check them
   outside-project-write: medium    # writing files outside the current project
   urd-undo: high                   # an agent running "urd undo" itself
+  cloud-delete: high               # deleting cloud resources: aws … delete-*, gcloud … delete, az … delete, kubectl delete, terraform destroy
+  cloud-secret-read: high          # reading a cloud secret store: secretsmanager, gcloud secrets, az keyvault, kubectl get secret -o yaml
+  cloud-access-change: high        # changing cloud access: IAM roles and policies, access keys, bucket policies, role bindings
+  infra-apply: medium              # terraform apply, pulumi up: shows its plan and asks before changing anything
+  infra-apply-unattended: high     # terraform apply -auto-approve, pulumi up --yes: changes infrastructure with no plan shown
 
 # Snapshots let you undo what an agent did with: urd undo <entry number>
 snapshots:

@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { CLOUD_PROGRAMS, detectCloud } from "./cloud.js";
 import path from "node:path";
 import { analyzeShell, programName, scriptRun, type ShellAnalysis, type SimpleCommand } from "./shell.js";
 import { matchesAny, resolveFrom } from "./paths.js";
@@ -627,6 +628,8 @@ function detectCommand(cmd: SimpleCommand, ctx: DetectorContext, add: (d: string
       if (cmd.viaXargs) add("unresolved-argument", `${prog} gets its file names from the previous command (xargs), so Urd can't tell which files are used`);
     }
   }
+
+  if (CLOUD_PROGRAMS.has(prog)) for (const f of detectCloud(prog, args)) add(f.detector, f.detail);
 
   switch (prog) {
     case "rm":

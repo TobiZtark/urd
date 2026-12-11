@@ -136,6 +136,16 @@ function sentence(ruleId: string, reason: string, call: ToolCall): string {
       return "Run a command Urd can't fully read";
     case "keychain-read":
       return "Read passwords from your keychain";
+    case "cloud-delete":
+      return `Delete cloud resources (${reason.split(/ (?:deletes|destroys|removes|moves|stops|changes)\b/)[0]})`;
+    case "cloud-secret-read":
+      return "Read a secret from a cloud secret store";
+    case "cloud-access-change":
+      return "Change who can get into your cloud account";
+    case "infra-apply":
+      return "Change real infrastructure (after showing its plan)";
+    case "infra-apply-unattended":
+      return "Change real infrastructure without showing the plan first";
     case "secret-dump":
       return "List every environment variable, which can include your keys";
     case "after-secret-outbound":

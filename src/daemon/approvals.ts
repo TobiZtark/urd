@@ -42,6 +42,7 @@ export const oneAtATime = (verdict: Verdict): boolean =>
 export const NO_STANDING = new Set([
   "secret-access", "keychain-read", "secret-dump", "after-secret-outbound", "network-upload", "package-publish",
   "publish-unchecked", "publish-secrets", "suspicious-code", "startup-file-write", "pipe-to-shell", "agent-config-write",
+  "cloud-secret-read", "cloud-access-change",
 ]);
 export const noStanding = (verdict: Verdict): boolean => oneAtATime(verdict) || verdict.matches.some((m) => NO_STANDING.has(m.ruleId));
 
