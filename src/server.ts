@@ -26,7 +26,7 @@ import { Notices } from "./daemon/notices.js";
 import { parseQuery } from "./search.js";
 import { Watches } from "./daemon/watches.js";
 import { FleetLink, policyKeyFor, readFleet } from "./fleet.js";
-import { CompanyPolicyStore } from "./companyPolicy.js";
+import { CompanyPolicyStore, verifyApprovalAnswer } from "./companyPolicy.js";
 import { LeftoverWatch } from "./daemon/leftovers.js";
 import { readsSecret, sendsOut, SessionTaint } from "./sessionRisk.js";
 import { whoIsCalling, type Caller } from "./daemon/caller.js";
@@ -37,7 +37,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.17.0";
+export const VERSION = "0.18.0";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -752,8 +752,11 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     }
     glanceSoon();
 
+    // The company says its approvers answer this, not the person here: local approvals don't count.
+    const viaCompany = verdict.decision === "ask" && !!fleet && !fleet.state.revoked && !!company?.needsApprover(verdict);
+
     // You approved this kind of action for a while from your phone: it's approved, and recorded as such.
-    const standing = verdict.decision === "ask" ? approvals.allowanceFor(verdict, agent, call.cwd ?? null) : undefined;
+    const standing = verdict.decision === "ask" && !viaCompany ? approvals.allowanceFor(verdict, agent, call.cwd ?? null) : undefined;
     if (standing) {
       decidedBy = "standing";
       const g = ledger.appendEvent({
@@ -770,7 +773,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       noteDecision({ seq: entry.seq, at: Date.now(), explain: explainCall(call, verdict), outcome: "approved (always allowed here)", agent, project: projectOf(call.cwd) });
       response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: `Approved by your standing approval on your phone (always allowed here)` } };
     }
-    const grant = !standing && verdict.decision === "ask" ? approvals.grantFor(verdict, agent, call.cwd ?? null) : undefined;
+    const grant = !standing && !viaCompany && verdict.decision === "ask" ? approvals.grantFor(verdict, agent, call.cwd ?? null) : undefined;
     if (grant) {
       decidedBy = "time-limited";
       const until = new Date(grant.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -789,8 +792,86 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: `Approved by your time-limited approval on your phone (Urd #${grant.of}, until ${until})` } };
     }
 
+    if (viaCompany && fleet && company?.current) {
+      decidedBy = "company";
+      const org = fleet.cfg.org.name;
+      const left = deadlineMs - (Date.now() - started) - 3000;
+      const waitMs = Math.min(left, company.current.approvals.waitMinutes * 60_000);
+      const explain = explainCall(call, verdict);
+      if (waitMs >= 5000) notices.add({ kind: "approval", where: "company", seq: entry.seq, agent, project: projectOf(call.cwd), text: explain });
+      const asked =
+        waitMs < 5000
+          ? { problem: "too-short" as const }
+          : await fleet.askApprovers(
+              {
+                seq: entry.seq,
+                tool: call.tool_name,
+                tier: verdict.tier,
+                what: redactSecrets(describeCall(call)),
+                summary: redactSecrets(verdict.summary),
+                explain,
+                agent,
+                project: projectOf(call.cwd),
+                cwd: call.cwd ?? null,
+                rules: verdict.matches.filter((m) => m.tier !== "low").map((m) => m.ruleId),
+                waitMs,
+              },
+              Date.now() + waitMs,
+              opts.signal,
+            );
+      let answer: { answer: "allow" | "deny"; by: string; note: string } | null = null;
+      let why = "";
+      if ("doc" in asked) {
+        try {
+          const key = policyKeyFor(dataDir, fleet.cfg);
+          if (!key) throw new Error("this machine doesn't have the company's key");
+          answer = verifyApprovalAnswer(asked.doc, asked.sig, key, { org: fleet.cfg.org.id, machine: fleet.cfg.machineId, seq: entry.seq, request: asked.request });
+        } catch (e) {
+          why = `the answer didn't check out (${(e as Error).message})`;
+          log(`#${entry.seq} approval from ${org}: ${why}`);
+        }
+      } else {
+        problem = asked.problem;
+        why =
+          asked.problem === "timeout" ? `no approver at ${org} answered in time`
+          : asked.problem === "too-short" ? "the hook's time limit is too short to wait for an approver"
+          : asked.problem === "abandoned" ? "the agent stopped waiting"
+          : `${org}'s control centre couldn't be reached${"detail" in asked && asked.detail ? ` (${asked.detail})` : ""}`;
+      }
+      // Stopped while waiting: no, whatever the answer.
+      const final = state.frozen ? "deny" : (answer?.answer ?? "deny");
+      const ev = ledger.appendEvent({
+        agent: "user",
+        tool: "Approval",
+        input: { of: entry.seq, answer: final, by: answer?.by ?? null, company: fleet.cfg.org.id, ...(answer?.note ? { note: answer.note } : {}), waitedMs: Date.now() - started },
+        tier: !answer && asked && "problem" in asked && asked.problem === "abandoned" ? "high" : "low",
+        decision: "recorded",
+        summary: answer
+          ? `#${entry.seq} ${final === "allow" ? "approved" : "denied"} by ${answer.by}, an approver at ${org}${answer.note ? `: ${answer.note}` : ""}`
+          : `#${entry.seq} denied: ${why}`,
+        session_id: call.session_id ?? null,
+        cwd: call.cwd ?? null,
+      });
+      log(`#${ev.seq} ${ev.summary}`);
+      noteDecision({ seq: entry.seq, at: Date.now(), explain, outcome: answer ? (final === "allow" ? `approved by ${answer.by}` : `denied by ${answer.by}`) : `denied (${why})`, agent, project: projectOf(call.cwd) });
+      if (final === "allow") {
+        response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: `Approved by ${answer!.by} at ${org} (Urd #${entry.seq})${answer!.note ? `: ${answer!.note}` : ""}` } };
+      } else {
+        allowedToRun = false;
+        response = {
+          hookSpecificOutput: {
+            hookEventName: "PreToolUse",
+            permissionDecision: "deny",
+            permissionDecisionReason: answer
+              ? `Denied by ${answer.by} at ${org} (Urd #${entry.seq})${answer.note ? `: ${answer.note}` : ""}. Don't try another way; tell the user.`
+              : `Denied by Urd (${verdict.tier} risk, ${why}): ${verdict.summary}. ${org} needs one of its approvers to say yes to this. Don't try another way; tell the user, who can ask an approver and try again.`,
+          },
+        };
+      }
+    }
+
     // You're away and a phone is paired: ask the phone instead of the terminal.
-    if (!grant && !standing && verdict.decision === "ask" && (isAway() || opts.phoneEvenIfHere) && (await link.refresh())) {
+    if (!viaCompany && !grant && !standing && verdict.decision === "ask" && (isAway() || opts.phoneEvenIfHere) && (await link.refresh())) {
       const left = deadlineMs - (Date.now() - started) - 3000;
       const cancel = new AbortController();
       waitingNow.set(entry.seq, { seq: entry.seq, explain: explainCall(call, verdict), agent, project: projectOf(call.cwd), tier: verdict.tier, expires: Date.now() + Math.min(left, link.approvalWaitMs()), session: call.session_id, cwd: call.cwd ?? null, cancel });

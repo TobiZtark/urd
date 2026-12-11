@@ -157,6 +157,42 @@ export class FleetLink {
     return { doc: j.doc, sig: j.sig };
   }
 
+  /**
+   * Ask the company's approvers, and wait for an answer until `untilMs`. Returns the signed answer,
+   * or why there isn't one. The fingerprint is of the exact request sent, which the answer must name.
+   */
+  async askApprovers(
+    request: Record<string, unknown>,
+    untilMs: number,
+    signal?: AbortSignal,
+  ): Promise<{ doc: string; sig: string; request: string } | { problem: "timeout" | "unreachable" | "abandoned"; detail?: string }> {
+    const sent = JSON.stringify(request);
+    const fingerprint = crypto.createHash("sha256").update(sent).digest("hex");
+    let id: string;
+    try {
+      const j = await this.post("/api/v1/approvals", request);
+      if (typeof j.id !== "string") throw new Error("no request id");
+      id = j.id;
+    } catch (e) {
+      return { problem: "unreachable", detail: (e as Error).message };
+    }
+    let failures = 0;
+    while (Date.now() < untilMs) {
+      if (signal?.aborted) return { problem: "abandoned" };
+      try {
+        const j = await this.post("/api/v1/approvals/answer", { id, waitMs: Math.min(10_000, Math.max(0, untilMs - Date.now() - 500)) });
+        failures = 0;
+        if (typeof j.doc === "string" && typeof j.sig === "string") return { doc: j.doc, sig: j.sig, request: fingerprint };
+        if (j.status === "expired") return { problem: "timeout" };
+      } catch (e) {
+        // A blip shouldn't lose an answer that's coming; three in a row means the control centre is down.
+        if (++failures >= 3) return { problem: "unreachable", detail: (e as Error).message };
+        await new Promise((r) => setTimeout(r, 1000));
+      }
+    }
+    return { problem: "timeout" };
+  }
+
   private syncing = false;
 
   /**

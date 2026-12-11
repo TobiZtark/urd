@@ -1204,7 +1204,7 @@ async function doctor(args: string[]): Promise<number> {
       approvalWaitSeconds?: number;
       phonePush?: Array<{ id: string; name: string; push: boolean }> | null;
     };
-    const hh = (await request(ep, "GET", "/health", undefined, 2000)).json as { fleet?: { org: string; controlUrl: string; ok: boolean; lastOk: number | null; error: string | null; revoked: boolean; recordAcked: number | null; recordSeq: number; recordError: string | null; companyPolicy?: { version: number; latest: number; error: string | null; publishedBy?: string; publishedAt?: string } | null } | null };
+    const hh = (await request(ep, "GET", "/health", undefined, 2000)).json as { fleet?: { org: string; controlUrl: string; ok: boolean; lastOk: number | null; error: string | null; revoked: boolean; recordAcked: number | null; recordSeq: number; recordError: string | null; companyPolicy?: { version: number; latest: number; error: string | null; approvals?: string; publishedBy?: string; publishedAt?: string } | null } | null };
     const f = hh.fleet;
     if (f) {
       if (f.revoked) bad(`${f.org} removed this machine from its control centre (${f.controlUrl}). Ask an admin, or leave with: sudo urd unenroll`);
@@ -1217,6 +1217,7 @@ async function doctor(args: string[]): Promise<number> {
       const cp = f.companyPolicy;
       if (cp?.error) bad(`${f.org}'s company policy: ${cp.error}${cp.version ? ` (still applying v${cp.version})` : ""}`);
       else if (cp?.version) ok(`${f.org}'s company policy v${cp.version} applied${cp.publishedBy ? `, published by ${cp.publishedBy}` : ""}; your own policy can add to it, not loosen it`);
+      if (cp?.approvals === "approvers") ok(`Actions that need a yes go to ${f.org}'s approvers in its control centre, not to you or your phone`);
     }
     if (st.frozen) warn("All agents are stopped (frozen). Resume with: sudo urd resume");
     if (st.phones?.length) ok(`${st.phones.length} phone(s) paired through ${st.relay}; Urd waits ${st.approvalWaitSeconds ?? 120}s for an answer`);
@@ -1451,7 +1452,7 @@ async function notifyCommand(args: string[]): Promise<number> {
         after = Math.max(after, n.id);
         const who = n.agent ? `${agentLabel(n.agent)}${n.project ? ` in ${n.project}` : ""}` : "";
         if (n.kind === "approval") {
-          desktopNotify(n.where === "phone" ? "Urd: approve on your phone" : "Urd: an agent needs your approval", who, n.text);
+          desktopNotify(n.where === "phone" ? "Urd: approve on your phone" : n.where === "company" ? "Urd: waiting for your company's approvers" : "Urd: an agent needs your approval", who, n.text);
         } else if (n.kind === "alert") {
           desktopNotify("Urd alert", who, n.text);
         } else if (n.kind === "test") {

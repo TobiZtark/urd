@@ -113,3 +113,29 @@ test("an agent can't write the company policy or its key", () => {
     assert.equal(v.decision, "deny", file);
   }
 });
+
+test("a company can send approvals to its approvers, for every check or only some", async () => {
+  const { verifyApprovalAnswer } = await import("../src/companyPolicy.js");
+  const store = new CompanyPolicyStore(fs.mkdtempSync(path.join(tmp, "s-")), org, () => keyPem, () => {});
+  const ask = (rule: string) => ({ tier: "high", decision: "ask", matches: [{ ruleId: rule, tier: "high", reason: "x" }], summary: "x" }) as any;
+  assert.equal(store.needsApprover(ask("package-publish")), false, "no company policy: the person answers");
+  const all = docFor(1, "version: 1\napprovals:\n  by: approvers\n");
+  store.apply(all, sign(all));
+  assert.equal(store.needsApprover(ask("git-force-push")), true);
+  assert.equal(store.needsApprover({ ...ask("x"), decision: "deny" }), false, "a block stays a block");
+  const some = docFor(2, "version: 1\napprovals:\n  by: approvers\n  checks: [package-publish]\n");
+  store.apply(some, sign(some));
+  assert.equal(store.needsApprover(ask("package-publish")), true);
+  assert.equal(store.needsApprover(ask("git-force-push")), false);
+  assert.equal(store.status().approvals, "approvers");
+  const bad = docFor(3, "version: 1\napprovals:\n  by: managers\n");
+  assert.throws(() => verifyCompanyPolicy(bad, sign(bad), keyPem, org, 1), /by should be person or approvers/);
+
+  // An approver's answer only counts for the machine, entry and exact request it names.
+  const expect = { org: org.id, machine: "mch_1", seq: 9, request: "f".repeat(64) };
+  const answer = JSON.stringify({ kind: "urd-approval", ...expect, answer: "allow", by: "vic@acme.test", note: "ok" });
+  assert.equal(verifyApprovalAnswer(answer, sign(answer), keyPem, expect).by, "vic@acme.test");
+  assert.throws(() => verifyApprovalAnswer(answer, sign(answer), keyPem, { ...expect, seq: 10 }), /different request/);
+  assert.throws(() => verifyApprovalAnswer(answer, sign(answer), keyPem, { ...expect, request: "0".repeat(64) }), /different request/);
+  assert.throws(() => verifyApprovalAnswer(answer, sign(answer, crypto.generateKeyPairSync("ed25519").privateKey), keyPem, expect), /signature doesn't match/);
+});

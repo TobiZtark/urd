@@ -13,8 +13,33 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { writeJsonAtomic } from "./daemon/jsonFile.js";
+import { parse as parseYaml } from "yaml";
 import { parsePolicy, type Policy } from "./policy.js";
-import { tierRank, type Tier } from "./types.js";
+import { tierRank, type Tier, type Verdict } from "./types.js";
+
+/**
+ * Who answers when an action needs a yes. "person": whoever runs the agent, as without a company.
+ * "approvers": the company's approvers in the control centre, and nobody on this machine, so a
+ * person can't approve their own agent's risky actions. `checks` narrows it to some of Urd's checks.
+ */
+export interface CompanyApprovals {
+  by: "person" | "approvers";
+  checks: string[] | null;
+  waitMinutes: number;
+}
+
+function readApprovals(yaml: string): CompanyApprovals {
+  const d = (parseYaml(yaml) ?? {}) as Record<string, unknown>;
+  const a = (d.approvals ?? {}) as Record<string, unknown>;
+  if (typeof a !== "object" || Array.isArray(a)) throw new Error("approvals should be a set of settings");
+  const by = a.by ?? "person";
+  if (by !== "person" && by !== "approvers") throw new Error("approvals: by should be person or approvers");
+  const checks = a.checks === undefined || a.checks === null ? null : a.checks;
+  if (checks !== null && (!Array.isArray(checks) || !checks.every((c) => typeof c === "string"))) throw new Error("approvals: checks should be a list of check names");
+  const wait = a.waitMinutes ?? 5;
+  if (typeof wait !== "number" || !(wait >= 1 && wait <= 30)) throw new Error("approvals: waitMinutes should be between 1 and 30");
+  return { by, checks: checks as string[] | null, waitMinutes: wait };
+}
 
 export interface CompanyPolicy {
   org: { id: string; name: string };
@@ -23,6 +48,7 @@ export interface CompanyPolicy {
   publishedAt: string;
   publishedBy: string;
   policy: Policy;
+  approvals: CompanyApprovals;
 }
 
 export const companyPolicyPath = (dir: string) => path.join(dir, "company-policy.json");
@@ -46,7 +72,8 @@ export function verifyCompanyPolicy(doc: string, sig: string, keyPem: string, or
   if (d.version < notBelow) throw new Error(`it's version ${d.version}, older than version ${notBelow} already applied`);
   if (typeof d.yaml !== "string") throw new Error("it has no policy in it");
   const policy = parsePolicy(d.yaml, `${org.name}'s company policy v${d.version}`);
-  return { org, version: d.version, yaml: d.yaml, publishedAt: String(d.publishedAt ?? ""), publishedBy: String(d.publishedBy ?? ""), policy };
+  const approvals = readApprovals(d.yaml);
+  return { org, version: d.version, yaml: d.yaml, publishedAt: String(d.publishedAt ?? ""), publishedBy: String(d.publishedBy ?? ""), policy, approvals };
 }
 
 const stricter = (a: Tier | undefined, b: Tier | undefined): Tier | undefined => (!a ? b : !b ? a : tierRank(b) > tierRank(a) ? b : a);
@@ -145,8 +172,34 @@ export class CompanyPolicyStore {
     return this.merged.result;
   }
 
-  /** For check-ins and urd doctor. */
-  status(): { version: number; latest: number; error: string | null } {
-    return { version: this.current?.version ?? 0, latest: this.latest, error: this.error };
+  /** Whether this action needs one of the company's approvers, rather than the person at this machine. */
+  needsApprover(verdict: Verdict): boolean {
+    const a = this.current?.approvals;
+    if (!a || a.by !== "approvers" || verdict.decision !== "ask") return false;
+    if (!a.checks) return true;
+    return verdict.matches.some((m) => m.tier !== "low" && a.checks!.includes(m.ruleId));
   }
+
+  /** For check-ins and urd doctor. */
+  status(): { version: number; latest: number; error: string | null; approvals?: "person" | "approvers" } {
+    return { version: this.current?.version ?? 0, latest: this.latest, error: this.error, ...(this.current ? { approvals: this.current.approvals.by } : {}) };
+  }
+}
+
+/**
+ * An approver's answer, signed by the control centre with the company's policy key. It names this
+ * machine, the record entry, and a fingerprint of exactly what was asked, so it can't be reused
+ * for another action or another machine.
+ */
+export function verifyApprovalAnswer(
+  doc: string,
+  sig: string,
+  keyPem: string,
+  expect: { org: string; machine: string; seq: number; request: string },
+): { answer: "allow" | "deny"; by: string; note: string } {
+  if (!crypto.verify(null, Buffer.from(doc), crypto.createPublicKey(keyPem), Buffer.from(sig, "base64"))) throw new Error("the answer's signature doesn't match the company's key");
+  const d = JSON.parse(doc) as Record<string, unknown>;
+  if (d.kind !== "urd-approval" || d.org !== expect.org || d.machine !== expect.machine || d.seq !== expect.seq || d.request !== expect.request) throw new Error("the answer is for a different request");
+  if (d.answer !== "allow" && d.answer !== "deny") throw new Error("the answer is neither yes nor no");
+  return { answer: d.answer, by: String(d.by ?? "an approver"), note: String(d.note ?? "").slice(0, 300) };
 }

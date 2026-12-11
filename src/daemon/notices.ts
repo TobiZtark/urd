@@ -7,8 +7,8 @@ export interface Notice {
   id: number;
   at: number;
   kind: "approval" | "alert" | "test";
-  /** For approvals: the agent asks you on screen ("agent"), or Urd asked your phone ("phone"). */
-  where?: "agent" | "phone";
+  /** For approvals: the agent asks you on screen ("agent"), Urd asked your phone ("phone"), or the company's approvers ("company"). */
+  where?: "agent" | "phone" | "company";
   seq?: number;
   agent: string;
   project: string;
