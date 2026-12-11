@@ -20,7 +20,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const PAGE = path.resolve(here, "..", "..", "dashboard", "index.html");
 
 /** Daemon questions the page may ask. Nothing else is relayed. */
-const READ_ONLY = new Set(["/log", "/status", "/verify", "/entry", "/snapshots", "/health", "/pending", "/summary", "/sessions", "/page"]);
+const READ_ONLY = new Set(["/log", "/status", "/verify", "/entry", "/snapshots", "/health", "/pending", "/summary", "/sessions", "/page", "/watches", "/export"]);
 
 export interface RunningDashboard {
   url: string;
@@ -80,8 +80,10 @@ export function startDashboard(ep: Endpoint, port = 0): Promise<RunningDashboard
       // The few changes this page may make, only from this page (checked by origin):
       // stop all agents, end a time-limited approval, and undo (which is recorded and can itself be undone).
       if (req.method === "POST" && rest.startsWith("/api/")) {
+        // Browsers always send Origin with a POST; a request without one didn't come from this page.
         const origin = req.headers.origin;
-        if (origin && origin !== `http://127.0.0.1:${(server.address() as { port: number }).port}`) return send(403, { error: "wrong origin" });
+        if (origin !== `http://127.0.0.1:${(server.address() as { port: number }).port}`) return send(403, { error: "wrong origin" });
+        if (req.headers["sec-fetch-site"] && req.headers["sec-fetch-site"] !== "same-origin") return send(403, { error: "wrong origin" });
         if (rest === "/api/freeze") {
           const r = await request(ep, "POST", "/freeze", "{}", 10_000);
           return send(r.status, r.json as object);
@@ -105,7 +107,7 @@ export function startDashboard(ep: Endpoint, port = 0): Promise<RunningDashboard
           if (!ref.agent) return send(400, { error: "which session?" });
           return send(200, await rollbackSession(ep, { agent: ref.agent, session: ref.session ?? null, cwd: ref.cwd ?? null }));
         }
-        for (const [path_, daemonPath] of [["/api/stop", "/stop"], ["/api/deny-all", "/deny-all"], ["/api/allowances/remove", "/allowances/remove"]] as const) {
+        for (const [path_, daemonPath] of [["/api/stop", "/stop"], ["/api/deny-all", "/deny-all"], ["/api/allowances/remove", "/allowances/remove"], ["/api/watches/add", "/watches/add"]] as const) {
           if (rest !== path_) continue;
           const body = await new Promise<string>((resolve) => {
             let b = "";

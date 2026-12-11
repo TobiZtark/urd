@@ -575,3 +575,44 @@ test("the relay tells the phone when Urd stops and doesn't come back, and shows 
     await relay.close();
   }
 });
+
+test("the phone can search the record on the computer, and only that phone gets the answer", async () => {
+  await request(ep, "POST", "/hook/claude-code", JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { file_path: path.join(home, "proj", "notes.txt") }, cwd: path.join(home, "proj"), session_id: "s" }));
+  await nextMessages(phone); // skip what's already there
+  const requestId = crypto.randomUUID();
+  await sealedReply(phone, "query", { type: "search", q: "notes.txt", requestId });
+  let result: Record<string, any> | undefined;
+  for (let i = 0; i < 60 && !result; i++) {
+    result = (await nextMessages(phone)).find((m) => m.type === "result" && m.requestId === requestId);
+    if (!result) await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.ok(result, "an answer came back");
+  assert.ok(result!.entries.length >= 1);
+  assert.match(result!.entries[0].what, /notes\.txt/);
+  assert.equal(result!.kind, "result");
+});
+
+test("a saved search added from the phone alerts the phone; removing it from the phone switches it off", async () => {
+  await sealedReply(phone, "command", { type: "watch-add", query: "wingding.cfg" });
+  let watches: Array<{ id: string }> = [];
+  for (let i = 0; i < 50 && !watches.length; i++) {
+    watches = ((await request(ep, "GET", "/watches")).json as { watches: Array<{ id: string }> }).watches;
+    if (!watches.length) await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.equal(watches.length, 1);
+  await nextMessages(phone);
+  await request(ep, "POST", "/hook/claude-code", JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { file_path: path.join(home, "proj", "wingding.cfg") }, cwd: path.join(home, "proj"), session_id: "s" }));
+  let alert: Record<string, any> | undefined;
+  for (let i = 0; i < 50 && !alert; i++) {
+    alert = (await nextMessages(phone)).find((m) => m.type === "alert" && m.kind === "watch");
+    if (!alert) await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.ok(alert, "the phone heard about it");
+  assert.match(alert!.text, /wingding/);
+  await sealedReply(phone, "command", { type: "watch-remove", id: watches[0]!.id });
+  for (let i = 0; i < 50 && watches.length; i++) {
+    watches = ((await request(ep, "GET", "/watches")).json as { watches: Array<{ id: string }> }).watches;
+    if (watches.length) await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.equal(watches.length, 0);
+});

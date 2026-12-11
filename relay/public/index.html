@@ -111,6 +111,25 @@
         <div id="decisions" class="list"><p class="muted empty">When an agent needs you, it shows up here.</p></div>
       </section>
 
+      <section class="block" id="sec-search">
+        <h2>Search what agents did</h2>
+        <form id="search-form" class="search" role="search">
+          <input type="search" id="search-q" placeholder="deleted, .env, cursor blocked 7d" enterkeyhint="search" autocomplete="off" aria-label="Search the record on your computer">
+        </form>
+        <p class="muted small" id="search-said"></p>
+        <div id="search-results" class="list"></div>
+        <div class="search-more">
+          <button id="search-older" class="btn text" type="button" hidden>Older results</button>
+          <button id="search-save" class="btn text" type="button" hidden>Alert me when this happens</button>
+        </div>
+      </section>
+
+      <section class="block" id="sec-watches" hidden>
+        <h2>Saved searches</h2>
+        <p class="muted small">You get an alert when an agent does one of these.</p>
+        <div id="watches" class="list"></div>
+      </section>
+
       <section class="block" id="sec-quick" hidden>
         <h2>Quick actions</h2>
         <div class="quick">

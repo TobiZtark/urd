@@ -76,7 +76,9 @@ Usage:
   urd mcp wrap FILE             Put Urd in front of every local server in an MCP config file
   urd pair --relay URL          Pair your phone (needs sudo). Shows a QR code to scan
   urd unpair [--all]            Remove paired phones (needs sudo)
-  urd search WORDS              Search the record: deleted, .env, agent:cursor blocked 7d, project:shop-api
+  urd search WORDS [--csv]      Search the record: deleted, .env, agent:cursor blocked 7d, project:shop-api
+                                --csv writes every match as a spreadsheet: urd search blocked 30d --csv > out.csv
+  urd watch [add WORDS]         Saved searches: get an alert whenever an agent does this (sudo urd watch remove ID)
   urd notify [--test]           Show desktop notifications when an agent needs your approval (the
                                 installer starts this for you); --test also tests your phone
   urd decisions [--slow|--denied|--problems] [--agent ID] [-n N] [--json]
@@ -772,6 +774,9 @@ async function main(argv: string[]): Promise<number> {
     case "search":
       return searchCommand(args);
 
+    case "watch":
+      return watchCommand(args);
+
     // Does nothing: urd doctor times it to measure how long each hook call takes to start.
     case "noop":
       return 0;
@@ -1435,12 +1440,70 @@ async function notifyCommand(args: string[]): Promise<number> {
   }
 }
 
+/** Saved searches that alert you: urd watch add .env project:shop-api */
+async function watchCommand(args: string[]): Promise<number> {
+  const ep = endpointFrom(args);
+  // Words, without --port/--socket and their values, wherever they are.
+  const words = args.filter((a, i) => !a.startsWith("--") && !["--port", "--socket"].includes(args[i - 1] ?? ""));
+  const sub = words[0];
+  const rest = words.slice(1).join(" ").trim();
+  if (sub === "add") {
+    if (!rest) return console.error("What to watch for? For example: urd watch add .env project:shop-api"), 1;
+    const r = await request(ep, "POST", "/watches/add", JSON.stringify({ query: rest }), 5000);
+    const j = r.json as { watch?: { id: string; label: string }; error?: string };
+    if (!j.watch) return console.error(j.error ?? "Couldn't save it."), 1;
+    console.log(`Saved (${j.watch.id}). You'll get an alert on your phone and this computer whenever an agent does this: ${j.watch.label}`);
+    return 0;
+  }
+  if (sub === "remove") {
+    // Switching an alert off loosens things, so it needs root, like resuming agents.
+    let token: string;
+    try {
+      token = fs.readFileSync(controlTokenPath(urdHome()), "utf8").trim();
+    } catch {
+      console.error(`Removing a saved search switches an alert off, so it needs root: sudo urd watch remove ${rest || "ID"}   (or remove it from your phone)`);
+      return 1;
+    }
+    if (!rest) return console.error("Which one? See their IDs with: urd watch"), 1;
+    const r = (await request(ep, "POST", "/watches/remove", JSON.stringify({ id: rest, token }), 5000)).json as { removed?: number; error?: string };
+    if (r.error) return console.error(r.error), 1;
+    console.log(r.removed ? `Removed ${r.removed} saved search(es).` : `No saved search has the ID ${rest}.`);
+    return 0;
+  }
+  const r = (await request(ep, "GET", "/watches", undefined, 5000)).json as { watches: Array<{ id: string; query: string; label: string; created: string }> };
+  if (!r.watches.length) {
+    console.log("No saved searches. Add one to get an alert whenever an agent does something, for example:");
+    console.log("  urd watch add .env project:shop-api");
+    console.log("  urd watch add deleted agent:cursor");
+    return 0;
+  }
+  for (const w of r.watches) console.log(`${w.id}  ${w.label}   (${w.query})`);
+  console.log("\nAdd: urd watch add WORDS   Remove: sudo urd watch remove ID");
+  return 0;
+}
+
 /** Search the record in everyday words: urd search deleted agent:cursor 7d */
 async function searchCommand(args: string[]): Promise<number> {
   const q = args.filter((a, i) => !a.startsWith("--") && !["--port", "--socket", "-n"].includes(args[i - 1] ?? "") && a !== "-n").join(" ").trim();
   if (!q) {
     console.log('Search the record: urd search WORDS   for example:  urd search deleted 7d   urd search agent:cursor blocked .env');
     console.log("Filters: agent:NAME project:FOLDER blocked asked high today yesterday 7d. Everyday words work too: deleted, secrets, root, pushed.");
+    return 0;
+  }
+  if (args.includes("--csv")) {
+    // Every match (up to 10,000), for a spreadsheet: urd search blocked 30d --csv > report.csv
+    const x = (await request(endpointFrom(args), "GET", `/export?${new URLSearchParams({ q, ...(args.includes("--notes") ? { notes: "1" } : {}) })}`, undefined, 60_000)).json as {
+      entries: Array<Record<string, unknown>>;
+      truncated: boolean;
+    };
+    const cols = ["seq", "ts", "agent", "project", "folder", "session", "tool", "what", "explain", "tier", "decision", "rules", "from", "hash"];
+    const cell = (v: unknown) => {
+      const t = v === null || v === undefined ? "" : String(v);
+      const safe = /^[=+\-@\t\r]/.test(t) ? "'" + t : t;
+      return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+    };
+    process.stdout.write([cols.join(","), ...x.entries.map((e) => cols.map((c) => cell(e[c])).join(","))].join("\r\n") + "\r\n");
+    if (x.truncated) console.error("Only the newest 10,000 entries were exported.");
     return 0;
   }
   const n = Math.min(Math.max(Number(flag(args, "-n") ?? 30) || 30, 1), 200);

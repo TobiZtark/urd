@@ -46,6 +46,9 @@ test("the dashboard needs its secret address and this computer's own address", a
   assert.equal((await get(dash.url, { host: "evil.example:80" })).status, 403);
 });
 
+/** What a browser sends with a POST from the dashboard page itself. */
+const fromPage = () => ({ origin: new URL(dash.url).origin });
+
 test("it relays only read-only questions, and stopping agents is the one change it allows", async () => {
   await fetch(`http://127.0.0.1:${daemon.port}/hook/claude-code`, {
     method: "POST",
@@ -56,10 +59,11 @@ test("it relays only read-only questions, and stopping agents is the one change 
   assert.ok(log.entries.length >= 1);
   assert.equal((await get(dash.url + "api/verify")).status, 200);
   assert.equal((await get(dash.url + "api/public-key")).status, 404);
-  assert.equal((await get(dash.url + "api/resume", {}, "POST")).status, 404);
-  assert.equal((await get(dash.url + "api/mode", {}, "POST")).status, 404);
+  assert.equal((await get(dash.url + "api/resume", fromPage(), "POST")).status, 404);
+  assert.equal((await get(dash.url + "api/mode", fromPage(), "POST")).status, 404);
   assert.equal((await get(dash.url + "api/freeze", { origin: "https://evil.example" }, "POST")).status, 403);
-  assert.equal((await get(dash.url + "api/freeze", {}, "POST")).status, 200);
+  assert.equal((await get(dash.url + "api/freeze", {}, "POST")).status, 403, "no Origin: not from the page");
+  assert.equal((await get(dash.url + "api/freeze", fromPage(), "POST")).status, 200);
   const st = JSON.parse((await get(dash.url + "api/status")).body);
   assert.equal(st.frozen, true);
 });
@@ -91,7 +95,7 @@ test("undo from the dashboard: a preview first, then the files go back, and the 
   // Another web page can't trigger it.
   const evil = await fetch(dash.url + "api/undo", { method: "POST", headers: { origin: "https://evil.example", "content-type": "application/json" }, body: JSON.stringify({ seq: write.seq }) });
   assert.equal(evil.status, 403);
-  const r = await fetch(dash.url + "api/undo", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ seq: write.seq }) });
+  const r = await fetch(dash.url + "api/undo", { method: "POST", headers: { ...fromPage(), "content-type": "application/json" }, body: JSON.stringify({ seq: write.seq }) });
   assert.equal(r.status, 200);
   assert.equal(fs.readFileSync(file, "utf8"), "original\n");
   const after = JSON.parse((await get(dash.url + "api/log?n=10")).body) as { entries: Array<{ tool: string; summary: string }> };
@@ -122,13 +126,13 @@ test("rolling back a whole session undoes every change it made, newest first, an
   assert.equal(plan.steps.length, 3);
   assert.deepEqual(plan.files, ["a.txt", "b.txt"]);
   assert.equal(fs.readFileSync(a, "utf8"), "a3\n", "a preview changes nothing");
-  const r = await fetch(dash.url + "api/rollback", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ agent: "claude-code", session: "bad", cwd: dir }) });
+  const r = await fetch(dash.url + "api/rollback", { method: "POST", headers: { ...fromPage(), "content-type": "application/json" }, body: JSON.stringify({ agent: "claude-code", session: "bad", cwd: dir }) });
   const out = await r.json() as { undone: number[] };
   assert.equal(out.undone.length, 3);
   assert.equal(fs.readFileSync(a, "utf8"), "a1\n");
   assert.equal(fs.readFileSync(b, "utf8"), "b1\n");
   assert.equal(fs.readFileSync(c, "utf8"), "c2\n", "the other session's change stays");
   // Stop actions pass through the dashboard; resuming doesn't.
-  assert.equal((await fetch(dash.url + "api/stop", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ scope: "project", cwd: dir }) })).status, 200);
-  assert.equal((await fetch(dash.url + "api/resume", { method: "POST", body: "{}" })).status, 404);
+  assert.equal((await fetch(dash.url + "api/stop", { method: "POST", headers: { ...fromPage(), "content-type": "application/json" }, body: JSON.stringify({ scope: "project", cwd: dir }) })).status, 200);
+  assert.equal((await fetch(dash.url + "api/resume", { method: "POST", headers: fromPage(), body: "{}" })).status, 404);
 });

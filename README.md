@@ -106,6 +106,13 @@ The relay is a small server you deploy yourself: `fly launch` with the included 
 - **Fail-closed drills** run with every release: the daemon killed mid-session (Claude Code, Cursor, Urd's shell and `urd run` all block), the daemon hung (hooks give up inside their own time limit and block), a restart (the record verifies, nothing that was blocked appears as allowed), and the relay gone while you're away (a risky call is denied, not waved through, and ordinary work carries on).
 - **The bypass suite** (`test/bypass.test.ts`) lists over 90 scripted attempts to get around Urd, by kind: taking Urd out of the way, other routes to a blocked command, hiding it in a script, indirect secret reads, sending data out, rewriting history, and things that run later. Alongside them, ordinary work that must go through without a prompt. Every way around Urd that a review finds is added to it.
 
+### v0.13: search on your phone, reports, and saved searches
+
+- **Search from your phone.** The record stays on your computer: the phone sends the search through the relay, encrypted, and only that phone gets the results back. Same everyday words and filters as the dashboard.
+- **Export what a search finds.** Download CSV, or a printable report (save it as PDF from the print window) that says whether the record was intact when the report was made and lists each entry's fingerprint, so it can be checked later. `urd search WORDS --csv > out.csv` does the same from the terminal. Up to 10,000 entries.
+- **Saved searches that alert you.** "Alert me when this happens" on the dashboard or the phone, or `urd watch add .env project:shop-api`: each new call is checked as it's recorded, and a match alerts your phone and this computer (once a minute at most per saved search; the next alert says how many more there were). Removing one switches an alert off, so it needs your phone or `sudo urd watch remove ID`.
+- The dashboard only accepts changes from its own page: a request without the browser's `Origin` header is refused.
+
 ### v0.12: search
 
 - **Search the record in everyday words**, from the box at the top of the dashboard (press `/`) or with `urd search`. Several words at once, matched against commands, files, projects, agents and Urd's own description of each action. Everyday words find what the record calls something else: "deleted" finds `rm` and `unlink`, "secrets" finds `.env` reads, "root" finds `sudo`. Filters can be typed or written as words: `agent:cursor`, `project:shop-api`, `blocked`, `asked`, `high`, `today`, `yesterday`, `7d`. The dashboard says how it read your search, and suggests searches when nothing matches.

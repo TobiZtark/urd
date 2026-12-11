@@ -24,6 +24,7 @@ import { PolicyHolder, timeStats } from "./daemon/policyHolder.js";
 import { UNATTENDED_MODES, who } from "./daemon/rules.js";
 import { Notices } from "./daemon/notices.js";
 import { parseQuery } from "./search.js";
+import { Watches } from "./daemon/watches.js";
 import { whoIsCalling, type Caller } from "./daemon/caller.js";
 import { DecisionLog, type DecidedBy } from "./daemon/decisionLog.js";
 import { Approvals, oneAtATime, type Allowance } from "./daemon/approvals.js";
@@ -32,7 +33,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.12.0";
+export const VERSION = "0.13.0";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -160,6 +161,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   };
 
   const approvals = new Approvals(dataDir, (why) => log(why));
+  const watches = new Watches(dataDir, (why) => log(why));
   const grantList = () => approvals.grantList();
   // --- Advisor: alerts, decoys and the daily digest ---
   const watcher = new AlertWatcher(path.join(dataDir, "known-hosts.json"));
@@ -354,6 +356,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     grants: grantList(),
     stops: state.stops,
     allowances: approvals.allowanceList(),
+    watches: watches.list().map((w) => ({ id: w.id, query: w.query, label: w.label })),
     mutedUntil: alertsMutedUntil > Date.now() ? alertsMutedUntil : null,
     mode: state.mode,
     away: isAway(),
@@ -406,6 +409,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         ledger.appendEvent({ agent: "user", tool: "Mode", input: { muteUntil: alertsMutedUntil }, tier: "low", decision: "recorded", summary: `Alerts muted until ${new Date(alertsMutedUntil).toLocaleTimeString()} from phone "${c.phoneName}" (decoy alerts still come through)` });
         link.notifyStatus(state.frozen, statusExtra());
       }
+      else if (c.type === "watch-add" && c.query) addWatch(c.query, `phone "${c.phoneName}"`);
+      else if (c.type === "watch-remove" && c.id) removeWatch(c.id, `phone "${c.phoneName}"`);
       else if (c.type === "mode" && MODES.includes(c.mode as Mode)) {
         setState({ mode: c.mode as Mode });
         const e = ledger.appendEvent({ agent: "user", tool: "Mode", input: { mode: c.mode, by: c.phoneName }, tier: "low", decision: "recorded", summary: `Mode set to ${c.mode} from phone "${c.phoneName}"` });
@@ -415,6 +420,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       // The phone app opened: tell it the real state.
       else link.notifyStatus(state.frozen, statusExtra());
     },
+    // A search from your phone: the same search as the dashboard's, trimmed to fit one relay message.
+    onQuery: (q) => searchForPhone(q.q ?? "", q.before),
     onPhonesChanged: (added, removed) => {
       for (const p of added) {
         const e = ledger.appendEvent({ agent: "user", tool: "Pairing", input: { phone: p.id, name: p.name, pubkey: p.pubkey }, tier: "medium", decision: "recorded", summary: `Phone "${p.name}" paired; it can now approve and stop agents` });
@@ -503,6 +510,63 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     for (const a of gone) ledger.appendEvent({ agent: who(by), tool: "Approval", input: { allowance: a.id, removed: true }, tier: "low", decision: "recorded", summary: `Standing approval removed by ${by}: ${a.explain}` });
     link.notifyStatus(state.frozen, statusExtra());
   };
+  // --- Saved searches that alert you ---
+  const addWatch = (query: string, by: string): ReturnType<Watches["add"]> => {
+    const w = watches.add(query, by);
+    if ("error" in w) return w;
+    const e = ledger.appendEvent({ agent: who(by), tool: "Mode", input: { watch: w.id, query: w.query }, tier: "low", decision: "recorded", summary: `Saved search added by ${by}: you'll be alerted about ${w.label}` });
+    log(`#${e.seq} ${e.summary}`);
+    link.notifyStatus(state.frozen, statusExtra());
+    return w;
+  };
+  const removeWatch = (id: string, by: string): number => {
+    const gone = watches.remove(id);
+    for (const w of gone) {
+      const e = ledger.appendEvent({ agent: who(by), tool: "Mode", input: { watch: w.id, removed: true }, tier: "low", decision: "recorded", summary: `Saved search removed by ${by}: ${w.label}` });
+      log(`#${e.seq} ${e.summary}`);
+    }
+    if (gone.length) link.notifyStatus(state.frozen, statusExtra());
+    return gone.length;
+  };
+  /** Check a call just recorded against every saved search. Never allowed to get in the way of the call. */
+  const checkWatches = (entry: LedgerEntry, call: ToolCall, verdict: Verdict, agent: string) => {
+    for (const w of watches.list()) {
+      try {
+        if (!ledger.matches(entry.seq, watches.queryOf(w))) continue;
+        const { alert, missed } = watches.shouldAlert(w);
+        if (!alert) continue;
+        const what = explainCall(call, verdict) || redactSecrets(describeCall(call));
+        raise(
+          { kind: "watch", agent, project: projectOf(call.cwd), text: `Saved search "${w.label}": ${agentLabel(agent)} in ${projectOf(call.cwd)}: ${what} (#${entry.seq})${missed ? `, and ${missed} more in the last minute` : ""}` },
+          { cwd: call.cwd ?? null, session: call.session_id ?? null },
+        );
+      } catch (e) {
+        log(`saved search ${w.id}: ${(e as Error).message}`);
+      }
+    }
+  };
+
+  /** Results for one search, small enough for the phone. */
+  const searchForPhone = (q: string, before?: number): Record<string, unknown> => {
+    const query = q.trim();
+    if (!query) return { entries: [], understood: [] };
+    const parsed = parseQuery(query);
+    const rows = ledger.page({ search: parsed, q: query, before, limit: 25 });
+    const out = rows.map((e) => {
+      let input: Record<string, unknown> = {};
+      try {
+        input = JSON.parse(e.input) as Record<string, unknown>;
+      } catch {
+        // shown without detail
+      }
+      const what = String(input.command ?? input.file_path ?? input.notebook_path ?? input.path ?? input.url ?? "");
+      return { seq: e.seq, ts: e.ts, agent: e.agent, project: e.cwd ? path.basename(e.cwd) : null, tool: e.tool, decision: e.decision, tier: e.tier, what: redactSecrets(what).slice(0, 160), explain: (explainEntry(e) ?? "").slice(0, 200) };
+    });
+    // One relay message holds about 32 KB: keep well under it.
+    while (out.length && JSON.stringify(out).length > 20_000) out.pop();
+    return { entries: out, understood: parsed.understood, indexing: !ledger.searchReady(), more: rows.length === 25 };
+  };
+
   let alertsMutedUntil = 0;
 
   const relayHost = (): string => {
@@ -574,6 +638,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     }
     const entry = ledger.append(agent, call, verdict);
     log(`#${entry.seq} ${verdict.decision.toUpperCase()} ${verdict.tier} ${agent} ${call.tool_name}: ${verdict.summary}`);
+    checkWatches(entry, call, verdict, agent);
     let response = claudeCodeResponse(verdict);
     let allowedToRun = verdict.decision !== "deny";
     const where = { cwd: call.cwd ?? null, session: call.session_id ?? null };
@@ -867,6 +932,70 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           }
           case "/verify":
             return send(res, 200, ledger.verify());
+          case "/watches":
+            return send(res, 200, { watches: watches.list() });
+          case "/export": {
+            // Everything a search finds (up to 10,000 entries), with the record's integrity, for a report.
+            const q = (url.searchParams.get("q") || "").trim().slice(0, 300);
+            const parsed = q ? parseQuery(q) : undefined;
+            const limit = Math.min(Math.max(Number(url.searchParams.get("limit") ?? 10_000) || 10_000, 1), 10_000);
+            const filters = {
+              since: url.searchParams.get("since") ?? undefined,
+              agent: url.searchParams.get("agent") || undefined,
+              show: url.searchParams.get("show") || undefined,
+              notes: url.searchParams.get("notes") === "1",
+              search: parsed,
+              q: q || undefined,
+            };
+            const entries: LedgerEntry[] = [];
+            let before: number | undefined;
+            while (entries.length < limit) {
+              const page = ledger.page({ ...filters, before, limit: 200 });
+              entries.push(...page);
+              if (page.length < 200) break;
+              before = page[page.length - 1]!.seq;
+            }
+            const verified = ledger.verify();
+            return send(res, 200, {
+              generated: new Date().toISOString(),
+              query: q,
+              understood: parsed?.understood ?? [],
+              truncated: entries.length >= limit,
+              record: { intact: verified.ok, entries: verified.count, keyId: ledger.keyId(), problem: verified.ok ? null : verified.problems[0] ?? null },
+              entries: entries.slice(0, limit).map((e) => {
+                let input: Record<string, unknown> = {};
+                try {
+                  input = JSON.parse(e.input) as Record<string, unknown>;
+                } catch {
+                  // exported without detail
+                }
+                const caller = input._caller as { check?: string } | null | undefined;
+                return {
+                  seq: e.seq,
+                  ts: e.ts,
+                  agent: e.agent,
+                  project: e.cwd ? path.basename(e.cwd) : null,
+                  folder: e.cwd,
+                  session: e.session_id,
+                  tool: e.tool,
+                  what: String(input.command ?? input.file_path ?? input.notebook_path ?? input.path ?? input.url ?? ""),
+                  explain: explainEntry(e),
+                  tier: e.tier,
+                  decision: e.decision,
+                  rules: (() => {
+                    try {
+                      return (JSON.parse(e.rules) as string[]).join(" ");
+                    } catch {
+                      return "";
+                    }
+                  })(),
+                  summary: e.summary,
+                  from: caller?.check ?? null,
+                  hash: e.hash,
+                };
+              }),
+            });
+          }
           case "/notices": {
             // urd notify waits here for things to show as desktop notifications.
             const after = url.searchParams.get("after");
@@ -903,6 +1032,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
               phones: link.phones().map((p) => ({ id: p.id, name: p.name, paired: p.paired })),
               grants: grantList(),
               allowances: approvals.allowanceList(),
+              watches: watches.list().map((w) => ({ id: w.id, query: w.query, label: w.label })),
               mutedUntil: alertsMutedUntil > Date.now() ? alertsMutedUntil : null,
               unconnected: unconnectedNow,
               asRoot: asRootNow,
@@ -1227,6 +1357,20 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         for (const w of waitingNow.values()) w.cancel.abort();
         return send(res, 200, { denied: n });
       }
+      // Saved searches. Adding one only adds alerts; removing one switches an alarm off, so it needs
+      // the control token (sudo urd watch remove) or your phone.
+      if (req.method === "POST" && url.pathname === "/watches/add") {
+        const b = JSON.parse(await readBody(req)) as { query?: string; token?: string };
+        const by = tokenOk(b.token) ? "the command line" : "the dashboard or command line";
+        const w = addWatch(String(b.query ?? ""), by);
+        return "error" in w ? send(res, 400, w) : send(res, 200, { watch: w });
+      }
+      if (req.method === "POST" && url.pathname === "/watches/remove") {
+        const b = JSON.parse(await readBody(req)) as { id?: string; token?: string };
+        if (!tokenOk(b.token)) return send(res, 403, { error: "Removing a saved search switches an alert off, so it needs your phone or: sudo urd watch remove ID" });
+        return send(res, 200, { removed: removeWatch(String(b.id ?? ""), "the command line (sudo)") });
+      }
+
       // A test notification: on this computer through urd notify, and on every paired phone.
       if (req.method === "POST" && url.pathname === "/notices/test") {
         notices.add({ kind: "test", agent: "", project: "", text: "Notifications from Urd reach this computer." });

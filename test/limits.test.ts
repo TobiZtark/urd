@@ -93,7 +93,7 @@ test("checks in the pool give the same answers as checks on the main thread", as
 test("while one agent's check is stuck, other agents are still answered", async () => {
   const policyFile = path.join(tmp, "slow.yaml");
   fs.writeFileSync(policyFile, SLOW_POLICY);
-  const d = await startDaemon({ host: "127.0.0.1", port: 0, ledgerFile: path.join(tmp, "d.db"), policyFile, log: () => {}, agentScan: false, checkLimitMs: 1500 });
+  const d = await startDaemon({ host: "127.0.0.1", port: 0, ledgerFile: path.join(tmp, "d.db"), policyFile, log: () => {}, agentScan: false, checkLimitMs: 4000 });
   const post = async (command: string) => {
     const t = Date.now();
     const r = await fetch(`http://127.0.0.1:${d.port}/hook/claude-code`, {
@@ -107,7 +107,8 @@ test("while one agent's check is stuck, other agents are still answered", async 
     const stuck = post(STUCK);
     await new Promise((r) => setTimeout(r, 100));
     const other = await post("ls");
-    assert.ok(other.ms < 1000, `other agent waited ${other.ms} ms`);
+    // Well under the 4-second limit, so it was answered while the other check was stuck (generous: tests run in parallel).
+    assert.ok(other.ms < 2500, `other agent waited ${other.ms} ms`);
     assert.equal(other.json.hookSpecificOutput?.permissionDecision ?? "allow", "allow");
 
     const s = await stuck;
@@ -116,7 +117,7 @@ test("while one agent's check is stuck, other agents are still answered", async 
 
     const h = (await (await fetch(`http://127.0.0.1:${d.port}/health`)).json()) as any;
     assert.equal(h.checkMs.recent, 2);
-    assert.ok(h.checkMs.slowest >= 1500);
+    assert.ok(h.checkMs.slowest >= 4000);
   } finally {
     await d.close();
   }

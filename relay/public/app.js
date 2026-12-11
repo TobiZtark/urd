@@ -76,6 +76,8 @@ let key = null;
 const approvals = new Map();
 const answered = new Set();
 let pending = null; // "stopping" | "resuming" while waiting for the computer
+// Search: the record stays on your computer, so the question goes there and the answer comes back.
+const search = { id: null, q: "", rows: [], said: "", more: false, waiting: false };
 let pendingTimer = null;
 let online = false;
 
@@ -162,6 +164,14 @@ function handle(msg) {
     approvals.delete(msg.id);
   } else if (msg.type === "alert") {
     state.alerts = [{ text: msg.text, at: msg.at, kind: msg.kind, agent: msg.agent, cwd: msg.cwd, session: msg.session, host: msg.host }, ...(state.alerts || [])].slice(0, 10);
+  } else if (msg.type === "result") {
+    if (msg.requestId !== search.id) return; // an answer to an older search
+    search.waiting = false;
+    if (msg.error) { search.said = `Your computer couldn't search: ${msg.error}`; return; }
+    search.rows.push(...(msg.entries || []));
+    search.more = !!msg.more;
+    const read = msg.understood && msg.understood.length ? msg.understood.join(" · ") : `“${search.q}”`;
+    search.said = `${search.rows.length ? "" : "Nothing found for "}${read}${msg.indexing ? ". Older entries are still being indexed" : ""}.`;
   } else if (msg.type === "digest") {
     state.digest = { text: msg.text, by: msg.by, at: msg.at };
   } else if (msg.type === "status") {
@@ -287,6 +297,25 @@ function render() {
       return row(risky ? "!" : ok ? "✓" : "✕", risky ? "waits" : ok ? "ok" : "no", plain(d.explain), `${d.outcome.charAt(0).toUpperCase()}${d.outcome.slice(1)}. ${agentName(d.agent)} in ${d.project}, ${ago(d.at).toLowerCase()}.`);
     }));
   }
+
+  // Search results
+  $("search-said").textContent = search.waiting ? "Asking your computer…" : search.said;
+  $("search-results").replaceChildren(...search.rows.map((e) => {
+    const blocked = e.decision === "deny", asked = e.decision === "ask";
+    const r = row(blocked ? "✕" : asked ? "?" : "·", blocked ? "no" : asked ? "waits" : "ok", plain(e.explain || e.what || e.tool),
+      `${agentName(e.agent)}${e.project ? " in " + e.project : ""}, ${ago(Date.parse(e.ts)).toLowerCase()}. ${blocked ? "Blocked" : asked ? "Asked" : "Allowed"}. #${e.seq}`);
+    if (e.what && e.explain) r.querySelector(".line > div").append(el("code", "", e.what));
+    return r;
+  }));
+  $("search-older").hidden = !search.more || search.waiting;
+  const ws = st.watches || [];
+  $("search-save").hidden = !search.q || search.waiting || ws.some((w) => w.query.toLowerCase() === search.q.toLowerCase());
+  $("sec-watches").hidden = !ws.length;
+  $("watches").replaceChildren(...ws.map((w) =>
+    row("•", "ok", w.label, w.query, [button("Remove", "", async () => {
+      if (!(await confirmIdentity())) return;
+      await command({ type: "watch-remove", id: w.id }, "Removed. You won't get alerts for it any more.");
+    })])));
 
   // Quick actions: only what would do something
   $("btn-deny-all").hidden = approvals.size < 1;
@@ -420,6 +449,33 @@ function waitForComputer(kind) {
   }, 20000);
   note(kind === "resuming" ? "Waiting for your computer to confirm…" : "Stopping all agents. Waiting for your computer to confirm…", kind === "stopping");
   render();
+}
+
+async function runSearch(q, before) {
+  q = q.trim();
+  if (!q) return;
+  if (!before) { search.rows = []; search.q = q; }
+  search.id = crypto.randomUUID();
+  search.waiting = true;
+  render();
+  try {
+    await reply("query", { type: "search", q, before, requestId: search.id });
+  } catch (e) {
+    search.waiting = false;
+    search.said = `Couldn't send the search: ${e.message}`;
+    return render();
+  }
+  // Ask the relay often until the answer is in, instead of every 3 seconds.
+  const id = search.id;
+  for (let i = 0; i < 30 && search.waiting && search.id === id; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    await poll();
+  }
+  if (search.waiting && search.id === id) {
+    search.waiting = false;
+    search.said = "Your computer didn't answer. It may be asleep or offline.";
+    render();
+  }
 }
 
 async function freeze() {
@@ -560,6 +616,9 @@ async function boot() {
   $("btn-freeze").onclick = () => freeze().catch((e) => error(e.message));
   $("btn-resume").onclick = () => resume().catch((e) => error(e.message));
   $("btn-notify").onclick = enableNotifications;
+  $("search-form").onsubmit = (e) => { e.preventDefault(); $("search-q").blur(); runSearch($("search-q").value); };
+  $("search-older").onclick = () => { const last = search.rows.at(-1); if (last) runSearch(search.q, last.seq); };
+  $("search-save").onclick = () => command({ type: "watch-add", query: search.q }, "Saved. You'll get an alert when an agent does this.");
   $("btn-deny-all").onclick = () => command({ type: "deny-all" }, "Everything waiting was denied.").catch((e) => error(e.message));
   $("btn-end-grants").onclick = () => command({ type: "revoke", grantId: "all" }, "Ended.").catch((e) => error(e.message));
   $("btn-mute").onclick = () => command({ type: "mute", minutes: 60 }, "Alerts are muted for an hour. A touched decoy still alerts you.").catch((e) => error(e.message));

@@ -69,7 +69,9 @@ export interface ApprovalRequest {
 
 /** A sealed command from a trusted phone, already checked for freshness and replays. */
 export interface PhoneCommand {
-  type: "freeze" | "resume" | "hello" | "revoke" | "mode" | "stop" | "unstop" | "deny-all" | "remove-allowance" | "trust-site" | "mute";
+  type: "freeze" | "resume" | "hello" | "revoke" | "mode" | "stop" | "unstop" | "deny-all" | "remove-allowance" | "trust-site" | "mute" | "watch-add" | "watch-remove";
+  /** For watch-add: the search to save. */
+  query?: string;
   scope?: string;
   agent?: string;
   session?: string;
@@ -150,6 +152,8 @@ export interface PhoneLinkOptions {
   onPhonesChanged?: (added: TrustedPhone[], removed: TrustedPhone[]) => void;
   /** How long to wait for an answer from the phone. */
   approvalTimeoutMs?: number;
+  /** A question from a phone, such as a search of the record. The answer goes back to that phone only. */
+  onQuery?: (q: { type: string; q?: string; before?: number; phoneId: string; phoneName: string }) => Record<string, unknown> | Promise<Record<string, unknown>>;
 }
 
 export class PhoneLink {
@@ -294,6 +298,23 @@ export class PhoneLink {
     return this.opts.approvalTimeoutMs ?? 120_000;
   }
 
+  /** Send to one phone only (an answer to its question). */
+  private async sendTo(phoneId: string, kind: string, obj: Record<string, unknown>, ttl: number): Promise<boolean> {
+    const c = this.config;
+    const key = this.keys.get(phoneId);
+    if (!c || !key) return false;
+    try {
+      const blob = await uc.seal(key, kind, { ...obj, at: Date.now() });
+      await relayFetch(c.relay, c.deviceToken, "POST", "/v1/device/messages", { phoneId, kind, blob, ttl });
+      this.relayAnswered();
+      return true;
+    } catch (e) {
+      this.relayFailed(e);
+      this.opts.log(`could not send to phone ${phoneId}: ${(e as Error).message}`);
+      return false;
+    }
+  }
+
   /** Ask the phone. Resolves with its answer, or "timeout" / "unreachable" / "relay-down". */
   async requestApproval(
     r: ApprovalRequest,
@@ -405,7 +426,25 @@ export class PhoneLink {
       settle(decision, Number.isFinite(minutes) && minutes > 0 ? Math.min(minutes, 60) : undefined, msg.always === true);
       return `answer: ${decision}`;
     }
-    if (m.kind === "command" && ["freeze", "resume", "hello", "revoke", "mode", "stop", "unstop", "deny-all", "remove-allowance", "trust-site", "mute"].includes(String(msg.type))) {
+    // A question, such as a search of the record. Read-only; the answer goes to the phone that asked.
+    if (m.kind === "query" && msg.type === "search" && this.opts.onQuery) {
+      const requestId = typeof msg.requestId === "string" ? msg.requestId.slice(0, 64) : "";
+      let answer: Record<string, unknown>;
+      try {
+        answer = await this.opts.onQuery({
+          type: "search",
+          q: typeof msg.q === "string" ? msg.q.slice(0, 300) : "",
+          before: typeof msg.before === "number" ? msg.before : undefined,
+          phoneId: phone.id,
+          phoneName: phone.name,
+        });
+      } catch (e) {
+        answer = { error: (e as Error).message };
+      }
+      await this.sendTo(phone.id, "result", { type: "result", requestId, ...answer }, 300);
+      return "query: search";
+    }
+    if (m.kind === "command" && ["freeze", "resume", "hello", "revoke", "mode", "stop", "unstop", "deny-all", "remove-allowance", "trust-site", "mute", "watch-add", "watch-remove"].includes(String(msg.type))) {
       const str = (k: string) => (typeof msg[k] === "string" ? (msg[k] as string) : undefined);
       this.opts.onCommand({
         type: msg.type as PhoneCommand["type"],
@@ -420,6 +459,7 @@ export class PhoneLink {
         id: str("id"),
         host: str("host"),
         minutes: typeof msg.minutes === "number" ? msg.minutes : undefined,
+        query: typeof msg.query === "string" ? msg.query.slice(0, 300) : undefined,
       });
       return `command: ${String(msg.type)}`;
     }

@@ -38,7 +38,10 @@
   .searchbox:focus-within kbd { display: none; }
   .status { margin-left: auto; display: flex; flex-direction: column; line-height: 1.25; white-space: nowrap; }
   .status .route { font-size: 13px; }
-  .understood { color: var(--muted); margin: 0 0 12px; font-size: 14px; }
+  .understood { color: var(--muted); margin: 0 0 8px; font-size: 14px; }
+  .search-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+  .search-acts .btn { font-size: 14px; padding: 6px 12px; }
+  .hint { color: var(--muted); font-size: 14px; margin-bottom: 8px; }
   .understood strong { color: var(--ink, inherit); font-weight: 600; }
   .tries { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
   .tries button { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 4px 12px; cursor: pointer; font: inherit; }
@@ -258,6 +261,11 @@
         <label class="check"><input type="checkbox" id="f-notes"> Include Urd's own notes (snapshots, approvals, settings)</label>
         <div id="f-chip"></div>
         <p class="understood" id="understood" hidden></p>
+        <div class="search-acts" id="search-acts">
+          <button class="btn" type="button" id="btn-watch" hidden>Alert me when this happens</button>
+          <button class="btn" type="button" id="btn-csv">Download CSV</button>
+          <button class="btn" type="button" id="btn-report">Printable report</button>
+        </div>
         <table>
           <thead><tr><th>When</th><th>Agent</th><th>What happened</th><th>Result</th></tr></thead>
           <tbody id="rows"></tbody>
@@ -283,6 +291,11 @@
       <section id="allow-sec">
         <h2>Always allowed</h2>
         <div id="allow"></div>
+      </section>
+      <section id="watch-sec" hidden>
+        <h2>Saved searches</h2>
+        <p class="hint">You get an alert when one of these happens. Remove one from your phone, or with <code>sudo urd watch remove ID</code>.</p>
+        <div id="watches"></div>
       </section>
       <section>
         <h2>Quick actions</h2>
@@ -545,6 +558,7 @@ function renderEverything() {
   const q = $("f-text").value.trim();
   u.hidden = !q;
   u.replaceChildren();
+  $("btn-watch").hidden = !q || (status.watches || []).some((w) => w.query.toLowerCase() === q.toLowerCase());
   if (q) {
     u.append("Searching for ", el("strong", "", understood && understood.length ? understood.join(" · ") : `“${q}”`));
     if (indexing) u.append(". Older entries are still being indexed, so some may be missing");
@@ -619,6 +633,9 @@ function renderSide() {
   const grants = (status.grants || []).filter((g) => g.until > now);
   $("grants-sec").hidden = !grants.length;
   $("grants").replaceChildren(listOf(grants, (g) => [g.explain.replace(/\.$/, ""), `${agentName(g.agent)} in ${g.project}, until ${clock(g.until)}`, btn("End", "", async () => { await post("/grants/revoke", { id: g.id }); poll(); })]));
+  const ws = status.watches || [];
+  $("watch-sec").hidden = !ws.length;
+  $("watches").replaceChildren(listOf(ws, (w) => [w.label, `ID ${w.id} · ${w.query}`]));
   const allow = status.allowances || [];
   $("allow-sec").hidden = !allow.length;
   $("allow").replaceChildren(listOf(allow, (a) => [a.explain.replace(/\.$/, ""), `${agentName(a.agent)} in ${a.project}`, btn("Remove", "", async () => { await post("/allowances/remove", { id: a.id }); poll(); })]));
@@ -632,7 +649,8 @@ function listOf(items, row) {
   for (const it of items) {
     const [t, sub, b] = row(it);
     const li = el("li");
-    li.append(el("span", "t", t), sub instanceof Node ? sub : el("small", "", sub), b);
+    li.append(el("span", "t", t), sub instanceof Node ? sub : el("small", "", sub));
+    if (b) li.append(b);
     ul.append(li);
   }
   return ul;
@@ -859,6 +877,84 @@ for (const b of document.querySelectorAll(".tabs button")) b.onclick = () => swi
 for (const id of ["f-agent", "f-show", "f-notes"]) $(id).onchange = reloadPage;
 let typing;
 $("f-text").oninput = () => { $("g-search").value = $("f-text").value; clearTimeout(typing); typing = setTimeout(reloadPage, 300); };
+// --- Saved searches and export ---
+$("btn-watch").onclick = async () => {
+  const q = $("f-text").value.trim();
+  if (!q) return;
+  const r = await post("/watches/add", { query: q }).catch((e) => ({ error: e.message }));
+  if (r.error) return toast(r.error, true);
+  toast(`Saved. You'll get an alert on your phone and here when this happens: ${r.watch.label}`);
+  poll();
+};
+/** The same filters as the page on screen, for everything they match. */
+function exportParams() {
+  const p = new URLSearchParams(pageQuery().split("?")[1]);
+  p.delete("limit"); p.delete("before");
+  return p;
+}
+const csvCell = (v) => {
+  const t = v === null || v === undefined ? "" : String(v);
+  // A leading = + - @ could run as a formula in a spreadsheet: quote it as text.
+  const safe = /^[=+\-@\t\r]/.test(t) ? "'" + t : t;
+  return /[",\n\r]/.test(safe) ? '"' + safe.replace(/"/g, '""') + '"' : safe;
+};
+$("btn-csv").onclick = async () => {
+  try {
+    const x = await api("/export?" + exportParams());
+    const cols = ["seq", "ts", "agent", "project", "folder", "session", "tool", "what", "explain", "tier", "decision", "rules", "from", "hash"];
+    const head = ["Entry", "Time", "Agent", "Project", "Folder", "Session", "Tool", "What", "In plain words", "Risk", "Result", "Rules", "Sent by", "Fingerprint"];
+    const lines = [head.join(","), ...x.entries.map((e) => cols.map((c) => csvCell(c === "agent" ? agentName(e.agent) : e[c])).join(","))];
+    const blob = new Blob([lines.join("\r\n") + "\r\n"], { type: "text/csv" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `urd-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast(`Downloaded ${plural(x.entries.length, "entry", "entries")}${x.truncated ? " (the first 10,000)" : ""}.`);
+  } catch (e) { toast(e.message, true); }
+};
+$("btn-report").onclick = async () => {
+  // Open the window now: browsers block windows opened after waiting for an answer.
+  const w = window.open("", "_blank");
+  if (!w) return toast("Your browser blocked the report window. Allow pop-ups for this page and try again.", true);
+  w.document.title = "Urd report";
+  w.document.body.textContent = "Preparing the report…";
+  try {
+    const x = await api("/export?" + exportParams());
+    const d = w.document;
+    d.head.replaceChildren();
+    const st = d.createElement("style");
+    st.textContent = "body{font:12px/1.45 -apple-system,'Segoe UI',sans-serif;margin:32px;color:#111}table,button{font:inherit}h1{font-size:20px;margin:0 0 4px}p{margin:4px 0}table{border-collapse:collapse;width:100%;margin-top:16px}th,td{border-bottom:1px solid #ddd;padding:6px 8px;text-align:left;vertical-align:top}th{font-size:11px;color:#555}code{font:11px ui-monospace,Menlo,monospace;word-break:break-all}.bad{color:#b42318;font-weight:600}@media print{body{margin:12mm}button{display:none}}";
+    d.head.append(st);
+    const T = (tag, text, cls) => { const n = d.createElement(tag); if (text !== undefined) n.textContent = text; if (cls) n.className = cls; return n; };
+    d.title = "Urd report " + x.generated.slice(0, 10);
+    d.body.replaceChildren();
+    d.body.append(T("h1", "What agents did: Urd's record"));
+    d.body.append(T("p", `Search: ${x.query ? x.understood.length ? x.understood.join(" · ") : x.query : "everything"}${range !== "all" ? ", " + RANGE_WORDS[range] : ""}. ${plural(x.entries.length, "entry", "entries")}${x.truncated ? " (the first 10,000)" : ""}.`));
+    d.body.append(T("p", `Made ${new Date(x.generated).toLocaleString()} from the record on this computer.`));
+    d.body.append(x.record.intact
+      ? T("p", `The record was intact when this report was made: all ${x.record.entries.toLocaleString()} entries in order and unchanged${x.record.keyId ? `, signed with key ${x.record.keyId}` : ""}. Each entry's fingerprint is listed, so it can be checked against the record later.`)
+      : T("p", `Warning: the record has been altered (${x.record.problem}). Entries in this report may not be reliable.`, "bad"));
+    const pb = T("button", "Print or save as PDF"); pb.onclick = () => w.print(); d.body.append(pb);
+    const table = T("table"), hr = T("tr");
+    for (const h of ["#", "When", "Agent", "Project", "What happened", "Result", "Fingerprint"]) hr.append(T("th", h));
+    table.append(T("thead")); table.firstChild.append(hr);
+    const tb = T("tbody");
+    for (const e of x.entries) {
+      const tr = T("tr");
+      const what = T("td", e.explain || e.tool);
+      if (e.what) { what.append(T("br")); what.append(T("code", e.what.length > 300 ? e.what.slice(0, 297) + "…" : e.what)); }
+      if (e.from === "other") what.append(T("div", "Not sent by an agent's hook", "bad"));
+      tr.append(T("td", String(e.seq)), T("td", new Date(e.ts).toLocaleString([], { dateStyle: "short", timeStyle: "short" })), T("td", agentName(e.agent)), T("td", e.project || ""), what,
+        T("td", ({ deny: "Blocked", ask: "Asked", pass: "Allowed", allow: "Allowed", recorded: "Noted" })[e.decision] || e.decision), T("td", null));
+      tr.lastChild.append(T("code", e.hash.slice(0, 16)));
+      tb.append(tr);
+    }
+    table.append(tb);
+    d.body.append(table);
+  } catch (e) { w.document.body.textContent = "Couldn't make the report: " + e.message; }
+};
+
 /** Search from anywhere: show Everything, across all time, filtered by the query. */
 function search(text, now) {
   $("f-text").value = text;

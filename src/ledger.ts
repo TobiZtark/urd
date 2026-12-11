@@ -193,6 +193,11 @@ export class Ledger {
     return list.length < n;
   }
 
+  /** Does this one entry match the search? */
+  matches(seq: number, search: ParsedQuery): boolean {
+    return this.page({ seq, search, limit: 1 }).length > 0;
+  }
+
   /** Whether every entry can be found by search yet. */
   searchReady(): boolean {
     if (!this.searchable) return true;
@@ -397,9 +402,11 @@ export class Ledger {
   }
 
   /** One page of the record, filtered, newest first. `before` is the last page's oldest entry. */
-  page(f: { since?: string; agent?: string; session?: string; cwd?: string; show?: string; q?: string; search?: ParsedQuery; notes?: boolean; tool?: string; before?: number; limit: number }): LedgerEntry[] {
+  page(f: { since?: string; agent?: string; session?: string; cwd?: string; show?: string; q?: string; search?: ParsedQuery; notes?: boolean; tool?: string; before?: number; seq?: number; limit: number }): LedgerEntry[] {
     const where: string[] = ["decision != 'ran'"];
     const args: Array<string | number> = [];
+    // One entry only: does it match? (saved searches, as each call is recorded)
+    if (f.seq !== undefined) where.push("seq = ?"), args.push(f.seq);
     if (f.since) where.push("ts >= ?"), args.push(f.since);
     if (f.before !== undefined) where.push("seq < ?"), args.push(f.before);
     if (f.agent) where.push("agent = ?"), args.push(f.agent);
@@ -423,7 +430,12 @@ export class Ledger {
         where.push("(cwd = ? OR cwd LIKE ? ESCAPE '\\')");
         args.push(sq.project, `%/${sq.project.replace(/[\\%_]/g, (c) => "\\" + c)}`);
       }
-      if (sq.groups.length && this.searchable) {
+      // An entry not indexed yet (older entries still being indexed) is matched as plain text.
+      const indexed = this.searchable && (f.seq === undefined || this.indexedUpTo() >= f.seq);
+      if (sq.groups.length && indexed && f.seq !== undefined) {
+        where.push("EXISTS (SELECT 1 FROM entries_fts WHERE rowid = entries.seq AND entries_fts MATCH ?)");
+        args.push(ftsQuery(sq.groups));
+      } else if (sq.groups.length && indexed) {
         where.push("seq IN (SELECT rowid FROM entries_fts WHERE entries_fts MATCH ?)");
         args.push(ftsQuery(sq.groups));
       } else if (sq.groups.length) {
