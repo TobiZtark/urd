@@ -55,6 +55,12 @@ const STATIC: Record<string, { file: string; type: string }> = {
   "/fonts/atkinson-700.woff2": { file: "fonts/atkinson-700.woff2", type: "font/woff2" },
   "/manifest.webmanifest": { file: "manifest.webmanifest", type: "application/manifest+json" },
   "/icon.svg": { file: "icon.svg", type: "image/svg+xml" },
+  "/icon-192.png": { file: "icon-192.png", type: "image/png" },
+  "/icon-512.png": { file: "icon-512.png", type: "image/png" },
+  "/icon-maskable-512.png": { file: "icon-maskable-512.png", type: "image/png" },
+  "/apple-touch-icon.png": { file: "apple-touch-icon.png", type: "image/png" },
+  "/badge-96.png": { file: "badge-96.png", type: "image/png" },
+  "/logo-dark.svg": { file: "logo-dark.svg", type: "image/svg+xml" },
 };
 
 function token(): string {

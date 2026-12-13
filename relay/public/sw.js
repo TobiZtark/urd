@@ -59,8 +59,8 @@ async function showWaiting() {
           }
           await self.registration.showNotification(m.kind === "alert" ? "Urd alert" : "Your Urd digest", {
             body: x.text,
-            icon: "/icon.svg",
-            badge: "/icon.svg",
+            icon: "/icon-192.png",
+            badge: "/badge-96.png",
             tag: `${m.kind}-${m.id}`,
           });
           shown++;
@@ -77,8 +77,8 @@ async function showWaiting() {
         const secs = Math.round((a.expires - Date.now()) / 1000);
         await self.registration.showNotification(`Approve? ${a.agent || "An agent"} in ${a.project || "a project"}`, {
           body: `${a.explain || a.summary}\n${secs} s to answer. No answer means no.`,
-          icon: "/icon.svg",
-          badge: "/icon.svg",
+          icon: "/icon-192.png",
+          badge: "/badge-96.png",
           tag: a.id,
           renotify: true,
           requireInteraction: true,
@@ -94,7 +94,7 @@ async function showWaiting() {
     }
   }
   if (!shown) {
-    await self.registration.showNotification("Urd needs your approval", { body: "An agent is waiting. Open Urd to review.", icon: "/icon.svg", tag: "urd-approval", renotify: true });
+    await self.registration.showNotification("Urd needs your approval", { body: "An agent is waiting. Open Urd to review.", icon: "/icon-192.png", tag: "urd-approval", renotify: true });
   }
 }
 

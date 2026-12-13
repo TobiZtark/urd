@@ -36,7 +36,7 @@ code { background: var(--raised); padding: 2px 6px; border-radius: 6px; font-siz
 
 /* Top */
 .top { display: flex; align-items: center; justify-content: space-between; padding: calc(env(safe-area-inset-top) + 16px) 0 8px; }
-.brand { font-weight: 700; font-size: 20px; letter-spacing: .3px; }
+.brand { display: block; height: 24px; width: auto; }
 .conn { font-size: 14px; color: var(--muted); display: flex; align-items: center; gap: 8px; }
 .conn::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .conn.ok::before { background: var(--fine); }

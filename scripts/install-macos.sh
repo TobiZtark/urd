@@ -187,6 +187,8 @@ if sed "s#__URD__#$LIB/bin/urd#" "$SRC_DIR/scripts/urd-notifier.applescript" > "
   $PB -c "Add :LSUIElement bool true" "$INFO" 2>/dev/null || $PB -c "Set :LSUIElement true" "$INFO" 2>/dev/null || true
   $PB -c "Set :CFBundleIdentifier dev.urd.notifications" "$INFO" 2>/dev/null || $PB -c "Add :CFBundleIdentifier string dev.urd.notifications" "$INFO" 2>/dev/null || true
   $PB -c "Set :CFBundleName Urd Notifications" "$INFO" 2>/dev/null || true
+  # Urd's own icon, shown beside each notification.
+  [[ -f "$SRC_DIR/assets/brand/urd.icns" ]] && cp "$SRC_DIR/assets/brand/urd.icns" "$NOTIFIER_APP/Contents/Resources/applet.icns" || true
   codesign --force --deep --sign - "$NOTIFIER_APP" 2>/dev/null || true
   chown -R root:wheel "$NOTIFIER_APP"; chmod -R go-w "$NOTIFIER_APP"
   NOTIFIER_BIN="$NOTIFIER_APP/Contents/MacOS/applet"

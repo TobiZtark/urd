@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/urd-logo-dark.svg">
+    <img src="assets/brand/urd-logo.svg" alt="Urd" height="72">
+  </picture>
+</p>
+
 # Urd
 
 **A local control layer for AI coding agents.** Urd checks every tool call your agents make (Claude Code, Cursor, and any MCP server) against a policy you control, keeps a tamper-evident record of everything it did, and blocks the call if it can't check it.
