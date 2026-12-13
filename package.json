@@ -1,6 +1,6 @@
 {
   "name": "@urd/urd",
-  "version": "0.21.1",
+  "version": "0.21.2",
   "description": "Urd: a local control layer for AI coding agents. Checks every tool call against your policy, keeps a tamper-evident record, and fails closed.",
   "license": "Apache-2.0",
   "type": "module",

@@ -5,6 +5,6 @@
 - `urd-icon.svg` / `urd-icon-dark.svg`: app icons (rounded square). PNGs at 1024 and 512.
 - `favicon.ico`, `urd.icns` (the Mac notifier app's icon).
 
-The mark is an undo loop: an action and the way back from it. Colours: blue `#2f6bf0`, navy `#0f1d3a`;
-on dark backgrounds the mark uses a cyan-to-blue gradient (`#2ec5f4` to `#2f6bf0`, `#3a8ef6` to `#4a52dc`).
-The wordmark is set in Inter Bold (SIL Open Font License), converted to outlines.
+The mark is an undo loop: an action and the way back from it. Colours: blue `#1e5cf7`, navy `#0a1a3c`;
+on dark backgrounds the mark uses gradients (wave `#35c9f9` to `#1b6cec`, loop `#2f97f3` to `#3a4fd2`) and the wordmark is white.
+The mark and the wordmark are drawn as strokes, redrawn from the original design.

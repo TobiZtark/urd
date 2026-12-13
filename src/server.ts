@@ -38,7 +38,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.21.1";
+export const VERSION = "0.21.2";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
