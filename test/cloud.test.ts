@@ -114,5 +114,5 @@ test("looking around is fine", () => {
 
 test("the approval request says what it is in plain words", () => {
   const call = { tool_name: "Bash", tool_input: { command: "aws rds delete-db-instance --db-instance-identifier prod" }, cwd } as any;
-  assert.match(explainCall(call, evaluate(call, policy)), /Delete cloud resources \(aws rds delete-db-instance\)/);
+  assert.match(explainCall(call, evaluate(call, policy)), /Delete something in your AWS account/);
 });

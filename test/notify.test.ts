@@ -68,3 +68,34 @@ test("the relay tells a computer which phones can be notified, and limits test n
     await relay.close();
   }
 });
+
+test("the Mac notifier app's one-shot check prints new notices one per line, and urd doctor can tell it's running", async () => {
+  const { execFile } = await import("node:child_process");
+  const d = await startDaemon({ host: "127.0.0.1", port: 0, ledgerFile: path.join(tmp, "l3.db"), policyFile: path.join(tmp, "none.yaml"), log: () => {}, agentScan: false });
+  const cli = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..", "src", "cli.js");
+  const run = (...args: string[]) =>
+    new Promise<string>((resolve, reject) =>
+      execFile(process.execPath, ["--no-warnings", cli, "notify", "--once", "--port", String(d.port), ...args], { env: process.env }, (e, out) => (e ? reject(e) : resolve(out))),
+    );
+  try {
+    const last = Number((await run("--after", "-1")).trim());
+    assert.ok(Number.isInteger(last));
+    const pending = run("--after", String(last));
+    await new Promise((r) => setTimeout(r, 300));
+    await fetch(`http://127.0.0.1:${d.port}/hook/claude-code`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ hook_event_name: "PreToolUse", session_id: "s", cwd: path.join(tmp, "shop-api"), tool_name: "Bash", tool_input: { command: "git push --force origin main" } }),
+    });
+    const lines = (await pending).trim().split("\n");
+    assert.ok(Number(lines[0]) > last, "the number to ask from next time");
+    const [title, who, text] = lines[1]!.split("\t");
+    assert.equal(title, "Urd: an agent needs your approval");
+    assert.equal(who, "Claude Code in shop-api");
+    assert.match(text!, /Replace the shared copy of a branch/);
+    const h = (await (await fetch(`http://127.0.0.1:${d.port}/health`)).json()) as { notifier: number };
+    assert.ok(Date.now() - h.notifier < 30_000, "the daemon saw a notifier ask");
+  } finally {
+    await d.close();
+  }
+});

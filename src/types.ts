@@ -41,6 +41,8 @@ export interface ToolCall {
   urd_nearby_secrets?: string[] | null;
   /** For a write to package.json: the scripts it has now, read by the hook (only you can read your project). */
   urd_existing_scripts?: Record<string, string> | null;
+  /** For a whole-file write: the file as it is now, from the hook (null if it doesn't exist), for the diff. */
+  urd_before?: string | null;
   /**
    * Set by the daemon, never by the caller: which process sent this, according to the operating
    * system. null when it couldn't be told. See daemon/caller.ts.

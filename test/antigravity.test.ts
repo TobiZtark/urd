@@ -87,7 +87,7 @@ test("Antigravity's commands, reads and edits go through Urd's policy", async ()
   // The case from testing: deleting .env asks you (in Antigravity, or on your phone when you're away).
   const env = await pre("run_command", { CommandLine: `rm ${project}/.env` });
   assert.match(String(env.out?.decision), /force_ask|deny/);
-  assert.match(String(env.out?.reason), /secrets file/);
+  assert.match(String(env.out?.reason), /passwords or keys/);
   assert.match(String((await pre("read_file", { Path: path.join(project, ".env") })).out?.decision), /force_ask|deny/);
   // Its own hooks file can't be changed by its agent.
   assert.equal((await pre("write_file", { Path: path.join(home, ".gemini", "config", "hooks.json"), Content: "{}" })).out?.decision, "deny");

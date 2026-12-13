@@ -61,8 +61,101 @@ function rmTargets(command: string): string {
     targets.push(...c.argv.slice(1).filter((a) => !a.startsWith("-")));
   }
   if (targets.length === 0) return "files";
-  const shown = targets.slice(0, 3).map((t) => `"${t}"`).join(", ");
+  // A long path says little more than its end: "…/webpack-cache" reads at a glance.
+  const short = (t: string) => {
+    if (t.length <= 32) return t;
+    const parts = t.replace(/\/+$/, "").split("/");
+    const end = parts.slice(-2).join("/");
+    return end.length <= 40 ? `…/${end}` : `…/${parts[parts.length - 1]!.slice(-38)}`;
+  };
+  const shown = targets.slice(0, 3).map((t) => `"${short(t)}"`).join(", ");
   return targets.length > 3 ? `${shown} and ${targets.length - 3} more` : shown;
+}
+
+/** Which cloud a command works on, in the words people use. */
+function cloudOf(command: string): string {
+  const prog = analyzeShell(command).commands.map((c) => programName(c)).find(Boolean) ?? "";
+  const names: Record<string, string> = {
+    aws: "your AWS account", gcloud: "your Google Cloud account", gsutil: "your Google Cloud storage", az: "your Azure account",
+    kubectl: "your Kubernetes cluster", oc: "your OpenShift cluster", helm: "your Kubernetes cluster", terraform: "the servers Terraform manages",
+    tofu: "the servers OpenTofu manages", terragrunt: "the servers Terraform manages", pulumi: "the servers Pulumi manages", doctl: "your DigitalOcean account",
+    fly: "your Fly.io account", flyctl: "your Fly.io account", heroku: "your Heroku account", vercel: "your Vercel account", firebase: "your Firebase project",
+  };
+  return names[prog] ?? "your cloud account";
+}
+
+/** Findings that are about changing files on this computer, which a saved copy can undo. */
+const CHANGES_FILES = new Set([
+  "rm-recursive-force", "rm-recursive", "find-delete", "git-reset-hard", "git-clean-force", "git-discard", "protected-path-write",
+  "outside-project-write", "startup-file-write", "agent-config-write", "permissions-recursive", "shell-startup-files", "inline-code-risky",
+]);
+
+/** Why each kind of finding matters, for someone deciding in a few seconds: the consequence. */
+const WHY: Record<string, string> = {
+  "rm-recursive-force": "Deleted files don't go to the Trash.",
+  "rm-recursive": "Deleted files don't go to the Trash.",
+  "rm-root-or-home": "It would wipe out your files.",
+  "find-delete": "Deleted files don't go to the Trash.",
+  "git-force-push": "Changes other people sent to that branch can be lost.",
+  "git-push-protected": "It skips the review that branch normally gets.",
+  "git-push-delete": "Everyone else loses that branch too.",
+  "git-reset-hard": "Those changes can't be got back from git.",
+  "git-clean-force": "Those files can't be got back from git.",
+  "git-discard": "Those changes can't be got back from git.",
+  "package-publish": "Anyone can download it, and a published version can't be fully taken back.",
+  "publish-secrets": "Your passwords or keys would become public.",
+  "publish-unchecked": "Files you didn't mean to share could become public.",
+  "secret-access": "The agent would see passwords or keys, and could send them somewhere.",
+  "keychain-read": "The agent would see your saved passwords.",
+  "secret-dump": "The agent would see any keys kept in your settings.",
+  "protected-path-write": "It's on your list of files agents shouldn't change.",
+  "network-upload": "Your files would leave this computer.",
+  "after-secret-outbound": "Whatever was read could go out with it.",
+  "pipe-to-shell": "Nobody sees what the script does before it runs.",
+  "startup-file-write": "What's in it runs by itself later, even after the agent has finished.",
+  "agent-config-write": "It could change what agents are allowed to do.",
+  "unresolved-argument": "Urd can't tell in advance which file it is.",
+  "dynamic-command": "Urd can't tell in advance which program will run.",
+  "inline-code-risky": "Small programs like this are a common way to slip past checks.",
+  "sql-destructive": "Deleted data can't be got back without a backup.",
+  "admin-rights": "With full control, a program can change anything here, including switching Urd off.",
+  "permissions-recursive": "It can make private files readable by others, or stop programs working.",
+  "outside-project-write": "It's outside the folder you're working in.",
+  "disk-destroy": "Everything on the disk would be lost.",
+  "tamper-urd": "With Urd changed or stopped, nothing checks what agents do.",
+  "unanalyzable": "Urd can't say exactly what it will do, so it's asking you.",
+  "too-long": "Urd can't say exactly what it will do, so it's asking you.",
+  "check-timeout": "Urd can't say exactly what it will do, so it's asking you.",
+  "check-failed": "Urd can't say exactly what it will do, so it's asking you.",
+  "suspicious-code": "Hidden code is a common sign of an instruction planted to cause harm.",
+  "urd-recon": "Agents don't need Urd's files to do their work.",
+  "cloud-delete": "It can't be undone, and it can take a live service down.",
+  "cloud-secret-read": "The agent would see a password or key from your cloud account.",
+  "cloud-access-change": "Someone or something could get access they shouldn't have.",
+  "infra-apply": "It changes things that are running for real.",
+  "infra-apply-unattended": "Nobody sees what will change before it happens.",
+  "bait-touched": "These are decoy keys Urd planted: no real task uses them. Something may be trying to steal your keys.",
+  "urd-undo": "It puts files back the way they were before an earlier change.",
+  "shell-startup-files": "What's in it runs every time you open a terminal.",
+  "infrastructure-changes": "It changes things that are running for real.",
+  "production-deploys": "Your users see the change straight away.",
+};
+
+/**
+ * What a person needs to decide: what it does, why that matters, and whether it can be undone.
+ * `copySaved` is true when Urd saves the files before this runs.
+ */
+export function explainForPerson(call: ToolCall, verdict: Verdict, copySaved: boolean): { action: string; why: string; undo: string | null } {
+  const action = explainCall(call, verdict);
+  const order = [...verdict.matches.filter((m) => m.tier === verdict.tier), ...verdict.matches.filter((m) => m.tier !== verdict.tier && m.tier !== "low")];
+  const reasons = Array.from(new Set(order.map((m) => WHY[m.ruleId]).filter((w): w is string => !!w))).slice(0, 2);
+  const why = reasons.join(" ") || (verdict.tier === "critical" ? "Urd never allows this." : "Urd asks a person before agents do this.");
+  // Only say it can be undone when what it does is change files here: a copy doesn't take back
+  // something sent out, pushed, published or deleted in the cloud.
+  const local = /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(call.tool_name) || order.some((m) => CHANGES_FILES.has(m.ruleId));
+  const remote = order.some((m) => !CHANGES_FILES.has(m.ruleId) && m.tier !== "low" && !/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(call.tool_name));
+  const undo = verdict.decision !== "deny" && copySaved && local && !remote ? "Urd saves a copy of the files first, so you can undo it." : null;
+  return { action, why, undo };
 }
 
 /** One sentence per finding, in plain words. */
@@ -78,52 +171,52 @@ function sentence(ruleId: string, reason: string, call: ToolCall): string {
     case "find-delete":
       return "Delete every file a search finds";
     case "git-force-push":
-      return "Overwrite a branch's history on the shared repository (force push)";
+      return "Replace the shared copy of a branch with the one on this computer";
     case "git-push-protected": {
       const from = /from protected branch (\S+)/.exec(reason)?.[1];
       const push = analyzeShell(cmd).commands.find((c) => programName(c) === "git" && c.argv.includes("push"));
       const refs = push ? push.argv.slice(push.argv.indexOf("push") + 1).filter((a) => !a.startsWith("-")) : [];
       const to = refs.length > 1 ? refs[refs.length - 1]!.split(":").pop()!.replace(/^\+|^refs\/heads\//g, "") : undefined;
-      return `Push changes straight to ${to ?? from ?? "a protected branch"}, without a review`;
+      return `Send changes straight to ${to ?? from ?? "a protected branch"}, without a review`;
     }
     case "git-push-delete":
-      return "Delete a branch on the shared repository";
+      return "Delete a branch from the shared copy of the code";
     case "git-reset-hard":
-      return "Throw away uncommitted changes in this project";
+      return "Throw away changes in this project that haven't been saved to git";
     case "git-clean-force":
-      return "Delete every file git isn't tracking in this project";
+      return "Delete every file in this project that was never saved to git";
     case "git-discard":
-      return "Throw away uncommitted changes or delete a branch";
+      return "Throw away changes that haven't been saved to git, or delete a branch";
     case "package-publish":
       return /unpublish|deprecate/.test(reason) ? "Change a package that's already public" : "Publish this package publicly";
     case "publish-secrets":
       return `Publish this package publicly, including ${/publish (.+?), which/.exec(reason)?.[1] ?? "a secrets file"}, which holds secrets`;
     case "publish-unchecked":
-      return "Urd couldn't check which files the package would include";
+      return "Publish a package without Urd being able to check which files go in it";
     case "secret-access":
       return `${call.tool_name === "Write" || /Writes|Changes/.test(reason) ? "Change" : "Read"} a file with passwords or keys (${file(reason)})`;
     case "protected-path-write":
       return `Change a protected file (${file(reason)})`;
     case "network-upload":
-      return /raw network/.test(reason) ? "Open a direct network connection to another computer" : "Send files from this computer to another one";
+      return /raw network/.test(reason) ? "Connect directly to another computer" : "Send files from this computer to another one";
     case "pipe-to-shell":
-      return "Run code that arrives through a pipe, without seeing it first (like curl … | sh)";
+      return "Download a script and run it straight away";
     case "startup-file-write":
       return `Change ${file(reason)}, which runs automatically (when you open a terminal or log in)`;
     case "agent-config-write":
       return `Change an agent's settings (${file(reason)})`;
     case "unresolved-argument":
-      return "Work on a file Urd can't identify in advance";
+      return "Work on a file whose name is only worked out when the command runs";
     case "dynamic-command":
-      return "Run a program whose name is only known when it runs";
+      return "Run a program whose name is only worked out when the command runs";
     case "inline-code-risky":
-      return /hides/.test(reason) ? "Run a short script that hides what it does" : "Run a short script that deletes files or starts other programs";
+      return /hides/.test(reason) ? "Run a small program that hides what it does" : "Run a small program that deletes files or starts other programs";
     case "sql-destructive":
       return "Delete database tables or all their rows";
     case "admin-rights":
-      return "Run a command with administrator rights";
+      return "Run a command as administrator, with full control of this computer";
     case "permissions-recursive":
-      return "Change permissions on many files at once";
+      return "Change who can open or run many files at once";
     case "outside-project-write":
       return `Write a file outside this project (${file(reason)})`;
     case "disk-destroy":
@@ -131,37 +224,41 @@ function sentence(ruleId: string, reason: string, call: ToolCall): string {
     case "tamper-urd":
       return "Change or stop Urd itself";
     case "urd-undo":
-      return "Undo an earlier change (urd undo)";
+      return "Undo an earlier change";
     case "unanalyzable":
-      return "Run a command Urd can't fully read";
+      return "Run a command too complicated for Urd to check";
     case "keychain-read":
       return "Read passwords from your keychain";
     case "cloud-delete":
-      return `Delete cloud resources (${reason.split(/ (?:deletes|destroys|removes|moves|stops|changes)\b/)[0]})`;
+      return `Delete something in ${cloudOf(cmd)}`;
     case "cloud-secret-read":
-      return "Read a secret from a cloud secret store";
+      return `Read a password or key stored in ${cloudOf(cmd)}`;
     case "cloud-access-change":
-      return "Change who can get into your cloud account";
+      return `Change who can get into ${cloudOf(cmd)}`;
     case "infra-apply":
-      return "Change real infrastructure (after showing its plan)";
+      return "Change your live servers or cloud setup (it shows what will change first)";
     case "infra-apply-unattended":
-      return "Change real infrastructure without showing the plan first";
+      return "Change your live servers or cloud setup without showing what will change";
     case "secret-dump":
       return "List every environment variable, which can include your keys";
     case "after-secret-outbound":
-      return "Send data out after reading a secret";
+      return `Send something out of this computer after reading ${/agent read (.+?) \(#/.exec(reason)?.[1] ?? "a password or key"}`;
     case "suspicious-code":
-      return "Write code that hides what it does";
+      return "Write code that hides what it really does";
     case "urd-recon":
       return "Look at Urd's own files";
     case "too-long":
       return "Run a command too long for Urd to check";
     case "check-timeout":
-      return "Do something Urd couldn't finish checking in time";
+      return `Do something Urd couldn't finish checking in time${/(\d+) seconds?/.test(reason) ? ` (${/(\d+) seconds?/.exec(reason)![1]} seconds)` : ""}`;
     case "check-failed":
       return "Do something Urd's check failed on";
     case "bait-touched":
       return "Use decoy credentials that no real task needs";
+    case "infrastructure-changes":
+      return "Change your live servers or cloud setup";
+    case "production-deploys":
+      return "Put a new version live for your users";
     default:
       return reason;
   }

@@ -49,7 +49,40 @@ export const noStanding = (verdict: Verdict): boolean => oneAtATime(verdict) || 
 /** The risks a broader approval has to cover for this call. */
 export const neededRules = (verdict: Verdict): string[] => verdict.matches.filter((m) => m.tier !== "low").map((m) => m.ruleId);
 
+/**
+ * Trust for one agent session, for a while: its requests are approved without asking, so a
+ * long task isn't a stream of prompts. It stays narrow on purpose:
+ * - one session of one agent, in one project folder;
+ * - never for what can't be approved for good (secrets, sending data out, publishing, root,
+ *   changing Urd, cloud keys and access): those still ask, every time;
+ * - never past a number of actions, so a runaway loop can't use it up unseen;
+ * - stopping agents ends it, and you can end it any time from anywhere.
+ * Everything it approves is in the record, and you're told what it approved when it ends.
+ */
+export interface Trust {
+  id: string;
+  agent: string;
+  session: string;
+  cwd: string | null;
+  project: string;
+  started: number;
+  until: number;
+  by: string;
+  limit: number;
+  used: Array<{ seq: number; explain: string }>;
+}
+
+export const TRUST_LIMIT = 40;
+export const TRUST_MINUTES = [15, 30, 60];
+
+const inside = (cwd: string | null, root: string | null) => {
+  if (!root) return true;
+  if (!cwd) return false;
+  return cwd === root || cwd.startsWith(root.endsWith("/") ? root : root + "/");
+};
+
 export class Approvals {
+  private trusts: Trust[] = [];
   private grants: Grant[] = [];
   private allowances: Allowance[];
   private file: string;
@@ -107,6 +140,43 @@ export class Approvals {
 
   allowanceList() {
     return this.allowances.map((a) => ({ id: a.id, explain: a.explain, agent: a.agent, project: a.project, created: a.created }));
+  }
+
+  /** Trust in place for this session that covers this action, if any. */
+  trustFor(verdict: Verdict, agent: string, session: string | null | undefined, cwd: string | null): Trust | undefined {
+    if (!session || noStanding(verdict)) return undefined;
+    return this.trusts.find((t) => t.until > Date.now() && t.used.length < t.limit && t.agent === agent && t.session === session && inside(cwd, t.cwd));
+  }
+
+  addTrust(t: Omit<Trust, "used" | "limit" | "started"> & { limit?: number }): Trust {
+    // One trust per session: a new one replaces the old.
+    this.trusts = this.trusts.filter((x) => !(x.agent === t.agent && x.session === t.session));
+    const full: Trust = { ...t, started: Date.now(), limit: t.limit ?? TRUST_LIMIT, used: [] };
+    this.trusts.push(full);
+    return full;
+  }
+
+  /** Note an action trust approved. Returns true when that used up the trust. */
+  useTrust(t: Trust, seq: number, explain: string): boolean {
+    t.used.push({ seq, explain });
+    return t.used.length >= t.limit;
+  }
+
+  /** End trusts: by id, "all", or those matching a test. Returns the ended ones (for their summaries). */
+  endTrusts(which: string | ((t: Trust) => boolean)): Trust[] {
+    const test = typeof which === "function" ? which : (t: Trust) => which === "all" || t.id === which;
+    const ended = this.trusts.filter(test);
+    this.trusts = this.trusts.filter((t) => !ended.includes(t));
+    return ended;
+  }
+
+  /** Trusts whose time is up or that are used up: taken out, for their summaries. */
+  expiredTrusts(): Trust[] {
+    return this.endTrusts((t) => t.until <= Date.now() || t.used.length >= t.limit);
+  }
+
+  trustList() {
+    return this.trusts.filter((t) => t.until > Date.now()).map((t) => ({ id: t.id, agent: t.agent, session: t.session, project: t.project, until: t.until, used: t.used.length, limit: t.limit, by: t.by }));
   }
 
   private save(): void {

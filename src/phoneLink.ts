@@ -71,11 +71,19 @@ export interface ApprovalRequest {
   night?: boolean;
   /** This kind of action can't be approved for good: it sends data out or touches secrets. */
   noStanding?: boolean;
+  /** Why it matters, in plain words. */
+  why?: string;
+  /** Whether it can be undone, when it can. */
+  undo?: string | null;
+  /** For a file change: what changes. */
+  diff?: { file: string; kind: string; added: number; removed: number; lines: string[]; more: number; hidden?: string; note?: string; summary: string } | null;
+  /** The session can be trusted for a while from this request. */
+  canTrust?: boolean;
 }
 
 /** A sealed command from a trusted phone, already checked for freshness and replays. */
 export interface PhoneCommand {
-  type: "freeze" | "resume" | "hello" | "revoke" | "mode" | "stop" | "unstop" | "deny-all" | "remove-allowance" | "trust-site" | "mute" | "watch-add" | "watch-remove";
+  type: "freeze" | "resume" | "hello" | "revoke" | "mode" | "stop" | "unstop" | "deny-all" | "remove-allowance" | "trust-site" | "mute" | "watch-add" | "watch-remove" | "end-trust";
   /** For watch-add: the search to save. */
   query?: string;
   scope?: string;
@@ -167,7 +175,7 @@ export class PhoneLink {
   private configMtime = -2;
   private keys = new Map<string, CryptoKey>(); // phone id -> session key
   private privateKey: CryptoKey | null = null;
-  private waiting = new Map<string, (a: "allow" | "deny", minutes?: number, always?: boolean) => void>();
+  private waiting = new Map<string, (a: "allow" | "deny", minutes?: number, always?: boolean, trust?: number) => void>();
   private seenNonces = new Map<string, number>();
   private running = false;
   private abort: AbortController | null = null;
@@ -325,11 +333,12 @@ export class PhoneLink {
   async requestApproval(
     r: ApprovalRequest,
     o: { timeoutMs?: number; signal?: AbortSignal; cancel?: AbortSignal } = {},
-  ): Promise<{ answer: PhoneAnswer; minutes?: number; always?: boolean }> {
+  ): Promise<{ answer: PhoneAnswer; minutes?: number; always?: boolean; trust?: number }> {
     await this.refresh();
     if (!this.paired()) return { answer: "unreachable" };
     let minutes: number | undefined;
     let always = false;
+    let trust: number | undefined;
     const id = crypto.randomUUID();
     const timeout = Math.max(1000, Math.min(o.timeoutMs ?? Infinity, this.approvalWaitMs()));
     const askedAt = Date.now();
@@ -349,9 +358,10 @@ export class PhoneLink {
       const onCancel = () => finish("deny");
       o.signal?.addEventListener("abort", onAbort);
       o.cancel?.addEventListener("abort", onCancel);
-      this.waiting.set(id, (a, m, al) => {
+      this.waiting.set(id, (a, m, al, tr) => {
         minutes = m;
         always = !!al;
+        trust = tr;
         finish(a);
       });
     });
@@ -364,7 +374,7 @@ export class PhoneLink {
     // No answer, and the relay was failing meanwhile: your answer may not have got through.
     if (result === "timeout" && this.lastFailure >= askedAt) result = "relay-down";
     void this.sendAll("resolved", { type: "resolved", id, result }, 600);
-    return { answer: result, minutes: result === "allow" ? minutes : undefined, always: result === "allow" && always };
+    return { answer: result, minutes: result === "allow" ? minutes : undefined, always: result === "allow" && always, trust: result === "allow" ? trust : undefined };
   }
 
   /** Send an alert or the daily digest to the phone (it makes the phone buzz). */
@@ -429,7 +439,8 @@ export class PhoneLink {
       const settle = typeof msg.id === "string" ? this.waiting.get(msg.id) : undefined;
       if (!decision || !settle) return "ignored: no such request waiting";
       const minutes = Number(msg.minutes);
-      settle(decision, Number.isFinite(minutes) && minutes > 0 ? Math.min(minutes, 60) : undefined, msg.always === true);
+      const trust = Number(msg.trust);
+      settle(decision, Number.isFinite(minutes) && minutes > 0 ? Math.min(minutes, 60) : undefined, msg.always === true, [15, 30, 60].includes(trust) ? trust : undefined);
       return `answer: ${decision}`;
     }
     // A question, such as a search of the record. Read-only; the answer goes to the phone that asked.
@@ -450,7 +461,7 @@ export class PhoneLink {
       await this.sendTo(phone.id, "result", { type: "result", requestId, ...answer }, 300);
       return "query: search";
     }
-    if (m.kind === "command" && ["freeze", "resume", "hello", "revoke", "mode", "stop", "unstop", "deny-all", "remove-allowance", "trust-site", "mute", "watch-add", "watch-remove"].includes(String(msg.type))) {
+    if (m.kind === "command" && ["freeze", "resume", "hello", "revoke", "mode", "stop", "unstop", "deny-all", "remove-allowance", "trust-site", "mute", "watch-add", "watch-remove", "end-trust"].includes(String(msg.type))) {
       const str = (k: string) => (typeof msg[k] === "string" ? (msg[k] as string) : undefined);
       this.opts.onCommand({
         type: msg.type as PhoneCommand["type"],

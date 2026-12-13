@@ -4,13 +4,13 @@ import http from "node:http";
 import path from "node:path";
 import { Ledger, type LedgerEntry } from "./ledger.js";
 import { CheckPool } from "./checkPool.js";
-import { atLeast, builtInTiers, loadPolicy, PolicyError, type Policy } from "./policy.js";
-import { policyPath, resolveFrom, urdHome, userHome } from "./paths.js";
+import { atLeast, builtInTiers, loadPolicy, notSecret, PolicyError, type Policy } from "./policy.js";
+import { matchesAny, policyPath, resolveFrom, urdHome, userHome } from "./paths.js";
 import { collectSessionFacts, reviewSession, type SessionFacts } from "./session.js";
 import { takeSnapshot, type SnapshotRecord, type SnapshotRequest } from "./snapshot.js";
 import { PhoneLink, type PhoneAnswer, type PhoneCommand } from "./phoneLink.js";
 import { projectFacts } from "./publishCheck.js";
-import { agentLabel, explainCall, explainEntry, projectOf, redactSecrets } from "./explain.js";
+import { agentLabel, explainCall, explainEntry, explainForPerson, projectOf, redactSecrets } from "./explain.js";
 import { AlertWatcher, digestFacts, readAdvisorConfig, touchesBait, writeDigest, type Alert, type Bait } from "./advisor.js";
 import { antigravityResponse, antigravityToCall, type AntigravityInput } from "./antigravity.js";
 import { CURSOR_PERMISSION_EVENTS, cursorResponse, cursorToCall, type CursorInput } from "./cursor.js";
@@ -26,18 +26,19 @@ import { Notices } from "./daemon/notices.js";
 import { parseQuery } from "./search.js";
 import { Watches } from "./daemon/watches.js";
 import { FleetLink, policyKeyFor, readFleet } from "./fleet.js";
+import { diffForCall, diffSummary, type FileDiff } from "./diff.js";
 import { CompanyPolicyStore, verifyApprovalAnswer } from "./companyPolicy.js";
 import { LeftoverWatch } from "./daemon/leftovers.js";
 import { readsSecret, sendsOut, SessionTaint } from "./sessionRisk.js";
 import { whoIsCalling, type Caller } from "./daemon/caller.js";
 import { DecisionLog, type DecidedBy } from "./daemon/decisionLog.js";
-import { Approvals, noStanding, oneAtATime, type Allowance } from "./daemon/approvals.js";
+import { Approvals, noStanding, oneAtATime, type Allowance, TRUST_MINUTES, type Trust } from "./daemon/approvals.js";
 import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writeState, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.20.0";
+export const VERSION = "0.21.0";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -117,6 +118,19 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   const fleetCfg = readFleet(dataDir);
   const company = fleetCfg ? new CompanyPolicyStore(dataDir, fleetCfg.org, () => policyKeyFor(dataDir, fleetCfg), log) : null;
   const policyNow = () => (company ? company.mergeInto(policies.get(), builtInTiers()) : policies.get());
+  /** What a file change changes, for the phone and the dashboard. Secrets files are never shown. */
+  const diffOf = (call: { tool_name: string; tool_input: Record<string, unknown>; cwd?: string | null; urd_before?: string | null }): (FileDiff & { summary: string }) | null => {
+    const p = policyNow();
+    const home = userHome();
+    const cwd = call.cwd ?? process.cwd();
+    const isSecret = (f: string) => {
+      const abs = resolveFrom(f, cwd, home);
+      return matchesAny(abs, p.secretPaths, home) && !notSecret(abs, p, home);
+    };
+    const before = typeof call.urd_before === "string" || call.urd_before === null ? call.urd_before : undefined;
+    const d = diffForCall(call.tool_name, call.tool_input, before, isSecret);
+    return d ? { ...d, summary: diffSummary(d) } : null;
+  };
   const idleMs = opts.idleMs ?? Number(process.env.URD_IDLE_MINUTES ?? 10) * 60_000;
   let state = readState(dataDir);
   const controlToken = ensureControlToken(dataDir);
@@ -147,6 +161,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     }
     setState({ frozen: true, frozenAt: new Date().toISOString(), frozenBy: by });
     approvals.endGrants("all"); // stopping agents also ends every time-limited approval
+    for (const t of approvals.endTrusts("all")) trustEnded(t, "agents were stopped");
     const e = ledger.appendEvent({ agent: who(by), tool: "Freeze", input: { by }, tier: "low", decision: "recorded", summary: `All agents stopped by ${by}` });
     log(`#${e.seq} ${e.summary}`);
     link.notifyStatus(true, statusExtra());
@@ -374,6 +389,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   firstCheckIn?.unref();
 
   /** Requests waiting on your phone right now, for the dashboard. */
+  /** When a desktop notifier last asked for notices: tells urd doctor whether notifications can show. */
+  let lastNotifierPoll: number | null = null;
   const waitingNow = new Map<number, { seq: number; explain: string; agent: string; project: string; tier: string; expires: number; session?: string; cwd: string | null; cancel: AbortController }>();
 
   /** Recent decisions that needed a person, in plain words, for the phone's home screen. Memory only. */
@@ -412,6 +429,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     by: state.frozenBy,
     since: state.frozenAt,
     grants: grantList(),
+    trusts: approvals.trustList(),
     stops: state.stops,
     allowances: approvals.allowanceList(),
     watches: watches.list().map((w) => ({ id: w.id, query: w.query, label: w.label })),
@@ -433,6 +451,49 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     }, wait);
     glanceTimer.unref();
   };
+  /** A trust ended: record it, and tell you what it approved while it was on. */
+  const trustEnded = (t: Trust, why: string) => {
+    const counts = new Map<string, number>();
+    for (const u of t.used) counts.set(u.explain, (counts.get(u.explain) ?? 0) + 1);
+    const list = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([x, n]) => (n > 1 ? `${x.replace(/\.$/, "")} (${n} times)` : x.replace(/\.$/, "")));
+    const head = `Trust for ${agentLabel(t.agent)} in ${t.project} ended (${why}).`;
+    const text = t.used.length
+      ? `${head} It approved ${t.used.length} action${t.used.length === 1 ? "" : "s"} without asking: ${list.join("; ")}${counts.size > 5 ? "; and more" : ""}. They're in the record from #${t.used[0]!.seq}.`
+      : `${head} Nothing needed it.`;
+    const e = ledger.appendEvent({ agent: "user", tool: "Approval", input: { trust: t.id, ended: why, approved: t.used.map((u) => u.seq) }, tier: "low", decision: "recorded", summary: text });
+    log(`#${e.seq} ${text}`);
+    notices.add({ kind: "alert", agent: t.agent, project: t.project, text });
+    link.notify("alert", { kind: "trust", text, seq: e.seq, agent: t.agent, project: t.project, cwd: t.cwd, session: t.session });
+    link.notifyStatus(state.frozen, statusExtra());
+  };
+  const endTrust = (id: string, by: string): number => {
+    const ended = approvals.endTrusts(id);
+    for (const t of ended) trustEnded(t, `ended by ${by}`);
+    return ended.length;
+  };
+  /** Start trusting a session. Loosening, so only from your phone (with your fingerprint) or sudo. */
+  const startTrust = (t: { agent: string; session: string; cwd: string | null; minutes: number }, by: string): Trust | null => {
+    if (state.frozen || !TRUST_MINUTES.includes(t.minutes)) return null;
+    const trust = approvals.addTrust({ id: crypto.randomUUID().slice(0, 8), agent: t.agent, session: t.session, cwd: t.cwd, project: projectOf(t.cwd), until: Date.now() + t.minutes * 60_000, by });
+    const until = new Date(trust.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    const e = ledger.appendEvent({
+      agent: "user",
+      tool: "Approval",
+      input: { trust: trust.id, agent: t.agent, session: t.session, cwd: t.cwd, until: trust.until, limit: trust.limit, by },
+      tier: "medium",
+      decision: "recorded",
+      summary: `${by} trusted this ${agentLabel(t.agent)} session in ${trust.project} until ${until} (up to ${trust.limit} actions). Secrets, sending data out, publishing and admin access still ask.`,
+      session_id: t.session,
+      cwd: t.cwd,
+    });
+    log(`#${e.seq} ${e.summary}`);
+    link.notifyStatus(state.frozen, statusExtra());
+    return trust;
+  };
+  setInterval(() => {
+    for (const t of approvals.expiredTrusts()) trustEnded(t, t.used.length >= t.limit ? `it reached ${t.limit} actions` : "time's up");
+  }, 15_000).unref();
+
   const revoke = (id: string | undefined, by: string) => {
     const ended = id === undefined ? [] : approvals.endGrants(id);
     if (!ended.length) return;
@@ -543,6 +604,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       if ((scope === "agent" && w.agent === stop.agent) || (scope === "session" && w.agent === stop.agent && w.session === stop.session) || (scope === "project" && inside(w.cwd, stop.cwd!))) w.cancel.abort();
     }
     approvals.endGrants((g) => (scope === "agent" && g.agent === stop.agent) || (scope === "project" && inside(g.cwd, stop.cwd!)));
+    for (const tr of approvals.endTrusts((x) => (scope === "agent" && x.agent === stop.agent) || (scope === "session" && x.agent === stop.agent && x.session === stop.session) || (scope === "project" && inside(x.cwd, stop.cwd!)))) trustEnded(tr, `${label} was stopped`);
     const e = ledger.appendEvent({ agent: who(by), tool: "Freeze", input: { stop }, tier: "low", decision: "recorded", summary: `Stopped ${label}, by ${by}` });
     log(`#${e.seq} ${e.summary}`);
     link.notifyStatus(state.frozen, statusExtra());
@@ -727,11 +789,16 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       }
     }
     const entry = ledger.append(agent, call, verdict);
+    const change = diffOf(call);
+    if (change) ledger.saveDiff(entry.seq, change);
     log(`#${entry.seq} ${verdict.decision.toUpperCase()} ${verdict.tier} ${agent} ${call.tool_name}: ${verdict.summary}`);
     checkWatches(entry, call, verdict, agent);
     // Many requests in a row wear you down into tapping yes: count them, and say so.
     const burst = verdict.decision === "ask" ? countAsk(agent, call) : 0;
-    let response = claudeCodeResponse(verdict);
+    // In plain words for the person deciding: what, why it matters, whether it can be undone.
+    const copySaved = verdict.decision !== "deny" && !!snapshotNeeded(call, { ...verdict, decision: "ask" }, policy);
+    const plain = verdict.decision === "pass" ? null : explainForPerson(call, verdict, copySaved);
+    let response = claudeCodeResponse(verdict, plain ? { ...plain, seq: entry.seq } : undefined);
     if (burst >= BURST_AT) {
       const out = response.hookSpecificOutput as { permissionDecisionReason?: string } | undefined;
       if (out?.permissionDecisionReason) out.permissionDecisionReason = `This is the ${ordinal(burst)} request in 10 minutes. ${out.permissionDecisionReason}`;
@@ -790,6 +857,30 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       log(`#${g.seq} ${g.summary}`);
       noteDecision({ seq: entry.seq, at: Date.now(), explain: explainCall(call, verdict), outcome: "approved (time-limited)", agent, project: projectOf(call.cwd) });
       response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: `Approved by your time-limited approval on your phone (Urd #${grant.of}, until ${until})` } };
+    }
+    // You trusted this session for a while: approved, recorded, and counted towards the trust's limit.
+    const trust = !standing && !grant && !viaCompany && verdict.decision === "ask" ? approvals.trustFor(verdict, agent, call.session_id, call.cwd ?? null) : undefined;
+    if (trust) {
+      decidedBy = "trusted-session";
+      const until = new Date(trust.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const explain = explainCall(call, verdict);
+      const g = ledger.appendEvent({
+        agent: "user",
+        tool: "Approval",
+        input: { of: entry.seq, answer: "allow", trust: trust.id },
+        tier: "low",
+        decision: "recorded",
+        summary: `#${entry.seq} approved because you trusted this session until ${until} (${trust.used.length + 1} of ${trust.limit})`,
+        session_id: call.session_id ?? null,
+        cwd: call.cwd ?? null,
+      });
+      log(`#${g.seq} ${g.summary}`);
+      noteDecision({ seq: entry.seq, at: Date.now(), explain, outcome: "approved (trusted session)", agent, project: projectOf(call.cwd) });
+      response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: `Approved: you trusted this session until ${until} (Urd #${entry.seq})` } };
+      if (approvals.useTrust(trust, entry.seq, explain)) {
+        approvals.endTrusts(trust.id);
+        trustEnded(trust, `it reached ${trust.limit} actions`);
+      }
     }
 
     if (viaCompany && fleet && company?.current) {
@@ -871,7 +962,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     }
 
     // You're away and a phone is paired: ask the phone instead of the terminal.
-    if (!viaCompany && !grant && !standing && verdict.decision === "ask" && (isAway() || opts.phoneEvenIfHere) && (await link.refresh())) {
+    if (!viaCompany && !grant && !standing && !trust && verdict.decision === "ask" && (isAway() || opts.phoneEvenIfHere) && (await link.refresh())) {
       const left = deadlineMs - (Date.now() - started) - 3000;
       const cancel = new AbortController();
       waitingNow.set(entry.seq, { seq: entry.seq, explain: explainCall(call, verdict), agent, project: projectOf(call.cwd), tier: verdict.tier, expires: Date.now() + Math.min(left, link.approvalWaitMs()), session: call.session_id, cwd: call.cwd ?? null, cancel });
@@ -895,6 +986,10 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
                 ...(burst >= BURST_AT ? { burst } : {}),
                 ...(lateNight() ? { night: true } : {}),
                 ...(noStanding(verdict) ? { noStanding: true } : {}),
+                why: plain?.why,
+                undo: plain?.undo ?? null,
+                diff: change,
+                canTrust: !!call.session_id && !oneAtATime(verdict),
               },
               { timeoutMs: left, signal: opts.signal, cancel: cancel.signal },
             );
@@ -929,6 +1024,9 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           project: projectOf(call.cwd),
         });
         link.notifyStatus(state.frozen, statusExtra());
+      }
+      if (answer === "allow" && asked.trust && call.session_id && !oneAtATime(verdict)) {
+        startTrust({ agent, session: call.session_id, cwd: call.cwd ?? null, minutes: asked.trust }, "Your phone");
       }
       const frozenMeanwhile = state.frozen;
       const final = frozenMeanwhile ? "deny" : answer;
@@ -1105,6 +1203,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
             return send(res, 200, {
               ok: true,
               version: VERSION,
+              notifier: lastNotifierPoll,
               policy: p.source,
               policyError: policies.lastError,
               entries: ledger.count(),
@@ -1192,10 +1291,29 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           case "/notices": {
             // urd notify waits here for things to show as desktop notifications.
             const after = url.searchParams.get("after");
+            lastNotifierPoll = Date.now();
             if (after === null) return send(res, 200, { notices: [], last: notices.last() });
             const wait = Math.min(Math.max(Number(url.searchParams.get("wait") ?? 25) || 0, 0), 30) * 1000;
             const list = await notices.after(Number(after) || 0, wait, gone.signal);
             return send(res, 200, { notices: list, last: notices.last() });
+          }
+          case "/trusts":
+            return send(res, 200, { trusts: approvals.trustList() });
+          case "/diff": {
+            // What a file change changed: saved when it was checked, or worked out from the record.
+            const seq = Number(url.searchParams.get("seq"));
+            const saved = ledger.getDiff(seq);
+            if (saved) return send(res, 200, { diff: saved });
+            const e = ledger.get(seq);
+            if (!e) return send(res, 404, { error: "no such entry" });
+            let input: Record<string, unknown> = {};
+            try {
+              input = JSON.parse(e.input) as Record<string, unknown>;
+            } catch {
+              /* nothing to show */
+            }
+            const d = diffOf({ tool_name: e.tool, tool_input: input, cwd: e.cwd });
+            return d ? send(res, 200, { diff: d }) : send(res, 404, { error: "this entry didn't change a file" });
           }
           case "/entry": {
             const e = ledger.get(Number(url.searchParams.get("seq")));
@@ -1224,6 +1342,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
               phonePush: link.paired() ? await link.phonePush() : null,
               phones: link.phones().map((p) => ({ id: p.id, name: p.name, paired: p.paired })),
               grants: grantList(),
+              trusts: approvals.trustList(),
               allowances: approvals.allowanceList(),
               watches: watches.list().map((w) => ({ id: w.id, query: w.query, label: w.label })),
               mutedUntil: alertsMutedUntil > Date.now() ? alertsMutedUntil : null,
@@ -1564,6 +1683,26 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         return send(res, 200, { removed: removeWatch(String(b.id ?? ""), "the command line (sudo)") });
       }
 
+      // Trusting a session loosens things, so it needs root (sudo urd trust) or your phone. Ending one doesn't.
+      if (req.method === "POST" && url.pathname === "/trust/start") {
+        const b = JSON.parse(await readBody(req)) as { token?: string; minutes?: number; seq?: number; check?: boolean };
+        // The session to trust: the one that asked most recently, or the one that made entry `seq`.
+        const asked = b.seq ? ledger.get(Number(b.seq)) : ledger.lastAsk(Date.now() - 60 * 60_000);
+        if (!asked || !asked.session_id) return send(res, 404, { error: "No agent session has asked for anything in the last hour." });
+        const who = { agent: asked.agent, session: asked.session_id, cwd: asked.cwd, project: projectOf(asked.cwd), lastAsked: asked.summary, seq: asked.seq };
+        if (b.check) return send(res, 200, { candidate: who });
+        if (!tokenOk(b.token)) return send(res, 403, { error: "Trusting a session means its requests aren't asked about, so it needs root: sudo urd trust, or your phone" });
+        if (state.frozen) return send(res, 409, { error: "Agents are stopped. Resume them first." });
+        const minutes = Number(b.minutes);
+        if (!TRUST_MINUTES.includes(minutes)) return send(res, 400, { error: `Trust lasts ${TRUST_MINUTES.join(", ")} minutes` });
+        const t = startTrust({ agent: who.agent, session: who.session, cwd: who.cwd, minutes }, "You (sudo urd trust)");
+        return t ? send(res, 200, { trust: approvals.trustList().find((x) => x.id === t.id), candidate: who }) : send(res, 400, { error: "Couldn't start it" });
+      }
+      if (req.method === "POST" && url.pathname === "/trust/end") {
+        const b = JSON.parse(await readBody(req)) as { id?: string };
+        return send(res, 200, { ended: endTrust(String(b.id ?? "all"), "the dashboard or command line") });
+      }
+
       // A test notification: on this computer through urd notify, and on every paired phone.
       if (req.method === "POST" && url.pathname === "/notices/test") {
         notices.add({ kind: "test", agent: "", project: "", text: "Notifications from Urd reach this computer." });
@@ -1575,7 +1714,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
             phone = { error: (e as Error).message };
           }
         }
-        return send(res, 200, { ok: true, phone });
+        return send(res, 200, { ok: true, phone, notifier: lastNotifierPoll });
       }
 
       if (req.method === "POST" && url.pathname === "/allowances/remove") {

@@ -170,29 +170,60 @@ done
 echo
 # Desktop notifications when an agent needs your approval. They have to run in your login
 # session (the daemon's own user can't show any), so this is a LaunchAgent of yours.
+#
+# macOS drops notifications from background commands (osascript) without a word unless their
+# sender has been allowed, so Urd builds a small app, "Urd Notifications", to show them. macOS
+# asks you once to allow its notifications, and it appears in System Settings > Notifications.
 TARGET_UID=$(id -u "$TARGET_USER")
 AGENT_PLIST="$TARGET_HOME/Library/LaunchAgents/dev.urd.notify.plist"
+NOTIFIER_APP="$LIB/Urd Notifications.app"
+NOTIFIER_BIN=""
+NOTIFIER_SRC=$(mktemp /tmp/urd-notifier.XXXXXX)
+rm -rf "$NOTIFIER_APP"
+if sed "s#__URD__#$LIB/bin/urd#" "$SRC_DIR/scripts/urd-notifier.applescript" > "$NOTIFIER_SRC" \
+  && osacompile -s -o "$NOTIFIER_APP" "$NOTIFIER_SRC" 2>/dev/null; then
+  PB=/usr/libexec/PlistBuddy
+  INFO="$NOTIFIER_APP/Contents/Info.plist"
+  $PB -c "Add :LSUIElement bool true" "$INFO" 2>/dev/null || $PB -c "Set :LSUIElement true" "$INFO" 2>/dev/null || true
+  $PB -c "Set :CFBundleIdentifier dev.urd.notifications" "$INFO" 2>/dev/null || $PB -c "Add :CFBundleIdentifier string dev.urd.notifications" "$INFO" 2>/dev/null || true
+  $PB -c "Set :CFBundleName Urd Notifications" "$INFO" 2>/dev/null || true
+  codesign --force --deep --sign - "$NOTIFIER_APP" 2>/dev/null || true
+  chown -R root:wheel "$NOTIFIER_APP"; chmod -R go-w "$NOTIFIER_APP"
+  NOTIFIER_BIN="$NOTIFIER_APP/Contents/MacOS/applet"
+fi
+rm -f "$NOTIFIER_SRC"
 sudo -u "$TARGET_USER" mkdir -p "$TARGET_HOME/Library/LaunchAgents"
-cat > "$AGENT_PLIST" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>dev.urd.notify</string>
-  <key>ProgramArguments</key>
-  <array>
-    <string>$LIB/bin/urd</string>
-    <string>notify</string>
-  </array>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>ProcessType</key><string>Interactive</string>
-</dict>
-</plist>
-EOF
+if [[ -n "$NOTIFIER_BIN" && -x "$NOTIFIER_BIN" ]]; then
+  PROGRAM="<string>$NOTIFIER_BIN</string>"
+else
+  echo "  (Couldn't build the notifier app; using urd notify instead)"
+  PROGRAM="<string>$LIB/bin/urd</string><string>notify</string>"
+fi
+{
+  echo '<?xml version="1.0" encoding="UTF-8"?>'
+  echo '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
+  echo '<plist version="1.0">'
+  echo '<dict>'
+  echo '  <key>Label</key><string>dev.urd.notify</string>'
+  echo "  <key>ProgramArguments</key><array>$PROGRAM</array>"
+  echo '  <key>RunAtLoad</key><true/>'
+  echo '  <key>KeepAlive</key><true/>'
+  echo '  <key>ProcessType</key><string>Interactive</string>'
+  echo '  <key>LimitLoadToSessionType</key><string>Aqua</string>'
+  echo '</dict>'
+  echo '</plist>'
+} > "$AGENT_PLIST"
 chown "$TARGET_USER" "$AGENT_PLIST"; chmod 644 "$AGENT_PLIST"
 launchctl bootout "gui/$TARGET_UID/dev.urd.notify" 2>/dev/null || true
-launchctl bootstrap "gui/$TARGET_UID" "$AGENT_PLIST" 2>/dev/null || echo "  (Desktop notifications start next time you log in)"
+sleep 1
+if launchctl bootstrap "gui/$TARGET_UID" "$AGENT_PLIST" 2>/dev/null; then
+  sleep 4
+  sudo -u "$TARGET_USER" "$LIB/bin/urd" notify --test >/dev/null 2>&1 || true
+  echo "Sent a test notification. If macOS asks, allow notifications from \"Urd Notifications\"."
+  echo "  Nothing showed? System Settings > Notifications > Urd Notifications > Allow notifications, and check Focus is off."
+else
+  echo "  (Desktop notifications start next time you log in)"
+fi
 
 sudo -u "$TARGET_USER" URD_USER_HOME="$TARGET_HOME" "$LIB/bin/urd" doctor || true
 echo

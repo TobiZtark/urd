@@ -159,6 +159,15 @@
   .drawer dt { color: var(--muted); }
   .drawer dd { margin: 0; overflow-wrap: anywhere; }
   .drawer pre { background: var(--paper); border: 1px solid var(--line); border-radius: var(--r); padding: 12px; font: 13px/1.5 ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 280px; overflow: auto; }
+  .diff-lines { font: 13px/1.5 ui-monospace, Menlo, monospace; border: 1px solid var(--line); border-radius: var(--r); padding: 6px 0; max-height: 420px; overflow: auto; background: var(--paper); }
+  .diff-lines > div { padding: 0 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .diff-lines .add { background: #e6f4ea; color: #1d5a35; }
+  .diff-lines .add::before { content: "+ "; }
+  .diff-lines .del { background: var(--stop-soft); color: #8a2a1a; }
+  .diff-lines .del::before { content: "\2212  "; }
+  .diff-lines .same { color: var(--muted); }
+  .diff-lines .same::before { content: "  "; }
+  .diff-lines .gap { color: var(--faint); text-align: center; }
   .drawer .files { font: 14px/1.6 ui-monospace, Menlo, monospace; padding-left: 20px; margin: 4px 0 12px; }
   .drawer .actions { display: flex; gap: 10px; margin-top: 16px; }
   .note { padding: 12px 14px; border-radius: var(--r); background: var(--paper); margin-top: 12px; }
@@ -283,6 +292,10 @@
       <section>
         <h2>Stopped</h2>
         <div id="stops"></div>
+      </section>
+      <section id="trusts-sec" hidden>
+        <h2>Trusted sessions</h2>
+        <div id="trusts"></div>
       </section>
       <section id="grants-sec">
         <h2>Approved for a while</h2>
@@ -633,6 +646,10 @@ function renderSide() {
   const grants = (status.grants || []).filter((g) => g.until > now);
   $("grants-sec").hidden = !grants.length;
   $("grants").replaceChildren(listOf(grants, (g) => [g.explain.replace(/\.$/, ""), `${agentName(g.agent)} in ${g.project}, until ${clock(g.until)}`, btn("End", "", async () => { await post("/grants/revoke", { id: g.id }); poll(); })]));
+  // Ending a trust tightens things, so the page can do it; starting one needs your phone or sudo.
+  const trusts = (status.trusts || []).filter((t) => t.until > now);
+  $("trusts-sec").hidden = !trusts.length;
+  $("trusts").replaceChildren(listOf(trusts, (t) => [`${agentName(t.agent)} in ${t.project}`, `Until ${clock(t.until)}, ${t.used} of ${t.limit} actions approved without asking`, btn("End", "", async () => { await post("/trust/end", { id: t.id }); poll(); })]));
   const ws = status.watches || [];
   $("watch-sec").hidden = !ws.length;
   $("watches").replaceChildren(listOf(ws, (w) => [w.label, `ID ${w.id} · ${w.query}`]));
@@ -673,7 +690,12 @@ function showEntry(e) {
   add("Risk", { low: "Everyday", medium: "Worth noting", high: "Needs a person", critical: "Never allowed" }[e.tier]);
   parts.push(dl);
   const cmd = raw(e);
-  if (cmd) parts.push(el("h3", "", "Exactly what it ran"), el("pre", "", cmd));
+  if (/^(Edit|MultiEdit|Write)$/.test(e.tool)) {
+    const area = el("div", "diff");
+    area.append(el("p", "result", "Loading the changes…"));
+    parts.push(el("h3", "", "What changed"), area);
+    api("/diff?seq=" + e.seq).then((r) => area.replaceChildren(...diffView(r.diff))).catch(() => area.replaceChildren(el("p", "result", "Urd doesn't have the changes for this entry.")));
+  } else if (cmd) parts.push(el("h3", "", "Exactly what it ran"), el("pre", "", cmd));
   const snap = snapshotOf(e.seq);
   if (snap) {
     const area = el("div");
@@ -685,6 +707,21 @@ function showEntry(e) {
   details.append(el("summary", "", "Technical details"), el("pre", "", JSON.stringify(parse(e.input), null, 2)), el("p", "result", `Entry #${e.seq}, fingerprint ${e.hash.slice(0, 16)}…`));
   parts.push(el("h3", "", ""), details);
   openDrawer(...parts);
+}
+/** A file change: what changed, added lines green and removed lines red. */
+function diffView(d) {
+  if (!d) return [el("p", "result", "No changes recorded.")];
+  const out = [el("p", "", d.summary || "")];
+  if (d.hidden) return [...out, el("p", "result", d.hidden)];
+  if (d.note) out.push(el("p", "result", d.note));
+  const box = el("div", "diff-lines");
+  for (const line of d.lines || []) {
+    if (line === "@") { box.append(el("div", "gap", "⋯")); continue; }
+    box.append(el("div", line[0] === "+" ? "add" : line[0] === "-" ? "del" : "same", line.slice(1) || " "));
+  }
+  out.push(box);
+  if (d.more) out.push(el("p", "result", `And ${d.more} more lines.`));
+  return out;
 }
 function fileList(title, files) {
   if (!files.length) return [];

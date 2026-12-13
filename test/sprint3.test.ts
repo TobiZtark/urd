@@ -616,3 +616,102 @@ test("a saved search added from the phone alerts the phone; removing it from the
   }
   assert.equal(watches.length, 0);
 });
+
+test("the phone's request says what, why it matters and whether it can be undone, in plain words", async () => {
+  await nextMessages(phone);
+  const pending = hook("git push --force origin feature");
+  const a = await waitForApproval(phone);
+  assert.match(a.explain, /Replace the shared copy of a branch/);
+  assert.match(a.why, /Changes other people sent to that branch can be lost/);
+  assert.equal(a.canTrust, true);
+  await sealedReply(phone, "reply", { type: "reply", id: a.id, decision: "deny" });
+  await pending;
+});
+
+test("a file change comes with what changes, and a secrets file's contents are never shown", async () => {
+  await nextMessages(phone);
+  const file = path.join(home, "proj", "app.ts");
+  const edit = request(ep, "POST", "/hook/claude-code", JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Write", tool_input: { file_path: path.join(home, ".zshrc"), content: "export A=1\nexport TOKEN=sk-ant-api03-abcdefghijklmnopqrstuv\n" }, urd_before: "export A=0\n", cwd: path.join(home, "proj"), session_id: "s" }), 20_000);
+  const a = await waitForApproval(phone);
+  assert.equal(a.diff.added, 2);
+  assert.equal(a.diff.removed, 1);
+  assert.ok(a.diff.lines.includes("-export A=0"));
+  assert.doesNotMatch(JSON.stringify(a.diff), /abcdefghijklmnop/, "keys are masked in the diff");
+  await sealedReply(phone, "reply", { type: "reply", id: a.id, decision: "deny" });
+  const done = (await edit).json as Record<string, any>;
+  // Saved beside the record, for the dashboard and urd diff.
+  const seq = Number(/#(\d+)/.exec(done.hookSpecificOutput.permissionDecisionReason)![1]);
+  const saved = (await request(ep, "GET", `/diff?seq=${seq}`)).json as { diff: { summary: string } };
+  assert.match(saved.diff.summary, /2 lines added, 1 removed in \.zshrc/);
+  // An everyday edit is saved too, worked out from the agent's own old and new text.
+  const r = (await request(ep, "POST", "/hook/claude-code", JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Edit", tool_input: { file_path: file, old_string: "a\nb\n", new_string: "a\nc\n" }, cwd: path.join(home, "proj"), session_id: "s" }))).json;
+  void r;
+  const log = (await request(ep, "GET", "/log?n=10")).json as { entries: Array<{ seq: number; tool: string }> };
+  const editSeq = log.entries.filter((e) => e.tool === "Edit").pop()!.seq;
+  const d = (await request(ep, "GET", `/diff?seq=${editSeq}`)).json as { diff: { lines: string[] } };
+  assert.deepEqual(d.diff.lines, [" a", "-b", "+c"]);
+  // A secrets file: what changed isn't shown at all.
+  const env = request(ep, "POST", "/hook/claude-code", JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Edit", tool_input: { file_path: path.join(home, "proj", ".env"), old_string: "KEY=old", new_string: "KEY=new" }, cwd: path.join(home, "proj"), session_id: "s" }), 20_000);
+  const b = await waitForApproval(phone);
+  assert.match(b.diff.hidden, /passwords or keys/);
+  assert.deepEqual(b.diff.lines, []);
+  await sealedReply(phone, "reply", { type: "reply", id: b.id, decision: "deny" });
+  await env;
+});
+
+test("trusting a session: its requests go through for a while, but secrets and sending data out still ask", async () => {
+  await nextMessages(phone);
+  const first = hook("git push --force origin feature");
+  const a = await waitForApproval(phone);
+  await sealedReply(phone, "reply", { type: "reply", id: a.id, decision: "allow", trust: 15 });
+  assert.equal(decisionOf(await first), "allow");
+  let st = (await request(ep, "GET", "/status")).json as { trusts: Array<{ id: string; used: number; limit: number }> };
+  assert.equal(st.trusts.length, 1);
+  // A different kind of risky action from the same session: no question.
+  const rm = await hook("rm -rf build");
+  assert.equal(decisionOf(rm), "allow");
+  assert.match(rm.hookSpecificOutput.permissionDecisionReason, /you trusted this session until/);
+  assert.equal((await nextMessages(phone)).filter((m) => m.type === "approval").length, 0);
+  // Another session of the same agent isn't covered.
+  const other = request(ep, "POST", "/hook/claude-code", JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "rm -rf build" }, cwd: path.join(home, "proj"), session_id: "another" }), 20_000);
+  const b = await waitForApproval(phone);
+  await sealedReply(phone, "reply", { type: "reply", id: b.id, decision: "deny" });
+  assert.equal(decisionOf((await other).json as Record<string, any>), "deny");
+  // Secrets still ask, even in the trusted session.
+  const secret = hook("cat .env");
+  const c = await waitForApproval(phone);
+  assert.match(c.explain, /passwords or keys/);
+  await sealedReply(phone, "reply", { type: "reply", id: c.id, decision: "deny" });
+  assert.equal(decisionOf(await secret), "deny");
+  st = (await request(ep, "GET", "/status")).json as typeof st;
+  assert.equal(st.trusts[0]!.used, 1);
+  // The dashboard or command line can end it (tightening); starting one needs sudo.
+  assert.equal((await request(ep, "POST", "/trust/start", JSON.stringify({ minutes: 30 }))).status, 403);
+  await nextMessages(phone);
+  await request(ep, "POST", "/trust/end", JSON.stringify({ id: st.trusts[0]!.id }));
+  let summary: Record<string, any> | undefined;
+  for (let i = 0; i < 50 && !summary; i++) {
+    summary = (await nextMessages(phone)).find((m) => m.type === "alert" && m.kind === "trust");
+    if (!summary) await new Promise((r) => setTimeout(r, 100));
+  }
+  assert.ok(summary, "you're told what it approved");
+  assert.match(summary!.text, /It approved 1 action without asking: Delete "build"/);
+  const again = hook("rm -rf build");
+  const d = await waitForApproval(phone);
+  await sealedReply(phone, "reply", { type: "reply", id: d.id, decision: "deny" });
+  assert.equal(decisionOf(await again), "deny");
+});
+
+test("stopping agents ends trust, and an agent can't trust its own session", async () => {
+  await nextMessages(phone);
+  const first = hook("git push --force origin feature");
+  const a = await waitForApproval(phone);
+  await sealedReply(phone, "reply", { type: "reply", id: a.id, decision: "allow", trust: 30 });
+  await first;
+  assert.equal(((await request(ep, "GET", "/status")).json as any).trusts.length, 1);
+  const self = await hook("urd trust 60");
+  assert.equal(decisionOf(self), "deny", "an agent running urd trust is blocked");
+  await sealedReply(phone, "command", { type: "freeze" });
+  for (let i = 0; i < 60 && ((await request(ep, "GET", "/status")).json as any).trusts.length; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(((await request(ep, "GET", "/status")).json as any).trusts.length, 0);
+});

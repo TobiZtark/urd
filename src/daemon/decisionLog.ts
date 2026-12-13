@@ -12,6 +12,7 @@ export type DecidedBy =
   | "standing" // a standing approval ("always allow this here")
   | "stopped" // agents or this agent were stopped
   | "company" // the company's approvers answered in its control centre
+  | "trusted-session" // you trusted this agent session for a while
   | "unattended-mode"; // the agent's mode could skip prompts, so Urd denied
 
 export interface Decision {

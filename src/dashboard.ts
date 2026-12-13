@@ -20,7 +20,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const PAGE = path.resolve(here, "..", "..", "dashboard", "index.html");
 
 /** Daemon questions the page may ask. Nothing else is relayed. */
-const READ_ONLY = new Set(["/log", "/status", "/verify", "/entry", "/snapshots", "/health", "/pending", "/summary", "/sessions", "/page", "/watches", "/export"]);
+const READ_ONLY = new Set(["/log", "/status", "/verify", "/entry", "/snapshots", "/health", "/pending", "/summary", "/sessions", "/page", "/watches", "/export", "/diff", "/trusts"]);
 
 export interface RunningDashboard {
   url: string;
@@ -107,7 +107,7 @@ export function startDashboard(ep: Endpoint, port = 0): Promise<RunningDashboard
           if (!ref.agent) return send(400, { error: "which session?" });
           return send(200, await rollbackSession(ep, { agent: ref.agent, session: ref.session ?? null, cwd: ref.cwd ?? null }));
         }
-        for (const [path_, daemonPath] of [["/api/stop", "/stop"], ["/api/deny-all", "/deny-all"], ["/api/allowances/remove", "/allowances/remove"], ["/api/watches/add", "/watches/add"]] as const) {
+        for (const [path_, daemonPath] of [["/api/stop", "/stop"], ["/api/deny-all", "/deny-all"], ["/api/allowances/remove", "/allowances/remove"], ["/api/watches/add", "/watches/add"], ["/api/trust/end", "/trust/end"]] as const) {
           if (rest !== path_) continue;
           const body = await new Promise<string>((resolve) => {
             let b = "";

@@ -25,17 +25,19 @@ export function describeCall(call: ToolCall): string {
   return s.length > 500 ? s.slice(0, 497) + "..." : s;
 }
 
-/** Claude Code's response format for a PreToolUse hook. */
-export function claudeCodeResponse(v: Verdict): Record<string, unknown> {
+/**
+ * Claude Code's response format for a PreToolUse hook. The reason is what you read in the
+ * approval prompt (and the agent reads when it's blocked), so it's in plain words: what this
+ * does, why that matters, and whether it can be undone.
+ */
+export function claudeCodeResponse(v: Verdict, plain?: { action: string; why: string; undo: string | null; seq: number }): Record<string, unknown> {
   if (v.decision === "pass") return {};
+  const said = plain ? `${plain.action} ${plain.why}${plain.undo ? ` ${plain.undo}` : ""} (Urd #${plain.seq})` : v.summary;
   return {
     hookSpecificOutput: {
       hookEventName: "PreToolUse",
       permissionDecision: v.decision,
-      permissionDecisionReason:
-        v.decision === "deny"
-          ? `Blocked by Urd (${v.tier} risk): ${v.summary}`
-          : `Urd flagged this as ${v.tier} risk: ${v.summary}`,
+      permissionDecisionReason: v.decision === "deny" ? `Blocked by Urd: ${said}` : `Urd asks you: ${said}`,
     },
   };
 }

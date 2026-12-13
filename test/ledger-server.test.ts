@@ -78,7 +78,7 @@ test("daemon answers Claude Code hooks and records each call", async () => {
 
     const ask = await post(d.port, { ...base, tool_name: "Bash", tool_input: { command: "rm -rf build" } });
     assert.equal(ask.json.hookSpecificOutput.permissionDecision, "ask");
-    assert.match(ask.json.hookSpecificOutput.permissionDecisionReason, /high risk/);
+    assert.match(ask.json.hookSpecificOutput.permissionDecisionReason, /^Urd asks you: Delete "build" and everything inside/);
 
     const deny = await post(d.port, { ...base, tool_name: "Bash", tool_input: { command: "rm -rf ~" } });
     assert.equal(deny.json.hookSpecificOutput.permissionDecision, "deny");

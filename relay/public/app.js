@@ -273,6 +273,12 @@ function render() {
       }),
     ])));
 
+  // Trusted sessions: what they've approved so far, and a way to end each one.
+  const trusts = (st.trusts || []).filter((x) => x.until > now);
+  $("sec-trusts").hidden = !trusts.length;
+  $("trusts").replaceChildren(...trusts.map((x) =>
+    row("✓", "ok", `${agentName(x.agent)} in ${x.project}`, `Trusted until ${clock(x.until)}. ${x.used} of ${x.limit} actions approved so far.`, [button("End now", "", () => command({ type: "end-trust", id: x.id }, "Ended. A list of what it approved is on its way."))])));
+
   // Approved for a while / always
   const grants = (st.grants || []).filter((x) => x.until > now);
   $("sec-grants").hidden = !grants.length;
@@ -365,13 +371,36 @@ async function command(obj, done) {
 function approvalCard(a, now) {
   const card = el("div", `card ${a.tier}`);
   const who = el("div", "who", `${agentName(a.agent || a.tool)} in ${a.project || "a project"}`);
+  // What it does, why that matters, and whether it can be undone: in plain words.
   const what = el("div", "what", plain(a.explain || a.summary));
-  const toggle = button("Show the exact command", "text", () => {
-    cmd.hidden = !cmd.hidden;
-    toggle.textContent = cmd.hidden ? "Show the exact command" : "Hide the command";
+  const parts = [who, what];
+  if (a.why) parts.push(el("p", "why", a.why));
+  if (a.undo) parts.push(el("p", "undo", a.undo));
+  // A long run of requests, or a late hour, is when a yes is least considered: say so.
+  const caution = [a.burst ? `This is request ${a.burst} from this session in 10 minutes.` : "", a.night ? "It's late: take a second look." : ""].filter(Boolean).join(" ");
+  if (caution) parts.push(el("div", "caution", caution));
+
+  // The file change itself, when it's one.
+  if (a.diff) {
+    const box = diffBox(a.diff);
+    box.hidden = true;
+    const t = button(`Show the changes (${a.diff.summary})`, "text", () => {
+      box.hidden = !box.hidden;
+      t.textContent = box.hidden ? `Show the changes (${a.diff.summary})` : "Hide the changes";
+    });
+    parts.push(t, box);
+  }
+  // The exact command and Urd's own reason, for anyone who wants them.
+  const details = el("div", "details");
+  details.hidden = true;
+  details.append(el("div", "label", "Exactly what it runs"), el("div", "cmd", a.what));
+  if (a.summary && a.summary !== a.explain) details.append(el("div", "label", "What Urd found"), el("p", "small", a.summary));
+  const toggle = button("Show the details", "text", () => {
+    details.hidden = !details.hidden;
+    toggle.textContent = details.hidden ? "Show the details" : "Hide the details";
   });
-  const cmd = el("div", "cmd", a.what);
-  cmd.hidden = true;
+  parts.push(toggle, details);
+
   const total = Math.max(1, a.expires - (a.sentAt || a.expires - 120000));
   const left = Math.max(0, a.expires - now);
   const timer = el("div", "timer");
@@ -385,19 +414,62 @@ function approvalCard(a, now) {
   const also = el("div", "also");
   // Root access is approved one action at a time: with root, an agent could switch Urd off.
   const single = (a.rules || []).some((r) => ["admin-rights", "sudo-password", "tamper-urd", "bait-touched"].includes(r));
-  if (single) also.append(el("div", "s", "Administrator (root) access is approved one action at a time."));
+  if (single) also.append(el("p", "s", "Administrator access is approved one action at a time."));
   else {
-    also.append(button("Approve for 10 minutes", "text", () => answer(a, "allow", { minutes: 10 })));
+    also.append(button("Approve, and the same kind for 10 minutes", "text", () => answer(a, "allow", { minutes: 10 })));
     // Sending data out or touching secrets is never approved for good.
-    if (a.noStanding) also.append(el("div", "s", "This kind of action can't be always allowed."));
-    else also.append(button("Always allow here", "text", () => answer(a, "allow", { always: true })));
+    if (a.noStanding) also.append(el("p", "s", "This kind of action can't be always allowed."));
+    else also.append(button("Always allow this here", "text", () => answer(a, "allow", { always: true })));
+    if (a.canTrust) also.append(button(`Trust this session for a while…`, "text", () => openTrustSheet(a)));
   }
-  // A long run of requests, or a late hour, is when a yes is least considered: say so.
-  const caution = [a.burst ? `This is request ${a.burst} from this session in 10 minutes.` : "", a.night ? "It's late: take a second look." : ""].filter(Boolean).join(" ");
-  const cautionEl = caution ? [el("div", "caution", caution)] : [];
   const stopper = button(`Stop ${agentName(a.agent)}…`, "text danger-text stopper", () => openStopSheet({ agent: a.agent, session: a.session, cwd: a.cwd }));
-  card.append(who, what, ...cautionEl, toggle, cmd, timer, tl, answerRow, also, stopper);
+  card.append(...parts, timer, tl, answerRow, also, stopper);
   return card;
+}
+
+/** A file change: a short summary, then the changed lines, added in green and removed in red. */
+function diffBox(d) {
+  const box = el("div", "diff");
+  if (d.hidden) {
+    box.append(el("p", "small", d.hidden));
+    return box;
+  }
+  if (d.note) box.append(el("p", "small muted", d.note));
+  const pre = el("div", "diff-lines");
+  for (const line of d.lines || []) {
+    if (line === "@") {
+      pre.append(el("div", "gap", "⋯"));
+      continue;
+    }
+    const kind = line[0] === "+" ? "add" : line[0] === "-" ? "del" : "same";
+    pre.append(el("div", kind, line.slice(1) || " "));
+  }
+  box.append(pre);
+  if (d.more) box.append(el("p", "small muted", `And ${d.more} more lines.`));
+  return box;
+}
+
+// --- Trust sheet: stop asking about this session for a while ---
+function openTrustSheet(a) {
+  $("sheet-title").textContent = `Trust ${agentName(a.agent)} in ${a.project || "this project"}`;
+  const intro = el("div", "sheet-intro");
+  intro.append(
+    el("p", "", "This request is approved, and so is everything this session asks for until the time is up, up to 40 actions."),
+    el("p", "small muted", "These still ask every time: passwords and keys, sending data out, publishing, administrator access and changes to Urd. Everything is recorded, and you get a list of what was approved when it ends."),
+  );
+  const opts = [intro];
+  for (const m of [15, 30, 60]) {
+    const b = el("button", "option");
+    b.type = "button";
+    b.append(el("b", "", `For ${m} minutes`), el("span", "", m === 60 ? "For a long task you're keeping an eye on." : m === 30 ? "For most tasks." : "For a quick job."));
+    b.onclick = () => {
+      closeSheet();
+      answer(a, "allow", { trust: m });
+    };
+    opts.push(b);
+  }
+  $("sheet-options").replaceChildren(...opts);
+  $("sheet").hidden = $("sheet-scrim").hidden = false;
 }
 
 // --- Stop sheet: how much to stop ---
@@ -439,10 +511,11 @@ async function answer(a, decision, extra = {}) {
     if (decision === "allow" && (a.burst || a.night) && !confirm(`${a.burst ? `This session has asked ${a.burst} times in 10 minutes. ` : ""}Approve: ${plain(a.explain || a.summary)}?`)) return;
     if (decision === "allow" && !(await confirmIdentity())) return;
     if (extra.always && !confirm(`Always allow this for ${agentName(a.agent)} in ${a.project}? It won't ask again until you remove it.`)) return;
+    if (extra.trust && !confirm(`Trust this ${agentName(a.agent)} session in ${a.project} for ${extra.trust} minutes?`)) return;
     await reply("reply", { type: "reply", id: a.id, decision, ...extra });
     answered.add(a.id);
     approvals.delete(a.id);
-    note(decision === "deny" ? "Denied." : extra.minutes ? `Approved, and the same kind of action for ${extra.minutes} minutes.` : extra.always ? "Approved, and always allowed here from now on." : "Approved.");
+    note(decision === "deny" ? "Denied." : extra.trust ? `Approved, and this session is trusted for ${extra.trust} minutes. End it any time under Trusted sessions.` : extra.minutes ? `Approved, and the same kind of action for ${extra.minutes} minutes.` : extra.always ? "Approved, and always allowed here from now on." : "Approved.");
     render();
   } catch (e) {
     error(e.message);

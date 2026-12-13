@@ -155,7 +155,39 @@ export class Ledger {
     } catch {
       this.searchable = false; // read-only, or SQLite without full-text search: searching falls back to plain matching
     }
+    // What file changes changed, beside the record (not signed or chained), for "show the changes".
+    // Kept 30 days. The record itself has what the agent sent; this adds the file as it was.
+    try {
+      this.db.exec(`CREATE TABLE IF NOT EXISTS diffs (seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, diff TEXT NOT NULL)`);
+      this.diffable = true;
+    } catch {
+      this.diffable = false;
+    }
     if (opts.keyDir) this.loadKeys(opts.keyDir);
+  }
+
+  private diffable = false;
+
+  /** The most recent entry an agent asked about (for trusting its session), since a time. */
+  lastAsk(sinceMs: number): LedgerEntry | null {
+    const r = this.db.prepare("SELECT * FROM entries WHERE decision = 'ask' AND agent NOT IN ('user', 'urd') AND ts >= ? ORDER BY seq DESC LIMIT 1").get(new Date(sinceMs).toISOString()) as LedgerEntry | undefined;
+    return r ?? null;
+  }
+
+  saveDiff(seq: number, diff: unknown): void {
+    if (!this.diffable) return;
+    try {
+      this.db.prepare("INSERT OR REPLACE INTO diffs (seq, at, diff) VALUES (?, ?, ?)").run(seq, Date.now(), JSON.stringify(diff));
+      if (seq % 200 === 0) this.db.prepare("DELETE FROM diffs WHERE at < ?").run(Date.now() - 30 * 86_400_000);
+    } catch {
+      // read-only record: diffs are a convenience
+    }
+  }
+
+  getDiff(seq: number): unknown {
+    if (!this.diffable) return null;
+    const r = this.db.prepare("SELECT diff FROM diffs WHERE seq = ?").get(seq) as { diff: string } | undefined;
+    return r ? (JSON.parse(r.diff) as unknown) : null;
   }
 
   private searchable = false;

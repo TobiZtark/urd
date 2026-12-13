@@ -82,6 +82,9 @@ Usage:
   urd enroll URL TOKEN          Join this machine to your company's control centre (needs sudo)
   urd unenroll                  Leave the company (needs sudo)
   urd watch [add WORDS]         Saved searches: get an alert whenever an agent does this (sudo urd watch remove ID)
+  sudo urd trust [15|30|60]     Stop asking about the agent session that asked last, for a while (secrets, sending
+                                data out, publishing and admin access still ask). urd trust --list, urd trust --end
+  urd diff ENTRY                What a file change changed (entry number from the record)
   urd notify [--test]           Show desktop notifications when an agent needs your approval (the
                                 installer starts this for you); --test also tests your phone
   urd decisions [--slow|--denied|--problems] [--agent ID] [-n N] [--json]
@@ -786,6 +789,12 @@ async function main(argv: string[]): Promise<number> {
     case "watch":
       return watchCommand(args);
 
+    case "trust":
+      return trustCommand(args);
+
+    case "diff":
+      return diffCommand(args);
+
     case "enroll":
       return enrollCommand(args);
 
@@ -899,6 +908,20 @@ async function hookCommand(args: string[]): Promise<number> {
       input.urd_existing_scripts = (JSON.parse(fs.readFileSync(abs, "utf8")) as { scripts?: Record<string, string> }).scripts ?? {};
     } catch {
       input.urd_existing_scripts = fs.existsSync(String(target)) ? null : {};
+    }
+  }
+  // A whole-file write: the file as it is now, so the person deciding sees what changes, not just
+  // the new text. Small text files only; the daemon never shows a secrets file's contents.
+  if (input.tool_name === "Write" && typeof target === "string") {
+    try {
+      const abs = path.resolve(typeof input.cwd === "string" ? input.cwd : process.cwd(), target);
+      const st = fs.statSync(abs);
+      if (st.isFile() && st.size <= 256 * 1024) {
+        const text = fs.readFileSync(abs, "utf8");
+        if (!text.includes("\u0000")) input.urd_before = text;
+      }
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") input.urd_before = null;
     }
   }
   // Tell the daemon how long it has, leaving time to answer.
@@ -1146,8 +1169,10 @@ async function doctor(args: string[]): Promise<number> {
   else bad(`Record has been altered: ${record.problems[0]}`);
 
   const ep = endpointFrom(args);
+  let health: unknown = null;
   try {
     const r = await request(ep, "GET", "/health", undefined, 2000);
+    health = r.json;
     const h = r.json as { version: string; policyError: string | null; checkMs?: { recent: number; median: number; slowest: number } | null };
     ok(`Daemon is running on ${describe(ep)} (version ${h.version})`);
     if (h.policyError) bad(`Daemon kept an older policy because the file has an error: ${h.policyError}`);
@@ -1180,8 +1205,10 @@ async function doctor(args: string[]): Promise<number> {
   }
 
   // Desktop notifications come from `urd notify` running in your login session.
-  const notifier = listProcesses().some((p) => /\bnotify\b/.test(p.args) && /urd|cli\.js/.test(p.args) && !/--test/.test(p.args));
-  if (notifier) ok("Desktop notifications are on: you'll see one when an agent needs your approval");
+  // The daemon knows when a notifier last asked it for notices (every 15 to 25 seconds while one runs).
+  const lastNotifier = (health as { notifier?: number | null } | null)?.notifier ?? null;
+  const notifier = (lastNotifier !== null && Date.now() - lastNotifier < 60_000) || listProcesses().some((p) => (/\bnotify\b/.test(p.args) && /urd|cli\.js/.test(p.args) && !/--test/.test(p.args)) || /Urd Notifications/.test(p.args));
+  if (notifier) ok(`Desktop notifications are on: you'll see one when an agent needs your approval${process.platform === "darwin" ? ". Nothing showing? Run: urd notify --test" : ""}`);
   else warn("Desktop notifications are off. Run the install script again, or start them with: urd notify &");
 
   const hs = hookStatus();
@@ -1426,12 +1453,46 @@ function desktopNotify(title: string, subtitle: string, text: string): boolean {
  * Desktop notifications for things that need you: an agent waiting for your approval, and alerts.
  * Runs in your login session (the installer starts it), since the daemon's own user can't show any.
  */
+/** The title, subtitle and text a desktop notification shows for a notice. */
+function noticeWords(n: { kind: string; where?: string; agent: string; project: string; text: string }): [string, string, string] | null {
+  const who = n.agent ? `${agentLabel(n.agent)}${n.project ? ` in ${n.project}` : ""}` : "";
+  if (n.kind === "approval") return [n.where === "phone" ? "Urd: approve on your phone" : n.where === "company" ? "Urd: waiting for your company's approvers" : "Urd: an agent needs your approval", who, n.text];
+  if (n.kind === "alert") return ["Urd alert", who, n.text];
+  if (n.kind === "test") return ["Urd", "Test", n.text];
+  return null;
+}
+
 async function notifyCommand(args: string[]): Promise<number> {
   const ep = endpointFrom(args);
+  // For the Mac notifier app: wait a little for new notices and print them, one per line, for it to
+  // show. The first line is the newest notice's number, to pass back as --after next time.
+  if (args.includes("--once")) {
+    const after = Number(args[args.indexOf("--after") + 1] ?? -1);
+    if (!Number.isFinite(after) || after < 0) {
+      console.log(((await request(ep, "GET", "/notices", undefined, 5000)).json as { last: number }).last);
+      return 0;
+    }
+    const r = (await request(ep, "GET", `/notices?after=${after}&wait=15`, undefined, 25_000)).json as { notices: Array<{ id: number; kind: string; where?: string; agent: string; project: string; text: string }>; last: number };
+    const lines = [String(r.last < after ? 0 : Math.max(after, r.last))];
+    const clean = (t: string) => t.replace(/[\t\r\n]+/g, " ").slice(0, 300);
+    for (const n of r.notices) {
+      const w = noticeWords(n);
+      if (w) lines.push(w.map(clean).join("\t"));
+    }
+    console.log(lines.join("\n"));
+    return 0;
+  }
   if (args.includes("--test")) {
-    const r = (await request(ep, "POST", "/notices/test", "{}", 20_000)).json as { phone: { phones: number; sent: number } | { error: string } | null };
-    const shown = desktopNotify("Urd", "Test", "Notifications from Urd reach this computer.");
-    console.log(shown ? "Sent a test notification to this computer." : "Couldn't show a notification on this computer.");
+    const r = (await request(ep, "POST", "/notices/test", "{}", 20_000)).json as { phone: { phones: number; sent: number } | { error: string } | null; notifier?: number | null };
+    if (process.platform === "darwin") {
+      // The notifier app shows it, as "Urd Notifications", the way real ones arrive.
+      const seen = r.notifier && Date.now() - r.notifier < 60_000;
+      console.log(seen ? "Sent a test notification to this computer. It comes from \"Urd Notifications\"." : "Urd's notifier app isn't running, so nothing will show on this computer. Run the install script again.");
+      if (seen) console.log("Nothing showed? Open System Settings → Notifications → Urd Notifications and turn on Allow notifications. Also check Focus (Do Not Disturb) is off.");
+    } else {
+      const shown = desktopNotify("Urd", "Test", "Notifications from Urd reach this computer.");
+      console.log(shown ? "Sent a test notification to this computer." : "Couldn't show a notification on this computer.");
+    }
     if (!r.phone) console.log("No phone is paired.");
     else if ("error" in r.phone) console.log(`Couldn't send a test to your phone: ${r.phone.error}`);
     else if (r.phone.sent === r.phone.phones) console.log(`Sent a test notification to ${r.phone.sent} phone(s). If it doesn't arrive, check the phone's notification settings for your browser.`);
@@ -1456,14 +1517,8 @@ async function notifyCommand(args: string[]): Promise<number> {
       failures = 0;
       for (const n of r.notices) {
         after = Math.max(after, n.id);
-        const who = n.agent ? `${agentLabel(n.agent)}${n.project ? ` in ${n.project}` : ""}` : "";
-        if (n.kind === "approval") {
-          desktopNotify(n.where === "phone" ? "Urd: approve on your phone" : n.where === "company" ? "Urd: waiting for your company's approvers" : "Urd: an agent needs your approval", who, n.text);
-        } else if (n.kind === "alert") {
-          desktopNotify("Urd alert", who, n.text);
-        } else if (n.kind === "test") {
-          desktopNotify("Urd", "Test", n.text);
-        }
+        const w = noticeWords(n);
+        if (w) desktopNotify(...w);
       }
       failures = 0;
     } catch {
@@ -1526,6 +1581,79 @@ async function unenrollCommand(): Promise<number> {
   fs.rmSync(fleetPath(dir), { force: true });
   fs.rmSync(machineKeyPath(dir), { force: true });
   console.log(`Left ${cfg.org.name}. Restart Urd for it to stop checking in. The company's control centre will show the machine as quiet; an admin can remove it there.`);
+  return 0;
+}
+
+/** Trust an agent session for a while, so it stops asking about everyday risky actions. */
+async function trustCommand(args: string[]): Promise<number> {
+  const ep = endpointFrom(args);
+  const words = args.filter((a) => !a.startsWith("--"));
+  const until = (t: number) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (args.includes("--list") || args.includes("--end")) {
+    if (args.includes("--end")) {
+      const r = (await request(ep, "POST", "/trust/end", JSON.stringify({ id: words[0] ?? "all" }), 5000)).json as { ended: number };
+      console.log(r.ended ? `Ended ${r.ended} trust${r.ended === 1 ? "" : "s"}. You'll get a summary of what was approved.` : "Nothing to end.");
+      return 0;
+    }
+    const r = (await request(ep, "GET", "/trusts", undefined, 5000)).json as { trusts: Array<{ id: string; agent: string; project: string; until: number; used: number; limit: number; by: string }> };
+    if (!r.trusts.length) return console.log("No session is trusted right now."), 0;
+    for (const t of r.trusts) console.log(`${t.id}  ${agentLabel(t.agent)} in ${t.project}, until ${until(t.until)}, ${t.used} of ${t.limit} actions used (${t.by})`);
+    console.log("\nEnd one: urd trust --end ID   (or all: urd trust --end)");
+    return 0;
+  }
+  const minutes = Number(words[0] ?? 30);
+  if (![15, 30, 60].includes(minutes)) return console.error("Trust lasts 15, 30 or 60 minutes: sudo urd trust 30"), 2;
+  const seq = args.find((a) => a.startsWith("--entry="))?.slice(8);
+  const c = (await request(ep, "POST", "/trust/start", JSON.stringify({ check: true, seq: seq ? Number(seq) : undefined }), 5000)).json as { candidate?: { agent: string; project: string; lastAsked: string; seq: number }; error?: string };
+  if (!c.candidate) return console.error(c.error ?? "No session to trust."), 1;
+  let token: string;
+  try {
+    token = fs.readFileSync(controlTokenPath(urdHome()), "utf8").trim();
+  } catch {
+    console.error("Trusting a session means Urd stops asking about its actions, so it needs root: sudo urd trust " + minutes + "   (or use your phone)");
+    return 1;
+  }
+  console.log(`Trust ${agentLabel(c.candidate.agent)} in ${c.candidate.project} for ${minutes} minutes?`);
+  console.log(`It last asked about #${c.candidate.seq}: ${c.candidate.lastAsked}`);
+  console.log("It covers this session only, up to 40 actions. Secrets, sending data out, publishing and admin access still ask.");
+  if (!(await confirm("Trust it? [y/N] "))) return console.log("Nothing changed."), 0;
+  const r = (await request(ep, "POST", "/trust/start", JSON.stringify({ token, minutes, seq: c.candidate.seq }), 5000)).json as { trust?: { id: string; until: number }; error?: string };
+  if (!r.trust) return console.error(r.error ?? "Couldn't start it."), 1;
+  console.log(`Trusted until ${until(r.trust.until)} (${r.trust.id}). End it any time: urd trust --end ${r.trust.id}`);
+  return 0;
+}
+
+async function confirm(question: string): Promise<boolean> {
+  if (!process.stdin.isTTY) return false;
+  process.stdout.write(question);
+  return new Promise((resolve) => {
+    process.stdin.setEncoding("utf8");
+    process.stdin.once("data", (d) => {
+      process.stdin.pause();
+      resolve(/^y(es)?$/i.test(String(d).trim()));
+    });
+  });
+}
+
+/** What a file change changed, as a coloured diff. */
+async function diffCommand(args: string[]): Promise<number> {
+  const seq = Number(args.find((a) => /^#?\d+$/.test(a))?.replace("#", ""));
+  if (!seq) return console.error("Usage: urd diff ENTRY   (the entry number, from urd log or the dashboard)"), 2;
+  const r = await request(endpointFrom(args), "GET", `/diff?seq=${seq}`, undefined, 5000);
+  const j = r.json as { diff?: { file: string; summary: string; lines: string[]; more: number; hidden?: string; note?: string }; error?: string };
+  if (!j.diff) return console.error(j.error ?? "No changes for that entry."), 1;
+  const tty = process.stdout.isTTY;
+  const paint = (code: string, t: string) => (tty ? `\x1b[${code}m${t}\x1b[0m` : t);
+  console.log(paint("1", `${j.diff.file}`) + `  ${j.diff.summary}`);
+  if (j.diff.hidden) return console.log(j.diff.hidden), 0;
+  if (j.diff.note) console.log(paint("2", j.diff.note));
+  for (const l of j.diff.lines) {
+    if (l === "@") console.log(paint("36", "…"));
+    else if (l[0] === "+") console.log(paint("32", l));
+    else if (l[0] === "-") console.log(paint("31", l));
+    else console.log(l);
+  }
+  if (j.diff.more) console.log(paint("2", `…and ${j.diff.more} more lines`));
   return 0;
 }
 

@@ -103,7 +103,7 @@ test("after reading a secret, sending anything out is asked about, in that sessi
   assert.equal(decision(await hook("thief", "Read", { file_path: path.join(proj, ".env") })), "ask");
   const out = await hook("thief", "Bash", { command: "curl https://api.example.com/status" });
   assert.equal(decision(out), "ask");
-  assert.match(out.hookSpecificOutput.permissionDecisionReason, /read \.env/);
+  assert.match(out.hookSpecificOutput.permissionDecisionReason, /after reading \.env/);
   assert.equal(decision(await hook("thief", "Bash", { command: "ls -la" })), "pass", "local work carries on");
   assert.equal(decision(await hook("quiet", "Bash", { command: "curl https://api.example.com/status" })), "pass", "other sessions aren't affected");
   assert.equal(decision(await hook("thief", "WebFetch", { url: "https://example.com/?q=hello" })), "ask");
