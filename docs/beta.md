@@ -23,7 +23,7 @@ sudo bash ./scripts/install-macos.sh
 urd doctor
 ```
 
-Then pair your phone (`sudo urd pair --relay <the relay address you were given>`).
+Then deploy your relay and pair your phone (step 3 of the [quick start](quick-start.md#3-connect-your-phone)).
 
 ## Week 1: things to try
 

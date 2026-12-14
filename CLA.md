@@ -26,7 +26,7 @@ To the fullest extent permitted by applicable law, you waive and agree not to as
 
 You grant the Maintainer, and anyone who receives software or services distributed by or through the Maintainer, a perpetual, worldwide, non-exclusive, no-charge, royalty-free, and irrevocable patent license to make, have made, use, offer to sell, sell, import, and otherwise transfer your Contributions. This license applies only to patent claims licensable by you that are necessarily infringed by your Contribution alone or by the combination of your Contribution with Urd as it existed at the time of submission.
 
-**Defensive Termination:** If you (or an entity acting on your behalf) initiate patent litigation against the Maintainer or any user alleging that Urd or a Contribution directly or contributorily infringes a patent, any patent licenses granted to you under this agreement for Urd terminate automatically as of the date such litigation is filed.
+**Defensive Termination:** If you (or an entity acting on your behalf) initiate patent litigation against the Maintainer or any user alleging that Urd or a Contribution directly or contributorily infringes a patent, any patent licenses granted to you for Urd under the Apache License 2.0 terminate as of the date such litigation is filed, as section 3 of that license provides.
 
 ## 4. Your Representations
 

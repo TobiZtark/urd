@@ -7,7 +7,7 @@ Urd checks what your AI agents do before they do it, keeps a record you can trus
 You need a Mac (Linux works too) and Node.js 22.13 or later.
 
 ```sh
-tar xzf urd-*.tar.gz && cd urd                         # or clone the repository
+git clone https://github.com/TobiZtark/urd && cd urd
 npm install && npm run build
 sudo bash ./scripts/install-macos.sh                    # Linux: sudo bash ./scripts/install-linux.sh
 ```
@@ -17,6 +17,8 @@ The installer:
 - creates a separate system user for Urd, so agents running as you can't change its record or switch it off;
 - connects **Claude Code**, **Cursor** and **Antigravity** through their hooks;
 - starts Urd in the background, and again after every restart.
+
+It runs as root, so read it first: it prints each step, and [every file and setting it changes](how-it-works.md#what-the-installer-changes) is listed. `sudo bash ./scripts/uninstall-macos.sh` (or `uninstall-linux.sh`) removes it all.
 
 Check it:
 
@@ -49,7 +51,7 @@ Approvals, alerts and the stop button on your phone need a small relay server th
 sudo urd pair --relay https://your-relay.fly.dev
 ```
 
-Scan the QR code, check the words match on both screens, and turn on notifications. On iPhone, add the page to your Home Screen first.
+Scan the QR code, check both screens show the same code, and turn on notifications. On iPhone, add the page to your Home Screen first.
 
 From then on:
 

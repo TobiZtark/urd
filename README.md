@@ -37,7 +37,7 @@ sudo bash ./scripts/install-macos.sh     # or: sudo bash ./scripts/install-linux
 urd doctor
 ```
 
-Run the install script again to update; your policy and record are kept. Then restart your agents. On a server or cloud machine, see [docs/cloud.md](docs/cloud.md).
+The install script runs as root, so read it first: here's [everything it changes](docs/how-it-works.md#what-the-installer-changes). Run it again to update; your policy and record are kept. Then restart your agents. On a server or cloud machine, see [docs/cloud.md](docs/cloud.md).
 
 The [quick start](docs/quick-start.md) walks through trying it, connecting your phone and protecting your secrets files.
 

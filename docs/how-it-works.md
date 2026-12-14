@@ -37,7 +37,7 @@ urd freeze                  # stop all agents now (anyone can)
 sudo urd resume             # let them run again (needs your password, so an agent can't)
 ```
 
-- **End-to-end encrypted.** Your computer and phone agree on a key (ECDH P-256, AES-GCM). Ratatoskr, the relay in between, only ever forwards ciphertext; it can't read a request or forge an answer. The 6-digit code you compare when pairing catches a relay that tries to swap keys.
+- **End-to-end encrypted.** Your computer and phone agree on a key (ECDH P-256, AES-GCM). The relay in between only ever forwards ciphertext; it can't read a request or forge an answer. The 6-digit code you compare when pairing catches a relay that tries to swap keys.
 - **Replays and forgeries are ignored.** Every answer carries a one-time nonce and a timestamp, and only answers to a request that is still waiting count. Messages from phones you didn't confirm, or that were altered on the way, are dropped and logged.
 - **No answer means no.** If your phone doesn't answer within 2 minutes (change it with `sudo urd approval-wait <seconds>`), or the relay can't be reached, the call is denied and the agent is told why. Urd never approves on its own: an approval always comes from you.
 - **Stopping agents sticks.** A freeze survives restarts, denies anything still waiting, and blocks new prompts until you resume from your phone or with `sudo urd resume`.
@@ -104,6 +104,26 @@ This:
 - runs the daemon on a Unix socket in a folder only that user can write to, so nobody can impersonate it;
 - connects Claude Code through a **root-owned managed setting**, so an agent can't remove the hook;
 - puts the policy in a root-owned file. Editing it needs your password: `sudo nano /usr/local/etc/urd/policy.yaml` on macOS, `/etc/urd/policy.yaml` on Linux. Changes apply on the next tool call.
+
+### What the installer changes
+
+Every file and setting, so you can check before running it with sudo (the scripts are about 230 lines on macOS and 120 on Linux, and print each step):
+
+| | macOS | Linux |
+| --- | --- | --- |
+| System user | `_urd` (hidden, no shell, no home) | `urd` (system user, no shell, no home) |
+| Program and its own Node.js | `/usr/local/lib/urd` | `/opt/urd` |
+| `urd` command | `/usr/local/bin/urd` (a link) | `/usr/local/bin/urd` (a link) |
+| Policy | `/usr/local/etc/urd/policy.yaml` | `/etc/urd/policy.yaml` |
+| Record, snapshots index, keys | `/usr/local/var/urd` | `/var/lib/urd` |
+| Socket and logs | `/usr/local/var/run/urd`, `/usr/local/var/log/urd` | `/run/urd`, and logs in the journal (`journalctl -u urd`) |
+| Background service | `/Library/LaunchDaemons/dev.urd.daemon.plist` | `/etc/systemd/system/urd.service` |
+| Claude Code hook | `/Library/Application Support/ClaudeCode/managed-settings.d/` | `/etc/claude-code/managed-settings.d/` |
+| Cursor hook | `/Library/Application Support/Cursor/hooks.json` | `/etc/cursor/hooks.json` |
+| Antigravity hook | `~/.gemini/config/hooks.json` | `~/.gemini/config/hooks.json` |
+| Notifications | "Urd Notifications" app in `/usr/local/lib/urd`, started by `~/Library/LaunchAgents/dev.urd.notify.plist` | |
+
+It also removes Urd's development-mode hooks from your own `~/.claude/settings.json` and `~/.cursor/hooks.json`. Nothing is downloaded while it runs. The uninstall scripts remove all of the above (add `--keep-record` to keep the record).
 
 ## Trying it without installing
 

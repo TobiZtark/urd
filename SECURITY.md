@@ -4,7 +4,7 @@ Urd sits between AI agents and your computer. It checks each action before it ru
 
 ## Reporting a vulnerability
 
-Please report security problems privately, not in a public issue: email **tobistark.a@gmail.com** with what you did, what happened, and the output of `urd report` if you can. Once the repository is public, **Report a vulnerability** on its Security tab works too. You'll get a reply within 3 working days. Ways around Urd that we confirm are added to the bypass suite (`test/bypass.test.ts`) and fixed in the open.
+Please report security problems privately, not in a public issue: email **tobistark.a@gmail.com** with what you did, what happened, and the output of `urd report` if you can. Or use **Report a vulnerability** on the repository's Security tab. You'll get a reply within 3 working days. Ways around Urd that we confirm are added to the bypass suite (`test/bypass.test.ts`) and fixed in the open.
 
 ## How it's built
 
@@ -41,7 +41,7 @@ So never run agents with `sudo`, and don't give your user passwordless sudo.
 
 **Programs running as you that Urd doesn't see.** Urd checks agents through their hooks, or through its shell when started with `urd run`. A program that isn't an agent Urd knows, or an agent started without `urd run`, isn't checked (Urd warns when it recognises one running). `urd run` is a seatbelt: a program calling `/bin/bash` by its full path from native code goes around it. For the files that matter most, `sudo urd lock` makes the operating system refuse any change or deletion, whatever program asks.
 
-**Reads of locked files.** A lock stops changes and deletion, not reading. Urd asks before a checked agent reads a secrets file, but an unchecked program can still read it.
+**Reads of locked files.** A lock stops changes and deletion, not reading. Urd asks before a checked agent reads a secrets file, but an unchecked program can still read it. So the safest secret is one that isn't in the project folder at all: keep real credentials in a secrets manager or your system keychain and load them when needed, give agents development keys with limited access, and plant a decoy (`urd bait add`) so an agent that goes looking is caught.
 
 **Made-up reports.** Claude Code's and Cursor's hooks run as you, and so do agents, so any program running as you can talk to Urd's socket. It can't loosen anything (that needs root or your phone), but it can stop agents, start an undo, and add made-up entries that look like an agent's calls. `urd verify` proves entries weren't changed after being written, not that an agent's reports are true. Actions that come through the socket without root are recorded as "a program on this computer", never as you.
 
