@@ -4,7 +4,7 @@ Urd sits between AI agents and your computer. It checks each action before it ru
 
 ## Reporting a vulnerability
 
-Please report security problems privately, not in a public issue: email **adegbenrooluwatobiloba@gmail.com** with what you did, what happened, and the output of `urd report` if you can. Once the repository is public, **Report a vulnerability** on its Security tab works too. You'll get a reply within 3 working days. Ways around Urd that we confirm are added to the bypass suite (`test/bypass.test.ts`) and fixed in the open.
+Please report security problems privately, not in a public issue: email **tobistark.a@gmail.com** with what you did, what happened, and the output of `urd report` if you can. Once the repository is public, **Report a vulnerability** on its Security tab works too. You'll get a reply within 3 working days. Ways around Urd that we confirm are added to the bypass suite (`test/bypass.test.ts`) and fixed in the open.
 
 ## How it's built
 

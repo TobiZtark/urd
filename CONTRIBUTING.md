@@ -4,7 +4,7 @@ Thanks for helping. Urd is a security tool, so a few things work differently fro
 
 ## Found a way around Urd?
 
-Don't open a public issue. Email it to **adegbenrooluwatobiloba@gmail.com** (see [SECURITY.md](SECURITY.md)). Once it's fixed, it's added to the bypass suite and credited if you'd like.
+Don't open a public issue. Email it to **tobistark.a@gmail.com** (see [SECURITY.md](SECURITY.md)). Once it's fixed, it's added to the bypass suite and credited if you'd like.
 
 ## Reporting a problem
 

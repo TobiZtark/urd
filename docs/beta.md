@@ -43,7 +43,7 @@ Anything, but these especially:
 - **A surprise:** something an agent did that you didn't expect, found through Urd.
 - **A wrong call:** Urd asked about something harmless, or let through something it shouldn't have. Run `urd check Bash "<the command>"` and send the output.
 - **Too many prompts:** how many a day, and for what.
-- **A way around Urd:** an agent doing something Urd should have stopped. This matters most. Please email it to adegbenrooluwatobiloba@gmail.com (see [SECURITY.md](../SECURITY.md)), not in a public issue or chat.
+- **A way around Urd:** an agent doing something Urd should have stopped. This matters most. Please email it to tobistark.a@gmail.com (see [SECURITY.md](../SECURITY.md)), not in a public issue or chat.
 - **Anything confusing** in the phone app, the dashboard or a message.
 
 When something goes wrong, run:

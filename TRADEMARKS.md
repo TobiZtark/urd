@@ -24,4 +24,4 @@ People install Urd to check what their AI agents do. A changed copy under the sa
 
 ## Asking
 
-If you're unsure, or want to do something this doesn't allow, email adegbenrooluwatobiloba@gmail.com. Most reasonable requests are fine.
+If you're unsure, or want to do something this doesn't allow, email tobistark.a@gmail.com. Most reasonable requests are fine.

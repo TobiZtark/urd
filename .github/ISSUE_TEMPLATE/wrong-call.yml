@@ -4,7 +4,7 @@ labels: [policy]
 body:
   - type: markdown
     attributes:
-      value: If an agent got around Urd to do something harmful, please email it to adegbenrooluwatobiloba@gmail.com instead.
+      value: If an agent got around Urd to do something harmful, please email it to tobistark.a@gmail.com instead.
   - type: dropdown
     id: kind
     attributes:
