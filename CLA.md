@@ -1,36 +1,44 @@
-# Urd Contributor License Agreement
+# Urd Contributor License Agreement (CLA)
 
-Thank you for contributing to Urd. This agreement explains the rights you give when you contribute, so that Urd can be used, shared and kept going, including under other licence terms in future. You keep the copyright in what you write.
+Thank you for contributing to **Urd**. This agreement explains the rights you grant when you submit a contribution so that Urd can be maintained, shared, and distributed—including under commercial or alternative license terms in the future. You retain ownership of the copyright in what you write.
 
-You accept this agreement by commenting on a pull request with the sentence the CLA check asks for. It covers that contribution and every later one you make to Urd.
+**How to accept:** If you are contributing on your own behalf as an individual, you accept this agreement by commenting on a pull request with the exact confirmation phrase requested by the Urd CLA bot. Once accepted, this agreement covers that contribution and all future contributions you make to Urd.
 
-## 1. Who's who
+**Contributing on behalf of a company or employer?** Do not sign via pull request comment. Please email **tobistark.a@gmail.com** first to execute a Corporate CLA.
 
-- **"Maintainer"** means **StackSpace LLC and Oluwatobiloba Adegbenro**, who maintains Urd, and their successors and assigns. If Urd's rights are later moved to a company or another person, the rights you give here move with them.
-- **"You"** means the person agreeing to this, or the organisation that person is authorised to act for.
-- **"Contribution"** means anything you submit to Urd for inclusion: code, documentation, tests, designs or other material, in a pull request, an issue, a comment or otherwise. Anything you clearly mark as "not a contribution" when you submit it isn't one.
+---
 
-## 2. Copyright
+## 1. Definitions
 
-You grant the Maintainer, and everyone who receives software the Maintainer distributes, a permanent, worldwide, non-exclusive, free of charge, royalty-free and irrevocable licence to reproduce, prepare works based on, publicly display, publicly perform, sublicense and distribute your Contributions and works based on them.
+* **"Maintainer"** means **StarkSpace LLC** and **TobiZtark**, who maintain Urd, along with their successors and assigns. If Urd's rights or assets are transferred or assigned to another entity or person, the rights you grant under this agreement transfer with them.
+* **"You"** means the individual entering into this agreement.
+* **"Contribution"** means any original work of authorship, including code, documentation, tests, designs, configurations, or other material, that you intentionally submit to the Maintainer for inclusion in Urd (via pull request, issue, commit, comment, or other channel). Material you explicitly mark as `"Not a Contribution"` at the time of submission is excluded.
 
-This includes the right to distribute your Contributions under licence terms other than the ones Urd uses today, including commercial terms.
+## 2. Copyright License
 
-## 3. Patents
+You grant the Maintainer, and anyone who receives software or services distributed by or through the Maintainer (including downstream commercial partners and end users), a perpetual, worldwide, non-exclusive, no-charge, royalty-free, and irrevocable copyright license to reproduce, prepare derivative works of, publicly display, publicly perform, sublicense, and distribute your Contributions and such derivative works.
 
-You grant the Maintainer, and everyone who receives software the Maintainer distributes, a permanent, worldwide, non-exclusive, free of charge, royalty-free and irrevocable patent licence to make, have made, use, offer to sell, sell, import and otherwise transfer your Contributions. This covers only patent claims that you can license and that are necessarily infringed by your Contribution, on its own or combined with Urd as it was when you submitted it.
+This includes the unrestricted right to relicense and distribute your Contributions under open-source, proprietary, or commercial license terms different from those Urd uses at the time of your submission.
 
-If anyone brings a patent claim against you saying that your Contribution, or Urd as a whole, infringes a patent, the patent licences you received from others under this agreement for that work end on the date the claim is filed.
+To the fullest extent permitted by applicable law, you waive and agree not to assert any moral rights (such as rights of attribution or integrity) you may have in your Contributions against the Maintainer or downstream users.
 
-## 4. What you confirm
+## 3. Patent License
 
-- Each Contribution is your own original work, or you have the right to submit it under this agreement. If part of it is someone else's work, you say so when you submit it, with its licence and where it came from.
-- If your employer or anyone else has rights in what you create, you have their permission to make the Contribution under this agreement, or they have waived those rights.
-- To your knowledge, your Contribution doesn't include anything you know to be a trade secret, or anything that infringes someone else's rights.
-- You'll tell the Maintainer if you learn that any of this is no longer true.
+You grant the Maintainer, and anyone who receives software or services distributed by or through the Maintainer, a perpetual, worldwide, non-exclusive, no-charge, royalty-free, and irrevocable patent license to make, have made, use, offer to sell, sell, import, and otherwise transfer your Contributions. This license applies only to patent claims licensable by you that are necessarily infringed by your Contribution alone or by the combination of your Contribution with Urd as it existed at the time of submission.
 
-## 5. Other things
+**Defensive Termination:** If you (or an entity acting on your behalf) initiate patent litigation against the Maintainer or any user alleging that Urd or a Contribution directly or contributorily infringes a patent, any patent licenses granted to you under this agreement for Urd terminate automatically as of the date such litigation is filed.
 
-- The Maintainer doesn't have to use your Contribution.
-- You provide your Contributions "as is", with no warranties of any kind, unless you agree otherwise in writing. You don't have to support them.
-- Contributing on behalf of an organisation? Email adegbenrooluwatobiloba@gmail.com first, to arrange an agreement signed for the organisation.
+## 4. Your Representations
+
+By submitting a Contribution, you confirm that:
+
+1. **Originality:** Each Contribution is your original creation, or you hold sufficient rights to submit it under this agreement. If any part includes third-party material, you will clearly identify its source and license terms upon submission.
+2. **Employer / Third-Party Rights:** You are contributing in your personal capacity, and if your employer or any third party has rights to intellectual property you create, you have obtained their written permission or a valid waiver before submitting.
+3. **No Infringement or Secrets:** To the best of your knowledge, your Contribution does not contain confidential information or trade secrets of any third party and does not infringe any third-party intellectual property rights.
+4. **Ongoing Notice:** You will promptly notify the Maintainer if you become aware of any facts that make these representations inaccurate.
+
+## 5. General Terms
+
+* **No Obligation:** The Maintainer is under no obligation to accept, merge, or use your Contribution.
+* **No Warranty:** Unless required by applicable law or agreed to in writing, you provide your Contributions on an **"AS IS"** basis, without warranties or conditions of any kind (including title, non-infringement, merchantability, or fitness for a particular purpose). You have no obligation to provide ongoing support.
+* **Entire Agreement & Governing Law:** This agreement constitutes the complete understanding regarding your Contributions and is governed by the laws of the Province of Ontario, Canada (or the jurisdiction of the Maintainer's principal place of business), without regard to conflict-of-law rules.
