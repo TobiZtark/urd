@@ -10,7 +10,7 @@ Thank you for contributing to **Urd**. This agreement explains the rights you gr
 
 ## 1. Definitions
 
-* **"Maintainer"** means **StarkSpace LLC** and **TobiZtark**, who maintain Urd, along with their successors and assigns. If Urd's rights or assets are transferred or assigned to another entity or person, the rights you grant under this agreement transfer with them.
+* **"Maintainer"** means **StackSpace LLC** and **TobiZtark**, who maintain Urd, along with their successors and assigns. If Urd's rights or assets are transferred or assigned to another entity or person, the rights you grant under this agreement transfer with them.
 * **"You"** means the individual entering into this agreement.
 * **"Contribution"** means any original work of authorship, including code, documentation, tests, designs, configurations, or other material, that you intentionally submit to the Maintainer for inclusion in Urd (via pull request, issue, commit, comment, or other channel). Material you explicitly mark as `"Not a Contribution"` at the time of submission is excluded.
 
