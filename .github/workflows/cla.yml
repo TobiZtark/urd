@@ -1,42 +1,41 @@
 name: CLA
 # Every contributor signs the Contributor License Agreement (CLA.md) once, by commenting on
-# their pull request. Signatures are kept on the cla-signatures branch.
+# their pull request with the sentence below. Signatures are kept on the cla-signatures branch.
 #
-# Safety: this runs with write access on pull requests from forks (pull_request_target), so it
-# never checks out or runs the pull request's code. It only reads commit authors and comments
-# through the GitHub API.
+# Two jobs, so nothing from a pull request ever runs with write access:
+# - "CLA" runs on pull_request with a read-only token. It only reads commit authors and the
+#   signatures through the GitHub API, and fails until everyone has signed. Require it on main.
+# - "record signature" runs on issue_comment (workflow from the default branch, never the
+#   pull request's code). It records a new signature, then re-runs the "CLA" check.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize]
   issue_comment:
     types: [created]
 
-permissions:
-  contents: write # to record signatures on the cla-signatures branch
-  pull-requests: write
-  issues: write
-  statuses: write
+permissions: {}
 
-concurrency:
-  group: cla-${{ github.event.pull_request.number || github.event.issue.number }}
+env:
+  PHRASE: I have read the CLA and I agree to it
 
 jobs:
-  cla:
-    if: github.event_name == 'pull_request_target' || github.event.issue.pull_request
+  check:
+    name: CLA
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/github-script@v8
         with:
           script: |
-            const PHRASE = "I have read the CLA and I agree to it";
+            const PHRASE = process.env.PHRASE;
             const ALLOW = new Set(["TobiZtark", "dependabot[bot]", "github-actions[bot]"]);
-            const BRANCH = "cla-signatures";
-            const FILE = "signatures.json";
             const { owner, repo } = context.repo;
-            const number = context.payload.pull_request?.number ?? context.payload.issue.number;
-            const pr = (await github.rest.pulls.get({ owner, repo, pull_number: number })).data;
+            const number = context.payload.pull_request.number;
+            const base = context.payload.pull_request.base.repo.default_branch;
 
-            // Who wrote the commits. A commit whose email isn't linked to a GitHub account can't be matched.
             const commits = await github.paginate(github.rest.pulls.listCommits, { owner, repo, pull_number: number, per_page: 100 });
             const authors = new Map();
             const unlinked = new Set();
@@ -45,55 +44,79 @@ jobs:
               else unlinked.add(c.commit.author?.name || "unknown");
             }
 
-            // The signatures so far.
-            let signatures = [], sha;
+            let signatures = [];
             try {
-              const f = await github.rest.repos.getContent({ owner, repo, path: FILE, ref: BRANCH });
-              sha = f.data.sha;
+              const f = await github.rest.repos.getContent({ owner, repo, path: "signatures.json", ref: "cla-signatures" });
               signatures = JSON.parse(Buffer.from(f.data.content, "base64").toString("utf8"));
             } catch (e) {
               if (e.status !== 404) throw e;
             }
             const signed = new Set(signatures.map((s) => s.id));
+            const missing = [...authors].filter(([login, id]) => !ALLOW.has(login) && !signed.has(id)).map(([login]) => login);
 
-            // A new signature: the exact phrase, from someone who wrote commits here.
+            if (missing.length === 0 && unlinked.size === 0) {
+              core.summary.addRaw("Everyone in this pull request has signed the Contributor License Agreement.");
+              await core.summary.write();
+              return;
+            }
+            const cla = `https://github.com/${owner}/${repo}/blob/${base}/CLA.md`;
+            let text = `Before this can be merged, everyone who wrote commits here signs the Contributor License Agreement (${cla}), once. To sign, read it, then comment on this pull request with exactly: "${PHRASE}".`;
+            if (missing.length) text += ` Still to sign: ${missing.map((m) => "@" + m).join(", ")}.`;
+            if (unlinked.size) text += ` Some commits are by ${[...unlinked].join(", ")}, whose email isn't linked to a GitHub account, so they can't be matched to a signature. Add that email to your GitHub account, or change the commits' author, then push again.`;
+            core.summary.addRaw(text);
+            await core.summary.write();
+            core.setFailed(text);
+
+  sign:
+    name: record signature
+    if: github.event_name == 'issue_comment' && github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # to record signatures on the cla-signatures branch
+      actions: write # to re-run the CLA check
+      pull-requests: read
+    concurrency:
+      group: cla-signatures
+    steps:
+      - uses: actions/github-script@v8
+        with:
+          script: |
+            const PHRASE = process.env.PHRASE;
+            const { owner, repo } = context.repo;
             const comment = context.payload.comment;
-            if (comment && comment.body.trim().toLowerCase() === PHRASE.toLowerCase() && authors.has(comment.user.login) && !signed.has(comment.user.id)) {
+            if (comment.body.trim().toLowerCase() !== PHRASE.toLowerCase()) return;
+            const number = context.payload.issue.number;
+            const pr = (await github.rest.pulls.get({ owner, repo, pull_number: number })).data;
+
+            // Only someone who wrote commits in this pull request can sign here.
+            const commits = await github.paginate(github.rest.pulls.listCommits, { owner, repo, pull_number: number, per_page: 100 });
+            if (!commits.some((c) => c.author?.id === comment.user.id)) return;
+
+            let signatures = [], sha;
+            try {
+              const f = await github.rest.repos.getContent({ owner, repo, path: "signatures.json", ref: "cla-signatures" });
+              sha = f.data.sha;
+              signatures = JSON.parse(Buffer.from(f.data.content, "base64").toString("utf8"));
+            } catch (e) {
+              if (e.status !== 404) throw e;
+            }
+            if (!signatures.some((s) => s.id === comment.user.id)) {
               signatures.push({ login: comment.user.login, id: comment.user.id, signedAt: new Date().toISOString(), pullRequest: number, comment: comment.html_url });
-              signed.add(comment.user.id);
               try {
-                await github.rest.git.getRef({ owner, repo, ref: `heads/${BRANCH}` });
+                await github.rest.git.getRef({ owner, repo, ref: "heads/cla-signatures" });
               } catch (e) {
                 if (e.status !== 404) throw e;
-                const base = await github.rest.git.getRef({ owner, repo, ref: `heads/${pr.base.repo.default_branch}` });
-                await github.rest.git.createRef({ owner, repo, ref: `refs/heads/${BRANCH}`, sha: base.data.object.sha });
+                const head = await github.rest.git.getRef({ owner, repo, ref: `heads/${pr.base.repo.default_branch}` });
+                await github.rest.git.createRef({ owner, repo, ref: "refs/heads/cla-signatures", sha: head.data.object.sha });
               }
               await github.rest.repos.createOrUpdateFileContents({
-                owner, repo, path: FILE, branch: BRANCH, sha,
+                owner, repo, path: "signatures.json", branch: "cla-signatures", sha,
                 message: `CLA signed by @${comment.user.login} (#${number})`,
                 content: Buffer.from(JSON.stringify(signatures, null, 2) + "\n").toString("base64"),
               });
             }
 
-            const missing = [...authors].filter(([login, id]) => !ALLOW.has(login) && !signed.has(id)).map(([login]) => login);
-            const ok = missing.length === 0 && unlinked.size === 0;
-            await github.rest.repos.createCommitStatus({
-              owner, repo, sha: pr.head.sha, context: "CLA",
-              state: ok ? "success" : "failure",
-              description: ok ? "Everyone has signed the CLA" : "Waiting for the CLA to be signed",
-              target_url: `https://github.com/${owner}/${repo}/blob/${pr.base.repo.default_branch}/CLA.md`,
-            });
-
-            // One comment from this check, kept up to date.
-            const marker = "<!-- urd-cla -->";
-            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: number, per_page: 100 });
-            const mine = comments.find((c) => c.body?.includes(marker));
-            let body;
-            if (ok) body = `${marker}\nThanks! Everyone in this pull request has signed the [Contributor License Agreement](../blob/${pr.base.repo.default_branch}/CLA.md).`;
-            else {
-              body = `${marker}\nThanks for contributing to Urd. Before it can be merged, everyone who wrote commits here needs to sign the [Contributor License Agreement](../blob/${pr.base.repo.default_branch}/CLA.md), once.\n\nTo sign, read it, then comment on this pull request with exactly:\n\n> ${PHRASE}\n`;
-              if (missing.length) body += `\nStill to sign: ${missing.map((m) => "@" + m).join(", ")}`;
-              if (unlinked.size) body += `\n\nSome commits are by ${[...unlinked].join(", ")}, whose email isn't linked to a GitHub account, so they can't be matched to a signature. Add that email to your GitHub account, or change the commits' author, then push again.`;
-            }
-            if (mine) { if (mine.body !== body) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body }); }
-            else await github.rest.issues.createComment({ owner, repo, issue_number: number, body });
+            // Re-run the CLA check on the pull request's latest commit, so it can pass now.
+            const runs = await github.rest.actions.listWorkflowRuns({ owner, repo, workflow_id: "cla.yml", event: "pull_request", head_sha: pr.head.sha, per_page: 1 });
+            const run = runs.data.workflow_runs[0];
+            if (run && run.status === "completed") await github.rest.actions.reRunWorkflow({ owner, repo, run_id: run.id });
