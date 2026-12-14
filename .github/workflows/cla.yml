@@ -39,8 +39,12 @@ jobs:
             const commits = await github.paginate(github.rest.pulls.listCommits, { owner, repo, pull_number: number, per_page: 100 });
             const authors = new Map();
             const unlinked = new Set();
+            // Commits made by Claude (the "claude" account) were made for the person who opened the
+            // pull request, so they count as theirs and that person signs.
+            const opener = context.payload.pull_request.user;
             for (const c of commits) {
-              if (c.author?.login) authors.set(c.author.login, c.author.id);
+              if (c.author?.login === "claude") authors.set(opener.login, opener.id);
+              else if (c.author?.login) authors.set(c.author.login, c.author.id);
               else unlinked.add(c.commit.author?.name || "unknown");
             }
 
@@ -90,7 +94,8 @@ jobs:
 
             // Only someone who wrote commits in this pull request can sign here.
             const commits = await github.paginate(github.rest.pulls.listCommits, { owner, repo, pull_number: number, per_page: 100 });
-            if (!commits.some((c) => c.author?.id === comment.user.id)) return;
+            // Commits made by Claude count as the pull request opener's.
+            if (!commits.some((c) => c.author?.id === comment.user.id || (c.author?.login === "claude" && pr.user.id === comment.user.id))) return;
 
             let signatures = [], sha;
             try {
