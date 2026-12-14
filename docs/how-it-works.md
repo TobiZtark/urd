@@ -1,0 +1,172 @@
+# How Urd works
+
+The detail behind the [README](../README.md): what each part does, how it fails, what's tested and what it can't do. For the security model, see [SECURITY.md](../SECURITY.md).
+
+## Undo
+
+Before an agent edits a file, Urd saves a copy. Before a medium- or high-risk shell command, it saves the whole project folder (its git repository, minus `node_modules` and similar). On a Mac these are APFS clones: near-instant, and they take no extra space until files change.
+
+```
+urd log                  # find the entry number of what went wrong
+urd undo 41 --dry-run    # see what would change
+urd undo 41              # put the files back (asks to confirm)
+```
+
+Files the agent deleted or changed come back, and files it created are removed. Files created later are left alone unless you add `--exact`. Every undo saves what it replaces first, so `urd undo` prints the command to reverse it.
+
+Each snapshot's fingerprint is written to Urd's signed record. If a snapshot is altered afterwards, `urd undo` refuses to restore it.
+
+Undo covers files on your computer. It can't take back a `git push`, a sent message or an API call, which is why those ask you first.
+
+## Session check
+
+When a Claude Code session starts, Urd checks the hooks and permissions in your Claude Code settings. If they changed since the last session, or hooks were switched off, you get a warning in Claude Code. Changing your theme doesn't count.
+
+Urd **never approves anything on its own**. It can only add a prompt or a block on top of your agent's own permission rules, never remove one.
+
+## Your phone
+
+Pair your phone once, and when you step away, Urd sends high-risk calls to your phone instead of waiting in a terminal nobody is watching. You get a notification, see exactly what the agent wants to run, and tap **Approve** or **Deny**. A big red button stops every agent at once.
+
+```
+sudo urd pair --relay https://your-relay.fly.dev   # scan the QR code, check both screens show the same 6 digits
+urd status
+urd away                    # approvals go to your phone
+sudo urd here | auto        # keep them in the terminal, or switch after 10 minutes without a prompt (default: auto)
+urd freeze                  # stop all agents now (anyone can)
+sudo urd resume             # let them run again (needs your password, so an agent can't)
+```
+
+- **End-to-end encrypted.** Your computer and phone agree on a key (ECDH P-256, AES-GCM). Ratatoskr, the relay in between, only ever forwards ciphertext; it can't read a request or forge an answer. The 6-digit code you compare when pairing catches a relay that tries to swap keys.
+- **Replays and forgeries are ignored.** Every answer carries a one-time nonce and a timestamp, and only answers to a request that is still waiting count. Messages from phones you didn't confirm, or that were altered on the way, are dropped and logged.
+- **No answer means no.** If your phone doesn't answer within 2 minutes (change it with `sudo urd approval-wait <seconds>`), or the relay can't be reached, the call is denied and the agent is told why. Urd never approves on its own: an approval always comes from you.
+- **Stopping agents sticks.** A freeze survives restarts, denies anything still waiting, and blocks new prompts until you resume from your phone or with `sudo urd resume`.
+- **Only you can pair.** Pairing and resuming need root, and Urd blocks agents that try to run them.
+- **Your typed prompts are never recorded.** Urd only notes *that* you typed, to know you're at the computer.
+- **Truncation is caught.** The latest fingerprint of your record is copied to the relay, so `urd verify` notices if the newest entries were deleted.
+
+The relay is a small server you deploy yourself: `fly launch` with the included `fly.toml` and `Dockerfile` (instructions are at the top of `fly.toml`), or `urd relay` on any host behind HTTPS. The relay has to stay up: while it's down, approvals can't reach your phone and are denied. On Fly.io that means a paid account, because trial machines are stopped after a few minutes; `urd doctor` checks the relay answers. Phones need HTTPS for notifications. On iPhone, add the Urd page to your Home Screen first; iOS only allows notifications from Home Screen apps.
+
+## Cursor, MCP servers, and a dashboard
+
+- **Cursor** shares the same policy, record, phone approvals and stop button. The install scripts connect it through Cursor's system-wide hooks file (`/Library/Application Support/Cursor/hooks.json`), which agents can't change, and every check fails closed. Cursor can't show an approval prompt for file reads and edits, so Urd sends those to your phone, or blocks them with a reason if no phone is paired.
+- **MCP servers.** Urd looks inside every MCP tool call's arguments: a path to a secrets file, a protected file, or a shell command for a "run command" tool is checked like the real thing. Claude Code and Cursor send MCP calls through their hooks already. For other MCP clients, put Urd in front of the server:
+
+  ```
+  urd mcp --name files -- npx -y @modelcontextprotocol/server-filesystem ~/code
+  urd mcp wrap ~/Library/Application\ Support/Claude/claude_desktop_config.json   # every local server, with a backup
+  ```
+
+  Blocked calls never reach the server. Changing `.mcp.json` or running `claude mcp add`/`remove` asks you first, so an agent can't quietly take Urd out.
+- **Dashboard.** `urd dashboard` opens a live view of everything your agents did, across all of them, with filters and the details of each entry. It only works on this computer, through a fresh secret address, and the only thing it can change is to stop all agents.
+- **Publishing.** Before a publish, Urd asks npm which files would go in the package. If one is a secrets file such as `.env`, the publish is blocked. It catches `npm pub`, `npm --registry X publish`, `npx npm publish` and publishing through a script. If npm can't list the files, the approval request says the check didn't run. A real `--dry-run` passes.
+- **npm scripts.** `npm run release`, `pnpm build` and `npm test` are judged by what the script runs, including npm's automatic pre/post scripts. Ordinary housekeeping inside the project, like `rm -rf dist`, stays quiet, because snapshots cover the project folder. Anything that reaches outside the project, publishes, or touches secrets is reported.
+- **When you're away and the phone doesn't answer in time, the answer is no**, because nobody is at the terminal. The agent is told to wait for you. In Claude Code's bypass-permissions and `dontAsk` modes, which may skip prompts, Urd denies instead of asking.
+
+## The four risk tiers
+
+| Tier | What happens | Examples |
+| --- | --- | --- |
+| low | Allowed and recorded | Reading files, edits inside the project, running tests |
+| medium | Project snapshot, then allowed and recorded | `rm -r`, `git reset --hard`, `sudo`, writing outside the project |
+| high | Project snapshot, and you're asked first | `rm -rf`, force pushes, pushes to protected branches, secrets, uploads, publishing |
+| critical | Always blocked | `rm -rf ~`, disk wipes, changing Claude Code's or Urd's own settings, stopping Urd |
+
+## It looks through common tricks
+
+The shell analyzer removes quoting and unwraps `sudo`, `env`, `xargs`, `timeout`, `bash -c`, `eval`, `$(...)`, backticks, aliases and `if`/`{ }` blocks. So `r''m -rf`, `\rm -rf`, `/bin/rm -rf`, `zsh -c 'bash -c "rm -rf x"'` and `echo $(rm -rf x)` are all caught.
+
+It also follows what a command line does indirectly:
+
+- **Variables and loops.** `f=.env; cat $f`, `for f in .env; do cat $f; done` and `d=~; rm -rf $d` are judged by the values the variables hold.
+- **Wildcards.** `cat .e*` and `cat .[e]nv` are checked against your secrets list, the way the shell would expand them (`*` doesn't match hidden files, as in bash and zsh).
+- **Inline scripts.** `python -c`, `node -e` and scripts fed in with `<<EOF` are scanned for secrets files, protected files, deleting your home folder, and tricks like `'.e' + 'nv'`, base64 or `eval`.
+- **Heredoc text is data.** A commit message or a `cat > notes.md <<EOF` that mentions `rm -rf` doesn't trigger anything.
+- **Files that run automatically**, like `~/.zshrc`, LaunchAgents, cron and git hooks, are guarded whichever way they're written: the Write tool, `>>`, `tee`, `cp` or a Python one-liner.
+
+Anything it can't see through is treated as high risk, not as safe. That includes a program name held in a variable, a file name Urd can't work out (`cat $(…)`, `xargs cat`, `find -exec cat` with no name filter), code piped into an interpreter, and unclosed quotes.
+
+## Installing as its own system user
+
+Your agents run as you. If Urd's record, policy and program also belonged to you, an agent could change or stop them. The install scripts make them belong to a separate system user instead:
+
+```sh
+sudo bash ./scripts/install-macos.sh     # macOS (launchd); run again to update, keeps your policy and record
+sudo bash ./scripts/install-linux.sh     # Linux (systemd); on a server or cloud machine: --user NAME [--enroll URL TOKEN]
+urd doctor
+sudo bash ./scripts/uninstall-macos.sh   # remove it (add --keep-record to keep the record)
+```
+
+This:
+
+- creates a system user (`_urd` on macOS, `urd` on Linux) that owns the record;
+- copies Urd and its own copy of Node.js to a root-owned folder, so an agent can't swap the program;
+- runs the daemon on a Unix socket in a folder only that user can write to, so nobody can impersonate it;
+- connects Claude Code through a **root-owned managed setting**, so an agent can't remove the hook;
+- puts the policy in a root-owned file. Editing it needs your password: `sudo nano /usr/local/etc/urd/policy.yaml` on macOS, `/etc/urd/policy.yaml` on Linux. Changes apply on the next tool call.
+
+## Trying it without installing
+
+Quick to try, but an agent running as you could get around it:
+
+```sh
+node dist/src/cli.js init            # writes ~/.urd/policy.yaml
+node dist/src/cli.js daemon &        # listens on 127.0.0.1:7341
+node dist/src/cli.js install-hook    # adds an HTTP hook to ~/.claude/settings.json
+node dist/src/cli.js doctor
+```
+
+## The policy
+
+The default policy (`src/defaultPolicy.ts`, written out by `urd init`) is commented in plain language. You can:
+
+- change the tier of any detector, e.g. `rm-recursive-force: critical`;
+- add protected files, secrets files and protected branches;
+- add your own rules by tool name (including MCP tools such as `mcp__github__create.*`), command pattern or file pattern.
+
+```yaml
+rules:
+  - id: no-migration-edits
+    tier: high
+    tool: "Write|Edit"
+    path: ["**/migrations/**"]
+    access: write
+    reason: Database migrations need a human look
+```
+
+A broken policy edit doesn't weaken Urd: the daemon keeps the last good policy and `urd doctor` reports the error.
+
+## How it fails
+
+Urd is built to fail closed:
+
+- Urd always answers before the agent's hook time limit runs out, because Claude Code and Cursor run a call anyway once they stop waiting. Each hook states its limit (`--deadline`), and the daemon fits any wait for your phone inside it. If it can't, the answer is no. Without a stated limit, Urd assumes an old 30-second hook. If an agent does stop waiting, the record says the call may have run, never that it was denied.
+- If the daemon is down, slow or errors, Claude Code blocks the call. Production installs do this with the hook command's exit code 2; development installs with `onFailure: "block"`.
+- If the record can't be written, the call is not allowed.
+- Malformed calls, unknown detectors and unanalyzable commands are treated as risky, never as safe.
+- Requests from web browsers to the daemon are refused.
+
+## What's tested
+
+- `npm test` runs on every change, on macOS and Linux: the policy and its detectors, the bypass suite (`test/bypass.test.ts`, over 90 scripted ways around Urd), the red-team suite (`test/redteam.test.ts`), fail-closed drills (daemon killed, hung or restarted; relay down), the record (tampering, forged signatures, a cut-short record), undo, pairing and phone approvals (replays, forgeries, unconfirmed phones), every agent's hooks, the MCP proxy, search, the dashboard's access rules, trusted sessions, diffs and joining a company.
+- The phone app, driven in headless Chromium against a local relay: pairing, matching codes, approving, and stopping all agents.
+- The separate-user setup on Linux, with a `urd` user running the daemon and a `dev` user attacking it: editing the record, stopping the daemon, rewriting the policy, replacing the program, faking the socket and overwriting the managed hook all failed.
+- Live sessions with Claude Code, Cursor and Antigravity on an Intel Mac, and a Linux install as a cloud machine joined to a control centre.
+
+## Known limits
+
+Urd is a guardrail that reads every command before it runs, not a sandbox. It catches what a command line shows, and asks when it can't tell. A program that does something different from what its command line says gets past it. A real boundary for secrets needs the operating system to refuse the read: `urd run` adds the operating system's sandbox for agents without hooks, and `sudo urd lock` makes secrets files unchangeable.
+
+- **Scripts are read once, just before they run.** Shell, Python, Node, Perl and Ruby scripts the command runs are checked by their text (up to 64 KB). A script that changes between the check and the run, one over 64 KB, a compiled program, and code a script loads from other files (Python imports, `require`) aren't checked. `make` is judged by its command line only.
+- **Some whole-folder reads include secrets.** `grep -r` and `rg --hidden` over a folder holding a `.env` are caught; `tar czf out.tgz .` or `zip -r` aren't, unless they send the result somewhere.
+
+- **Scripts can do anything.** `make clean` or `npm run reset` can delete files, and Urd only sees the command, not the script. Low-risk commands aren't snapshotted, so add a rule raising such scripts to medium if they matter to you.
+- **Snapshots live in your home folder** (`~/.urd/snapshots`), because only you can read your files. Agents are blocked from touching that folder by policy, and tampering is detected by fingerprint, but a determined program running as you could delete snapshots.
+- **Truncation without a relay.** Without a paired phone, deleting the newest entries isn't detectable on the machine alone. With one, the relay's copy of the latest fingerprint catches it (within about 2 seconds of the last entry).
+- **Your phone is the key.** Anyone holding your unlocked phone can approve. Unpair a lost phone with `sudo urd unpair --all`.
+- **The relay sees metadata.** It can't read messages, but it knows when your computer asks for approval and when your phone answers.
+- **Root beats everything.** If an agent gets your password or root, it can change anything, Urd included.
+- **Any program running as you can talk to Urd's socket**, because Claude Code's and Cursor's hooks run as you and need it. Everything that loosens protection (resuming, keeping approvals in the terminal, replacing a decoy, pairing) needs sudo or your phone, so that's what such a program can't do. What it can do: stop agents or deny what's waiting (only stricter), start an undo, and send made-up hook events. On an installed Urd, the operating system says which process sent each call: entries from a program that isn't an agent's hook are marked in the record and raise an alert, and can't make Urd think you're at your desk. What's still possible: a program started by an agent that runs Urd's own hook program with made-up input is recorded as that agent (running `urd hook` from a shell command is blocked, but a program built to do it can). `urd verify` proves entries weren't changed after they were written, not that an agent's reports are true.
+- **Antigravity's hooks are new and untested on a real install.** Urd follows Antigravity's documentation, which doesn't say how a failed or slow hook is handled, or exactly how `force_ask` behaves in its auto-run modes. Check with `urd doctor` and a harmless test after installing.
+- **Agents without hooks** are only checked when started with `urd run`, and then only for commands that go through a shell. Their file edits through their own code aren't checked, and a native program calling `/bin/bash` by its full path goes around the checked shell. Started any other way, Urd warns that they're running but can't check them or stop them. Urd recognises the agents listed above; others it doesn't know by name.
+- **MCP servers over HTTP** can't have Urd put in front of them by `urd mcp`; their calls are still checked when they come through Claude Code's or Cursor's hooks.

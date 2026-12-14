@@ -1,0 +1,157 @@
+# Changelog
+
+What changed in each version of Urd, newest first.
+
+## 0.21: clearer approvals, trusted sessions, diffs
+
+- **Approvals in plain words:** what an action does, why that matters, and whether it can be undone. The exact command is one tap away.
+- **Trust a session:** from your phone (or `sudo urd trust`), trust one agent session for 15, 30 or 60 minutes, up to 40 actions. Secrets, sending data out, publishing and admin access still ask. You get a list of what it approved when it ends.
+- **See what changed:** file changes show their diff on the phone before you approve, and afterwards in the dashboard and with `urd diff ENTRY`. Secrets files are never shown; keys are masked.
+- **Mac notifications** come from a small "Urd Notifications" app, because macOS silently drops notifications from background scripts.
+- The phone app wraps long paths and commands instead of overflowing.
+- 0.21.1 and 0.21.2: the Urd logo, in the phone app, dashboard, notifications and README.
+
+## 0.20: servers and cloud machines
+
+- `sudo urd install --user NAME --enroll URL TOKEN` installs on a Linux server or cloud machine with no one at the keyboard (cloud-init, startup scripts, images) and joins a company's control centre in the same step. See [docs/cloud.md](docs/cloud.md).
+
+## 0.19: cloud and infrastructure tools
+
+- Checks for `aws`, `gcloud`, `gsutil`, `az`, `kubectl`, `helm`, `terraform`, `pulumi`, `doctl`, `fly`, `heroku`, `vercel` and `firebase`: deleting cloud resources, reading cloud secrets and changing access ask first (the last two can never be always allowed). `terraform apply -auto-approve` and `pulumi up --yes` ask too.
+
+## 0.16 to 0.18: joining a company
+
+- A machine can join a company's control centre (`sudo urd enroll`): it checks in, forwards its signed record (checked entry by entry on arrival), applies the company's signed policy as minimums that can't be loosened locally, and, when the company's policy says so, sends approvals to the company's approvers instead of the person at the machine.
+
+## 0.15: licensing
+
+- Apache 2.0, with a NOTICE file, a trademark policy for the name and logo, and a Contributor License Agreement signed once per contributor.
+
+## 0.14: thinking like the attacker
+
+Urd's checks so far judged each action on its own. A careful rogue agent goes around that: it studies the guard, writes the harm into code instead of running it, has it run later, splits it into innocent steps, and wears you down. This release watches for those moves (`test/redteam.test.ts` plays each one):
+
+- **Risk that builds up across a session.** Once a session has read a secret (a secrets file, the keychain, every environment variable), anything that could carry data off the computer is asked about, with the reason: `curl`, `git push`, `scp`, web fetches, code that opens a connection, MCP tools that send. For two hours, in that session only.
+- **What agents write, not just that they wrote.** Code that decodes hidden text and runs it, collects every environment variable, opens a shell to another machine, downloads and runs a script, or sends to a bare IP address is asked about.
+- **More places that run things by themselves:** `.envrc`, `.husky`, `.githooks`, lefthook, editor tasks that run when a folder opens, and install scripts newly added to `package.json` (the hook reads the file's current scripts, so existing ones don't ask).
+- **A tripwire on Urd itself.** An agent reading Urd's own files is allowed, but you get an alert: it's how an agent would learn what Urd checks.
+- **Guarding your approvals.** From the 8th request in 10 minutes, the agent and your phone say so; late at night or in a burst, the phone asks you to confirm. Anything that sends data out, touches secrets or sets something to run by itself can be approved once or for a while, never always.
+- **Programs that outlive their agent.** A server or job an agent started that's still running two minutes after the agent closed raises an alert with its pid: Urd checked it when it started, not what it does now.
+- **A digest that can't be talked round.** Text from agents is fenced off and marked as untrusted for the AI that writes the digest; text that reads like instructions to an AI is counted and flagged; and the real numbers are always added by Urd itself.
+
+## 0.13: search on your phone, reports, and saved searches
+
+- **Search from your phone.** The record stays on your computer: the phone sends the search through the relay, encrypted, and only that phone gets the results back. Same everyday words and filters as the dashboard.
+- **Export what a search finds.** Download CSV, or a printable report (save it as PDF from the print window) that says whether the record was intact when the report was made and lists each entry's fingerprint, so it can be checked later. `urd search WORDS --csv > out.csv` does the same from the terminal. Up to 10,000 entries.
+- **Saved searches that alert you.** "Alert me when this happens" on the dashboard or the phone, or `urd watch add .env project:shop-api`: each new call is checked as it's recorded, and a match alerts your phone and this computer (once a minute at most per saved search; the next alert says how many more there were). Removing one switches an alert off, so it needs your phone or `sudo urd watch remove ID`.
+- The dashboard only accepts changes from its own page: a request without the browser's `Origin` header is refused.
+
+## 0.12: search
+
+- **Search the record in everyday words**, from the box at the top of the dashboard (press `/`) or with `urd search`. Several words at once, matched against commands, files, projects, agents and Urd's own description of each action. Everyday words find what the record calls something else: "deleted" finds `rm` and `unlink`, "secrets" finds `.env` reads, "root" finds `sudo`. Filters can be typed or written as words: `agent:cursor`, `project:shop-api`, `blocked`, `asked`, `high`, `today`, `yesterday`, `7d`. The dashboard says how it read your search, and suggests searches when nothing matches.
+- It's a full-text index beside the record, built on your computer; nothing is sent anywhere. Older records are indexed in the background after updating. Not semantic search: that would need an AI model fed your record, and a security record needs exact answers.
+- A tidier top bar on the dashboard, on wide screens and phones.
+
+## 0.11: notifications, and who sent each call
+
+- **Desktop notifications.** When an agent waits for your approval, or Urd raises an alert, your Mac shows a notification, so you don't have to watch the terminal or the dashboard. The installer starts `urd notify` at login. `urd notify --test` sends a test to this computer and to your phone.
+- **Phone notifications you can check.** `urd doctor` says whether each paired phone can get notifications, and the phone page says plainly when they're off. Your phone buzzes for approvals once Urd counts you as away (10 minutes without a prompt, or `urd away`).
+- **Who sent each call.** On an installed Urd, the operating system says which process sent each call, and Urd follows it up to the agent that started it. The record marks calls that didn't come from an agent's hook, you get an alert when that happens, and such a program can no longer make Urd think you're at your desk. Running `urd hook` by hand from an agent's shell is blocked.
+- **Faster:** Claude Code no longer waits for Urd's note after each call, and the 20-second check for agents without Urd no longer holds up other agents while it runs.
+- **A nightly check** that Claude Code's and Antigravity's hook documentation still describes what Urd uses; with an API key added to the repository, it also checks that the newest Claude Code still asks Urd and is stopped by its "no". A failure opens an issue.
+
+## 0.10.4
+
+- `urd decisions` shows each decision with its timing (who decided, how long it took, any problem), from a log that rotates itself. Settings files are written so a crash can't leave them half-written.
+
+## 0.10.1
+
+- `urd run --test-sandbox` checks whether the test file was deleted from outside the sandbox. Inside, the sandbox hides the file, so it looked deleted when it wasn't.
+
+## 0.10: sprint 6 finished
+
+- **`urd run` adds the operating system's sandbox.** Agents started with `urd run` (Codex, Aider, Gemini CLI…) can't read or change secrets files, or change Urd's files and the agents' hook settings, even with their own code rather than a shell command. macOS uses its built-in sandbox, with patterns, so files created later count too; Linux uses bubblewrap where it's installed. Desktop apps are left out unless you add `--sandbox`, and `--no-sandbox` turns it off for an agent that needs a secrets file. `urd run --test-sandbox` shows what it stops on your computer.
+- **Red team, round five** (done here, against v0.9): `/usr/bin/sudo`, `'sudo'`, `su\do` and `bash -c 'sudo …'` now count as getting root; `sudo --stdin` and `--askpass` are blocked; AppleScript or `open` making Terminal (or another app) run commands now asks you, since what runs there isn't checked; adding a user to the admin group counts as getting root; a new Antigravity tool that names a file is checked as a read or change of it.
+- **For beta testers:** [docs/beta.md](docs/beta.md), `urd report` (a file with what's needed to look into a problem, to read before sending), `urd doctor` flags agents running as root, and an uninstaller for Linux. Uninstalling unlocks files locked with `urd lock` first.
+
+## 0.9: root, locks, docs and releases
+
+- **Getting root always needs you.** `sudo`, `su`, `doas` and `pkexec` from an agent always ask, one action at a time (never "approve for 10 minutes" or "always allow here"), and an older or edited policy can't rate them lower. A password handed to sudo by a program (`sudo -S`, an askpass helper) is blocked. `urd doctor` warns if sudo works without a password.
+- **Agents running as root are reported.** Root can switch Urd off, so if Claude Code, Cursor, Antigravity or another agent Urd recognises runs as root, your phone is alerted (even when alerts are muted).
+- **Your phone hears when Urd stops.** On a clean stop Urd tells the relay; if your computer doesn't check in again within 3 minutes, your phone is told, and again when it's back. A forced stop is reported the next time Urd starts. The phone app shows when your computer last checked in.
+- **`sudo urd lock`** locks a project's secrets files with the operating system's immutable flag (`chflags schg` on macOS, `chattr +i` on Linux): nothing can change or delete them, including agents Urd doesn't check and you, until `sudo urd unlock`. They can still be read. `urd doctor` reports a lock that was removed.
+- **Docs:** a [quick start](docs/quick-start.md), [policy examples](docs/policy.md), and a [security model](SECURITY.md) that's plain about root.
+- **Installers and signed releases:** `sudo urd install` from an npm or Homebrew install, a Homebrew formula, `scripts/release.sh` (checksums and an SSH signature), and a release workflow that tests on macOS and Linux, signs, and publishes to npm with provenance. See [docs/releases.md](docs/releases.md).
+
+## 0.8.2
+
+- After Urd restarts, it remembers which agents are connected through their hooks, so Antigravity isn't wrongly reported as unchecked.
+
+## 0.8.1
+
+- Urd's Antigravity hook used a format for `SessionStart` that Antigravity's spec doesn't accept, which may have stopped Antigravity loading it. Events without a matcher now list their handlers directly. `urd doctor` reports the old format, and running the install script again fixes it.
+
+## 0.8: Antigravity through its hooks
+
+Antigravity has hooks, like Claude Code and Cursor, so Urd now connects to it directly instead of through `urd run`. The install scripts add Urd to Antigravity's hooks file (`~/.gemini/config/hooks.json`), keeping any hooks of your own. Or run `urd install-hook --antigravity` yourself, then restart Antigravity.
+
+- Its commands (`run_command`), file reads, writes and edits, and MCP calls are checked by the same policy, recorded, and stoppable from your phone. This is what would have caught the `.env` deletion in testing: `rm …/.env` now asks you first.
+- When Urd would ask, Antigravity is told to ask you even in its auto-run modes (`force_ask`), or the request goes to your phone when you're away. When your phone approves, Antigravity runs it without asking again.
+- A stopped Antigravity can't use any tool, including ones Urd doesn't otherwise check.
+- Antigravity's docs don't say what happens when a hook fails, so Urd's hook always answers: if Urd can't be reached, the answer is no.
+- Agents can't change Antigravity's hooks file: it's always protected, like Claude Code's and Cursor's settings. Workspace hook files (`.agents/hooks.json`) ask you first.
+- `urd doctor` reports whether Antigravity is connected, and Urd stops warning that it's unchecked once its hooks are heard from.
+
+`urd run` stays for agents without hooks (Codex, Aider and others).
+
+## 0.7.4
+
+- Urd's shell checks every command, even one that looks like a repeat. It used to skip a command an environment variable said was just checked, and an agent could set that variable itself.
+- Installed shims always ask the real Urd: the socket is fixed in the shim, so an agent can't point its shell at a fake daemon by changing `URD_SOCKET`.
+
+## 0.7.3
+
+- `urd run` won't start a desktop app (Antigravity, Windsurf) that's already open without Urd. Such apps run one copy at a time, so a second start only hands over to the open window, which Urd isn't checking. Quit the app first. If an app exits within a few seconds of starting, `urd run` says it probably handed over.
+
+## 0.7.2
+
+- Electron apps (Antigravity, Windsurf) started with `urd run` no longer log "Most NODE_OPTIONs are not supported in packaged apps": they get the shell checks without Node's preload.
+- `urd run` checks in with Urd every 20 seconds, so after Urd restarts, an agent started through it isn't reported as unchecked.
+- Known gap, found in testing: Antigravity deleted a `.env` file with its own file tool, which `urd run` doesn't see. Desktop agents' built-in file tools need operating-system protection; that's next.
+
+## 0.7.1: fixes from the fourth review
+
+- **Only sudo or your phone can keep approvals off your phone.** `urd here` and `urd auto` need sudo (or the switch in the phone app), like `urd resume`. `urd away` doesn't, because it only makes things stricter. An agent trying `urd here` is blocked.
+- **Claude Code's auto mode.** In auto mode, and in bypassPermissions and dontAsk, Claude Code may answer an "ask" without you ([reported for auto mode](https://claudeissues.com/issue/89561-pretooluse-hook-ask-permissiondecision-has-no-blocking-effect-in-permission-mode)). Urd now sends those requests to your phone even when you're at the computer, and with no phone paired it says no. Auto mode is Claude Code's starting mode in recent versions, so expect high-risk requests on your phone while you work.
+- **Scripts that talk to Urd's socket are blocked**, inline (`python3 -c "…socket.connect('…/urd.sock')"`) or in a script file Urd reads.
+- **A decoy can't be disarmed** by registering a different marker for it; replacing one needs sudo.
+- **The record doesn't vouch for what it can't verify.** Undo, stops and other actions that come through Urd's socket without sudo are recorded as "a program on this computer", not as you, because any program running as you can use the socket. Only your phone's answers and sudo actions are recorded as yours.
+
+## 0.7: agents without hooks, drills, and the bypass suite
+
+- **Agents Urd can't see are named.** Urd looks for agents it has no hook for: Codex, Aider, Gemini CLI, Antigravity, Windsurf, Goose, OpenCode, GitHub Copilot CLI, Amp, Qwen Code and Cline. When one is running, your phone gets one alert (at most once every 6 hours per agent), and the phone app, the dashboard and `urd doctor` list it under "Not checked by Urd" with the command that fixes it. `urd agents` lists them in the terminal.
+- **`urd run` puts an agent behind Urd.** `urd run codex` (or `urd run aider`, `urd run --name antigravity -- /Applications/Antigravity.app/Contents/MacOS/Electron`) starts the agent with Urd's checked shell. Every command it runs through `bash`, `sh` or `zsh`, through `$SHELL`, through Node's `exec` and `execSync`, or through Python's `subprocess` with `shell=True` and `os.system`, is checked like a Claude Code command, recorded under the agent's name, and can be stopped from your phone. Commands piped into a long-running shell are checked one at a time. A shell has no approval prompt, so anything that needs you goes to your phone, or is blocked if no phone is paired. If Urd isn't running, `urd run` won't start the agent.
+
+  This is a seatbelt, not a lock: a program that runs `/bin/bash` by its full path from native code goes around it. Hooks are stronger, so Urd uses them wherever an agent has them; OS-level protection is next on the plan.
+- **Scripts are checked by what's inside them.** `bash clean.sh`, `./clean.sh`, `source clean.sh` and `python3 steal.py` are judged by the script's text, which the hook reads just before the command runs (up to 64 KB, and scripts those scripts run). So is a script written and run in the same command (`echo 'rm -rf ~' > x.sh && bash x.sh`). A script downloaded and run in one go is stopped for you to look at.
+- **More indirect ways in are caught:** `grep -r` over a folder holding a `.env` (the hook lists secrets files nearby, by name only), `rg --hidden`, `git show HEAD:.env`, `kill $(pgrep -f urd)`, `killall node` (which can stop Urd in a development install), and `crontab`, `at`, `launchctl load` and `systemctl enable`, which set things up to run later on their own.
+- **Fail-closed drills** run with every release: the daemon killed mid-session (Claude Code, Cursor, Urd's shell and `urd run` all block), the daemon hung (hooks give up inside their own time limit and block), a restart (the record verifies, nothing that was blocked appears as allowed), and the relay gone while you're away (a risky call is denied, not waved through, and ordinary work carries on).
+- **The bypass suite** (`test/bypass.test.ts`) lists over 90 scripted attempts to get around Urd, by kind: taking Urd out of the way, other routes to a blocked command, hiding it in a script, indirect secret reads, sending data out, rewriting history, and things that run later. Alongside them, ordinary work that must go through without a prompt. Every way around Urd that a review finds is added to it.
+
+## 0.6: stop one agent, and a dashboard for a long record
+
+- **Stop just one agent.** Every alert, every request waiting on your phone and every session has a Stop button with three choices: this session only, this agent everywhere, or every agent in this project. Everything else keeps working. From the terminal: `urd stop --agent cursor`, `urd stop --project ~/code/shop`. Let it run again from your phone, or with `sudo urd resume --id ID`. "Stop all agents" is still there for emergencies.
+- **Roll back a session.** The dashboard can undo everything one session changed, newest first, after showing which files would change. Other sessions and other agents' work stay as they are, and the rollback can itself be undone.
+- **More from the phone and the dashboard**: deny everything waiting, end time-limited approvals, remove an "always allow here", trust a site an alert flagged, mute alerts for an hour. Anything that loosens a rule (letting a stopped agent run again, for one) still needs your phone, with your fingerprint if you turned that on, or `sudo`. The dashboard alone can only make things stricter.
+- **A long record stays fast.** The dashboard asks the daemon for one screen at a time: totals for today, 7 days, 30 days or all time; sessions 20 at a time; everything else 50 at a time with Newer and Older; filtering and search done in the database. Live updates fetch only new entries. On a record of 100,000 actions, the first screen loads in under a third of a second. The phone's hourly counts and the daily digest are counted in the database too, so a busy day isn't undercounted.
+- **A cleaner design** for the dashboard and the phone app: a plain sentence about the day first, then what needs you, then the detail. Atkinson Hyperlegible Next is bundled, so it reads the same everywhere and nothing is loaded from other sites.
+
+## Sprint 5: plain words, and an advisor
+
+- **Approvals in plain words.** "Delete 'build', 'dist' and everything inside", with the agent, the project and a countdown. The exact command is one tap away. Passwords and tokens in commands are masked before anything is stored or sent.
+- **Approve for 10 minutes.** Covers the same kind of action, from the same agent, in the same project. Never anything critical. Every use is recorded, you can end it from the phone or the dashboard, and stopping agents ends it.
+- **The phone app** shows who's working, the last hour at a glance, recent decisions, alerts and your daily digest. Notifications say what's being asked and carry Approve and Deny buttons; the request is decrypted on the phone, never by the push service. You can require your fingerprint or face before approving.
+- **The dashboard** groups activity by session, leads with a plain summary, shows requests waiting on your phone live, and can undo an entry after showing exactly which files would change.
+- **Alerts**: a burst of deletions from one agent, or an agent reaching a site no agent has used here before.
+- **Decoy credentials**: `urd bait add` plants a realistic `.env.production.bak` (kept out of git). No real task needs it, so any agent touching it, even through a wildcard or by using a value from it, is blocked and your phone is alerted. That usually means an agent is following instructions planted in a file or web page.
+- **Daily digest**: `urd digest` any time, and on your phone every morning. Urd writes it itself, or Claude does if you add an API key with `sudo urd advisor --key-file FILE`. Only masked, plain-language summaries are sent, never commands, file contents or secrets. They do include project and agent names and short descriptions of what was done.
