@@ -3,6 +3,8 @@ on: [push, pull_request]
 jobs:
   test:
     strategy:
+      # One failing machine shouldn't cancel the others: each result is useful.
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
         node: [22, 24]

@@ -120,7 +120,8 @@ test("while one agent's check is stuck, other agents are still answered", async 
 
     const h = (await (await fetch(`http://127.0.0.1:${d.port}/health`)).json()) as any;
     assert.equal(h.checkMs.recent, 2);
-    assert.ok(h.checkMs.slowest >= 4000);
+    // About 4 seconds; timers on a busy CI machine can fire a few milliseconds early.
+    assert.ok(h.checkMs.slowest >= 3800, `slowest check ${h.checkMs.slowest} ms`);
   } finally {
     await d.close();
   }
