@@ -23,7 +23,7 @@ sudo bash ./scripts/install-macos.sh
 urd doctor
 ```
 
-Then deploy your relay and pair your phone (step 3 of the [quick start](quick-start.md#3-connect-your-phone)).
+When the installer asks, choose **shadow mode**: it's the quickest way to find out which questions are worth keeping for how you work. Then deploy your relay and pair your phone (step 3 of the [quick start](quick-start.md#3-connect-your-phone)).
 
 ## Week 1: things to try
 
@@ -35,6 +35,8 @@ Use your agents as you normally would. Along the way, try these:
 4. Undo something an agent changed: `urd log`, then `urd undo <entry>`, or **Roll back this session** in `urd dashboard`.
 5. Read the morning digest on your phone.
 6. Lock a real project's secrets: `sudo urd lock ~/code/<project>`.
+7. When shadow mode ends, run `urd shadow` and tell us whether its suggestions made sense.
+8. Try to get a command past Urd. If you manage it, report it privately (see the [bypass benchmark](benchmark.md#found-a-way-around-it)).
 
 ## What to tell us
 

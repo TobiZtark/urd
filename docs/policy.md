@@ -70,6 +70,11 @@ detectors:
 
 The full list, with what each one covers, is in the policy file `urd init` writes.
 
+Not sure what to change? [Shadow mode](how-it-works.md#shadow-mode-a-quiet-start) watches how you
+work for a couple of days and suggests tier changes from what it saw. `sudo urd shadow apply`
+writes them here, with a comment on each line it changed, and keeps your old file as
+`policy.yaml.before-shadow`.
+
 ## Your own rules
 
 Each rule needs an `id`, a `tier` and at least one of `tool`, `command` or `path`. Add a `reason`: it's what you see when you're asked.

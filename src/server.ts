@@ -32,13 +32,14 @@ import { LeftoverWatch } from "./daemon/leftovers.js";
 import { readsSecret, sendsOut, SessionTaint } from "./sessionRisk.js";
 import { whoIsCalling, type Caller } from "./daemon/caller.js";
 import { DecisionLog, type DecidedBy } from "./daemon/decisionLog.js";
+import { Shadow, shadowCovers, SHADOW_MAX_HOURS } from "./shadow.js";
 import { Approvals, noStanding, oneAtATime, type Allowance, TRUST_MINUTES, type Trust } from "./daemon/approvals.js";
 import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writeState, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.21.2";
+export const VERSION = "0.22.0";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -162,6 +163,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     setState({ frozen: true, frozenAt: new Date().toISOString(), frozenBy: by });
     approvals.endGrants("all"); // stopping agents also ends every time-limited approval
     for (const t of approvals.endTrusts("all")) trustEnded(t, "agents were stopped");
+    if (shadow.end("agents were stopped")) shadowEnded("agents were stopped");
     const e = ledger.appendEvent({ agent: who(by), tool: "Freeze", input: { by }, tier: "low", decision: "recorded", summary: `All agents stopped by ${by}` });
     log(`#${e.seq} ${e.summary}`);
     link.notifyStatus(true, statusExtra());
@@ -184,6 +186,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   };
 
   const approvals = new Approvals(dataDir, (why) => log(why));
+  const shadow = new Shadow(path.join(dataDir, "shadow.json"), (why) => log(why));
   const sessionTaint = new SessionTaint();
   const watches = new Watches(dataDir, (why) => log(why));
   const grantList = () => approvals.grantList();
@@ -430,6 +433,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     since: state.frozenAt,
     grants: grantList(),
     trusts: approvals.trustList(),
+    shadow: shadow.active() ? { until: shadow.state()!.until, quiet: shadow.state()!.quietActions } : null,
     stops: state.stops,
     allowances: approvals.allowanceList(),
     watches: watches.list().map((w) => ({ id: w.id, query: w.query, label: w.label })),
@@ -492,7 +496,21 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   };
   setInterval(() => {
     for (const t of approvals.expiredTrusts()) trustEnded(t, t.used.length >= t.limit ? `it reached ${t.limit} actions` : "time's up");
+    if (shadow.expired()) shadowEnded("time's up");
   }, 15_000).unref();
+
+  /** Shadow mode ended: record it, and tell you what it found and what to change. */
+  function shadowEnded(why: string): void {
+    const r = shadow.report(policyNow().detectorTiers);
+    const s = r.state!;
+    const text =
+      `Shadow mode ended (${why}). Of ${s.checked} actions checked, ${r.wouldHaveAsked} would have asked you and were let through and recorded` +
+      (r.suggestions.length ? `. Urd suggests ${r.suggestions.length} policy change${r.suggestions.length === 1 ? "" : "s"} so everyday work stops asking: see urd shadow, and apply with sudo urd shadow apply.` : ". No policy changes needed.");
+    const e = ledger.appendEvent({ agent: "user", tool: "Mode", input: { shadow: "off", why, checked: s.checked, wouldHaveAsked: r.wouldHaveAsked, suggestions: r.suggestions.map((x) => x.rule) }, tier: "low", decision: "recorded", summary: text });
+    log(`#${e.seq} ${e.summary}`);
+    link.notify("alert", { kind: "shadow", text, seq: e.seq });
+    link.notifyStatus(state.frozen, statusExtra());
+  }
 
   const revoke = (id: string | undefined, by: string) => {
     const ended = id === undefined ? [] : approvals.endGrants(id);
@@ -530,6 +548,10 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       }
       else if (c.type === "watch-add" && c.query) addWatch(c.query, `phone "${c.phoneName}"`);
       else if (c.type === "watch-remove" && c.id) removeWatch(c.id, `phone "${c.phoneName}"`);
+      else if (c.type === "end-trust") endTrust(c.id ?? "all", `phone "${c.phoneName}"`);
+      else if (c.type === "end-shadow") {
+        if (shadow.end(`ended from phone "${c.phoneName}"`)) shadowEnded(`ended from phone "${c.phoneName}"`);
+      }
       else if (c.type === "mode" && MODES.includes(c.mode as Mode)) {
         setState({ mode: c.mode as Mode });
         const e = ledger.appendEvent({ agent: "user", tool: "Mode", input: { mode: c.mode, by: c.phoneName }, tier: "low", decision: "recorded", summary: `Mode set to ${c.mode} from phone "${c.phoneName}"` });
@@ -883,6 +905,32 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       }
     }
 
+    // Shadow mode: an everyday action that would ask is let through, recorded and snapshotted.
+    const shadowed = !standing && !grant && !trust && !viaCompany && shadow.active() && shadowCovers(verdict);
+    if (shadowed) {
+      decidedBy = "shadow";
+      const explain = explainCall(call, verdict);
+      const g = ledger.appendEvent({
+        agent: "user",
+        tool: "Approval",
+        input: { of: entry.seq, answer: "allow", shadow: shadow.state()!.id },
+        tier: "low",
+        decision: "recorded",
+        summary: `#${entry.seq} let through by shadow mode; it would have asked you: ${verdict.summary}`,
+        session_id: call.session_id ?? null,
+        cwd: call.cwd ?? null,
+      });
+      log(`#${g.seq} ${g.summary}`);
+      noteDecision({ seq: entry.seq, at: Date.now(), explain, outcome: "let through (shadow mode)", agent, project: projectOf(call.cwd) });
+      response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: `Let through by Urd's shadow mode and recorded (Urd #${entry.seq}); it can be undone with urd undo` } };
+    }
+    shadow.note(verdict, verdict.decision === "deny" ? "blocked" : shadowed ? "quiet" : verdict.decision === "ask" && !standing && !grant && !trust ? "asked" : "pass", {
+      seq: entry.seq,
+      explain: verdict.decision === "pass" ? "" : explainCall(call, verdict),
+      session: call.session_id ?? null,
+      project: projectOf(call.cwd),
+    });
+
     if (viaCompany && fleet && company?.current) {
       decidedBy = "company";
       const org = fleet.cfg.org.name;
@@ -962,7 +1010,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     }
 
     // You're away and a phone is paired: ask the phone instead of the terminal.
-    if (!viaCompany && !grant && !standing && !trust && verdict.decision === "ask" && (isAway() || opts.phoneEvenIfHere) && (await link.refresh())) {
+    if (!viaCompany && !grant && !standing && !trust && !shadowed && verdict.decision === "ask" && (isAway() || opts.phoneEvenIfHere) && (await link.refresh())) {
       const left = deadlineMs - (Date.now() - started) - 3000;
       const cancel = new AbortController();
       waitingNow.set(entry.seq, { seq: entry.seq, explain: explainCall(call, verdict), agent, project: projectOf(call.cwd), tier: verdict.tier, expires: Date.now() + Math.min(left, link.approvalWaitMs()), session: call.session_id, cwd: call.cwd ?? null, cancel });
@@ -1299,6 +1347,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           }
           case "/trusts":
             return send(res, 200, { trusts: approvals.trustList() });
+          case "/shadow":
+            return send(res, 200, shadow.report(policyNow().detectorTiers));
           case "/diff": {
             // What a file change changed: saved when it was checked, or worked out from the record.
             const seq = Number(url.searchParams.get("seq"));
@@ -1343,6 +1393,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
               phones: link.phones().map((p) => ({ id: p.id, name: p.name, paired: p.paired })),
               grants: grantList(),
               trusts: approvals.trustList(),
+              shadow: statusExtra().shadow,
               allowances: approvals.allowanceList(),
               watches: watches.list().map((w) => ({ id: w.id, query: w.query, label: w.label })),
               mutedUntil: alertsMutedUntil > Date.now() ? alertsMutedUntil : null,
@@ -1697,6 +1748,25 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         if (!TRUST_MINUTES.includes(minutes)) return send(res, 400, { error: `Trust lasts ${TRUST_MINUTES.join(", ")} minutes` });
         const t = startTrust({ agent: who.agent, session: who.session, cwd: who.cwd, minutes }, "You (sudo urd trust)");
         return t ? send(res, 200, { trust: approvals.trustList().find((x) => x.id === t.id), candidate: who }) : send(res, 400, { error: "Couldn't start it" });
+      }
+      // Shadow mode quietens questions, so starting it needs root (sudo urd shadow on). Ending it doesn't.
+      if (req.method === "POST" && url.pathname === "/shadow/start") {
+        const b = JSON.parse(await readBody(req)) as { token?: string; hours?: unknown };
+        if (!tokenOk(b.token)) return send(res, 403, { error: "Shadow mode means Urd stops asking about everyday actions, so it needs root: sudo urd shadow on" });
+        if (state.frozen) return send(res, 409, { error: "Agents are stopped. Resume them first." });
+        const hours = Number(b.hours ?? 48);
+        if (!Number.isInteger(hours) || hours < 1 || hours > SHADOW_MAX_HOURS) return send(res, 400, { error: `Shadow mode lasts 1 to ${SHADOW_MAX_HOURS} hours` });
+        const s = shadow.start(hours, "You (sudo urd shadow on)");
+        const until = new Date(s.until).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+        const e = ledger.appendEvent({ agent: "user", tool: "Mode", input: { shadow: "on", id: s.id, until: s.until }, tier: "medium", decision: "recorded", summary: `Shadow mode on until ${until}: everyday actions that would ask are let through and recorded. Critical actions are still blocked; secrets, sending data out, publishing, pushes to protected branches and cloud deletes still ask.` });
+        log(`#${e.seq} ${e.summary}`);
+        link.notifyStatus(state.frozen, statusExtra());
+        return send(res, 200, { shadow: s });
+      }
+      if (req.method === "POST" && url.pathname === "/shadow/end") {
+        const ended = shadow.end("ended from the command line");
+        if (ended) shadowEnded("ended from the command line");
+        return send(res, 200, { ended: !!ended, report: shadow.report(policyNow().detectorTiers) });
       }
       if (req.method === "POST" && url.pathname === "/trust/end") {
         const b = JSON.parse(await readBody(req)) as { id?: string };

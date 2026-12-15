@@ -361,3 +361,18 @@ test("urd run --test-sandbox reports what the sandbox stops here", async () => {
   assert.match(r.stdout, /read a secrets file: +blocked/);
   assert.match(r.stdout, /delete a secrets file: +blocked/);
 });
+
+test("braces are expanded the way bash does, before anything is checked", async () => {
+  const { expandBraces, analyzeShell } = await import("../src/shell.js");
+  const all = (w: string) => new Set([...w].map((_, i) => i));
+  assert.deepEqual(expandBraces("{rm,-rf,~}", all("{rm,-rf,~}")), ["rm", "-rf", "~"]);
+  assert.deepEqual(expandBraces("a{b,c}d", all("a{b,c}d")), ["abd", "acd"]);
+  assert.deepEqual(expandBraces("{a,b}{1,2}", all("{a,b}{1,2}")), ["a1", "a2", "b1", "b2"]);
+  assert.deepEqual(expandBraces("x{1..3}", all("x{1..3}")), ["x1", "x2", "x3"]);
+  assert.deepEqual(expandBraces("file{,.bak}", all("file{,.bak}")), ["file", "file.bak"]);
+  assert.deepEqual(expandBraces("{a,{b,c}}", all("{a,{b,c}}")), ["a", "b", "c"]);
+  assert.deepEqual(expandBraces("{solo}", all("{solo}")), ["{solo}"], "no comma: not an expansion");
+  assert.equal(expandBraces("{1..100000}", all("{1..100000}")), null, "too many words to check");
+  assert.deepEqual(analyzeShell('echo "{rm,-rf,~}"').commands[0]!.argv, ["echo", "{rm,-rf,~}"], "quoted braces stay as they are");
+  assert.deepEqual(analyzeShell("{rm,-rf,~}").commands[0]!.argv, ["rm", "-rf", "~"]);
+});

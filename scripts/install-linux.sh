@@ -11,12 +11,13 @@ set -euo pipefail
 
 if [[ $EUID -ne 0 ]]; then echo "Run with sudo: sudo $0" >&2; exit 1; fi
 TARGET_USER="${SUDO_USER:-}"
-ENROLL_URL=""; ENROLL_TOKEN=""
+ENROLL_URL=""; ENROLL_TOKEN=""; MODE_FLAG=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --user) TARGET_USER="${2:-}"; shift 2 ;;
+    --shadow|--no-shadow) MODE_FLAG="$1"; shift ;;
     --enroll) ENROLL_URL="${2:-}"; ENROLL_TOKEN="${3:-}"; shift 3 || { echo "Usage: --enroll <control centre address> <token>" >&2; exit 1; } ;;
-    *) echo "Unknown option: $1 (options: --user NAME, --enroll URL TOKEN)" >&2; exit 1 ;;
+    *) echo "Unknown option: $1 (options: --user NAME, --enroll URL TOKEN, --shadow, --no-shadow)" >&2; exit 1 ;;
   esac
 done
 if [[ -z "$TARGET_USER" || "$TARGET_USER" == "root" ]]; then
@@ -65,7 +66,9 @@ ln -sf "$LIB/bin/urd" /usr/local/bin/urd
 
 echo "3/5 Creating the policy"
 mkdir -p "$ETC"; chmod 755 "$ETC"
+FRESH=0
 if [[ ! -f "$ETC/policy.yaml" ]]; then
+  FRESH=1
   URD_POLICY="$ETC/policy.yaml" URD_HOME=/tmp "$LIB/node" --no-warnings "$LIB/dist/src/cli.js" init
   chmod 644 "$ETC/policy.yaml"
 fi
@@ -119,5 +122,13 @@ if [[ -n "$ENROLL_URL" ]]; then
     "$LIB/bin/urd" enroll "$ENROLL_URL" "$ENROLL_TOKEN"
     systemctl restart urd.service
   fi
+fi
+# First install: shadow mode (a quiet start) or normal mode. A machine joining a company starts in
+# normal mode unless --shadow is given: the company's policy decides. Updates keep what you have.
+if [[ $FRESH -eq 1 ]]; then
+  [[ -z "${MODE_FLAG:-}" && -n "$ENROLL_URL" ]] && MODE_FLAG=--no-shadow
+  URD_CLI="$LIB/bin/urd"
+  source "$SRC_DIR/scripts/choose-mode.sh"
+  choose_mode "${MODE_FLAG:-}"
 fi
 echo; echo "Done. Check it with: urd doctor"

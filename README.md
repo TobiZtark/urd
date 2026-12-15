@@ -7,6 +7,8 @@
 
 <p align="center"><b>Check, record and undo what your AI coding agents do.</b></p>
 
+<p align="center"><a href="docs/benchmark.md"><img alt="Bypass benchmark" src="https://img.shields.io/badge/bypass%20benchmark-139%20of%20139%20caught-1e5cf7"></a> <a href="LICENSE"><img alt="Apache 2.0" src="https://img.shields.io/badge/licence-Apache%202.0-0a1a3c"></a></p>
+
 Urd sits between your AI agents (Claude Code, Cursor, Antigravity, MCP servers and others) and your computer. It checks every action before it runs, asks you before anything risky, blocks what should never happen, keeps a signed record of everything, and can put your files back.
 
 It runs on your machine, approvals can come from your phone, and if Urd can't check something, the answer is no.
@@ -21,10 +23,15 @@ It runs on your machine, approvals can come from your phone, and if Urd can't ch
 
 - **Approve from your phone.** When you're away, requests go to your phone, end-to-end encrypted. See the exact command and the file changes, then Approve or Deny. One button stops every agent.
 - **Fewer prompts, same safety.** Approve a kind of action for 10 minutes, or trust one agent session for a while. Secrets, sending data out, publishing and admin access always ask.
-- **Undo.** Urd saves a copy before changes, so `urd undo` puts files back.
+- **Undo.** Urd saves a copy before changes, so `urd undo` puts files back, or rolls back everything one agent session did.
+- **Shadow mode, for a quiet start.** For the first 48 hours Urd lets everyday actions through and records them, then suggests a policy that fits how you work, so the questions that remain are worth reading. Dangerous actions are still blocked, and secrets, sending data out and pushes to protected branches still ask.
+- **Decoy credentials.** `urd bait add` plants a fake `.env` no real task needs. An agent that touches it is blocked and your phone is alerted: usually a sign of instructions hidden in a file or web page.
+- **Thinks like an attacker.** Once a session reads a secret, anything that could carry it out asks first. Commands hidden in quotes, escapes, variables, base64, `bash -c`, scripts or package.json scripts are read the way the shell would run them.
 - **A record you can trust.** Every action is in a hash-chained, signed record. Search it, export it, and `urd verify` shows whether anything was changed or removed.
 - **Hard to switch off.** Urd runs as its own system user, with root-owned hooks and policy, so an agent running as you can't turn it off.
 - **Agents without hooks** (Codex, Aider, Gemini CLI…) run through `urd run`, with the operating system's sandbox around them.
+
+**Tested in the open.** Every change is checked against [every way we know of for an agent to get around Urd](docs/benchmark.md), from `r''m -rf` to switching Urd off, along with ordinary commands that must not be stopped. Found one that gets through? [Tell us privately](docs/benchmark.md#found-a-way-around-it).
 
 ## Install
 
@@ -37,7 +44,7 @@ sudo bash ./scripts/install-macos.sh     # or: sudo bash ./scripts/install-linux
 urd doctor
 ```
 
-The install script runs as root, so read it first: here's [everything it changes](docs/how-it-works.md#what-the-installer-changes). Run it again to update; your policy and record are kept. Then restart your agents. On a server or cloud machine, see [docs/cloud.md](docs/cloud.md).
+The installer asks whether to start in **shadow mode** (recommended: a quiet first 48 hours while Urd learns how you work) or **normal mode** (asks about every risky action from the start). The install script runs as root, so read it first: here's [everything it changes](docs/how-it-works.md#what-the-installer-changes). Run it again to update; your policy and record are kept. Then restart your agents. On a server or cloud machine, see [docs/cloud.md](docs/cloud.md).
 
 The [quick start](docs/quick-start.md) walks through trying it, connecting your phone and protecting your secrets files.
 
@@ -49,6 +56,7 @@ urd dashboard           See what your agents did
 urd log / urd search    Look through the record (urd search deleted 7d, agent:cursor)
 urd undo ENTRY          Put files back as they were before an action
 urd diff ENTRY          See what a file change changed
+urd shadow              What shadow mode let through, and the policy changes it suggests
 urd freeze              Stop every agent now (sudo urd resume to let them run again)
 urd away                Send approvals to your phone
 sudo urd pair --relay URL    Pair your phone
@@ -62,13 +70,14 @@ sudo urd pair --relay URL    Pair your phone
 - [How Urd works](docs/how-it-works.md): undo, the phone, risk levels, how it fails, known limits
 - [Writing your own rules](docs/policy.md)
 - [Security model](SECURITY.md): what Urd protects against, and what it can't
+- [Bypass benchmark](docs/benchmark.md): every evasion Urd is tested against, with results
 - [Cloud machines and cloud tools](docs/cloud.md)
 - [Beta testing](docs/beta.md) and [releases](docs/releases.md)
 - [Changelog](CHANGELOG.md)
 
 ## Status
 
-Version 0.21, in beta. Used daily with Claude Code, Cursor and Antigravity on macOS, and tested on Linux. Found a way around Urd? Please report it privately; see [SECURITY.md](SECURITY.md).
+Version 0.22, in beta. Used daily with Claude Code, Cursor and Antigravity on macOS, and tested on Linux. Found a way around Urd? Please report it privately; see [SECURITY.md](SECURITY.md).
 
 ## License
 

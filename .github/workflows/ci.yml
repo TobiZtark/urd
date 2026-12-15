@@ -16,3 +16,6 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm ci
       - run: npm test
+      - name: Bypass benchmark passes and its published results are up to date
+        if: matrix.os == 'ubuntu-latest' && matrix.node == 22
+        run: node --no-warnings dist/test/benchmark.js --check | tee -a "$GITHUB_STEP_SUMMARY"

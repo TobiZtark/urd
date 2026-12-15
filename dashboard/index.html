@@ -295,6 +295,10 @@
         <h2>Stopped</h2>
         <div id="stops"></div>
       </section>
+      <section id="shadow-sec" hidden>
+        <h2>Shadow mode</h2>
+        <div id="shadow"></div>
+      </section>
       <section id="trusts-sec" hidden>
         <h2>Trusted sessions</h2>
         <div id="trusts"></div>
@@ -649,6 +653,9 @@ function renderSide() {
   $("grants-sec").hidden = !grants.length;
   $("grants").replaceChildren(listOf(grants, (g) => [g.explain.replace(/\.$/, ""), `${agentName(g.agent)} in ${g.project}, until ${clock(g.until)}`, btn("End", "", async () => { await post("/grants/revoke", { id: g.id }); poll(); })]));
   // Ending a trust tightens things, so the page can do it; starting one needs your phone or sudo.
+  const sh = status.shadow && status.shadow.until > now ? status.shadow : null;
+  $("shadow-sec").hidden = !sh;
+  if (sh) $("shadow").replaceChildren(listOf([sh], (s) => ["On while Urd learns how you work", `Until ${clock(s.until)}. ${s.quiet} everyday actions let through and recorded so far; risky ones still ask. See what it found: urd shadow`, btn("End", "", async () => { await post("/shadow/end", {}); poll(); })]));
   const trusts = (status.trusts || []).filter((t) => t.until > now);
   $("trusts-sec").hidden = !trusts.length;
   $("trusts").replaceChildren(listOf(trusts, (t) => [`${agentName(t.agent)} in ${t.project}`, `Until ${clock(t.until)}, ${t.used} of ${t.limit} actions approved without asking`, btn("End", "", async () => { await post("/trust/end", { id: t.id }); poll(); })]));

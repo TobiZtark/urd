@@ -721,6 +721,8 @@ function detectCommand(cmd: SimpleCommand, ctx: DetectorContext, add: (d: string
       if (sub && ["uninstall-hook", "install-hook", "install-shims", "install", "init", "pair", "unpair", "resume", "here", "auto", "advisor", "unlock", "enroll", "unenroll"].includes(sub)) add("tamper-urd", `Runs urd ${sub}, which changes Urd itself`);
       // An agent trusting its own session would switch off the questions about it.
       if (sub === "trust" && !args.includes("--list") && !args.includes("--end")) add("tamper-urd", "Runs urd trust, which would stop Urd asking about an agent's actions");
+      // Shadow mode quietens questions, and applying it rewrites the policy: not an agent's call.
+      if (sub === "shadow" && args.some((a) => a === "on" || a === "apply")) add("tamper-urd", "Runs urd shadow, which would stop Urd asking about everyday actions or change its policy");
       // Only agents run urd hook, never a command an agent types: from a shell it would add made-up entries to the record.
       if (sub === "hook") add("tamper-urd", "Runs urd hook by hand, which would add made-up entries to Urd's record");
       break;

@@ -9,7 +9,8 @@ import { describe, endpointFrom, request } from "./client.js";
 import type { LedgerEntry, VerifyResult } from "./ledger.js";
 import { Ledger } from "./ledger.js";
 import { DEFAULT_PORT, ledgerPath, policyPath, urdHome, userHome } from "./paths.js";
-import { evaluate, loadPolicy } from "./policy.js";
+import { evaluate, loadPolicy, parsePolicy } from "./policy.js";
+import { applySuggestions, SHADOW_DEFAULT_HOURS, type ShadowReport } from "./shadow.js";
 import { agentsAsRoot, findUnconnected, listProcesses, runHint } from "./agents.js";
 import { antigravityHookStatus, antigravityHooksPath, installAntigravityHooks, uninstallAntigravityHooks } from "./antigravity.js";
 import { runMain, shellMain, writeShims } from "./urdShell.js";
@@ -82,6 +83,8 @@ Usage:
   urd enroll URL TOKEN          Join this machine to your company's control centre (needs sudo)
   urd unenroll                  Leave the company (needs sudo)
   urd watch [add WORDS]         Saved searches: get an alert whenever an agent does this (sudo urd watch remove ID)
+  sudo urd shadow on [--hours=48]  Quiet start: let everyday actions through and record them, then suggest a
+                                policy that fits how you work. urd shadow (report), urd shadow off, sudo urd shadow apply
   sudo urd trust [15|30|60]     Stop asking about the agent session that asked last, for a while (secrets, sending
                                 data out, publishing and admin access still ask). urd trust --list, urd trust --end
   urd diff ENTRY                What a file change changed (entry number from the record)
@@ -768,6 +771,8 @@ async function main(argv: string[]): Promise<number> {
       const extra = st as unknown as { stops?: Array<{ id: string; label: string; by: string }>; allowances?: Array<{ id: string; explain: string; agent: string; project: string }> };
       for (const x of extra.stops ?? []) console.log(`Stopped: ${x.label} (by ${x.by}; sudo urd resume --id ${x.id})`);
       for (const a of extra.allowances ?? []) console.log(`Always allowed: ${a.explain} (${a.agent} in ${a.project})`);
+      const sh = (st as unknown as { shadow?: { until: number; quiet: number } | null }).shadow;
+      if (sh) console.log(`Shadow mode: on until ${new Date(sh.until).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}, ${sh.quiet} action${sh.quiet === 1 ? "" : "s"} let through so far (urd shadow)`);
       console.log(`Mode: ${st.mode}${st.mode === "auto" ? ` (away after ${st.idleMinutes} min without a prompt)` : ""}; approvals now go to ${st.away && st.phones.length ? "your phone" : "the terminal"}`);
       if (st.phones.length === 0) console.log("Phone: none paired (sudo urd pair --relay URL)");
       for (const p of st.phones) console.log(`Phone: ${p.name}, paired ${p.paired}, via ${st.relay}`);
@@ -791,6 +796,9 @@ async function main(argv: string[]): Promise<number> {
 
     case "trust":
       return trustCommand(args);
+
+    case "shadow":
+      return shadowCommand(args);
 
     case "diff":
       return diffCommand(args);
@@ -1621,6 +1629,112 @@ async function trustCommand(args: string[]): Promise<number> {
   if (!r.trust) return console.error(r.error ?? "Couldn't start it."), 1;
   console.log(`Trusted until ${until(r.trust.until)} (${r.trust.id}). End it any time: urd trust --end ${r.trust.id}`);
   return 0;
+}
+
+/** Shadow mode: start it, end it, see what it found, and apply what it suggests. */
+async function shadowCommand(args: string[]): Promise<number> {
+  const ep = endpointFrom(args);
+  const sub = args.find((a) => !a.startsWith("--")) ?? "report";
+  const when = (t: number) => new Date(t).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  const token = (): string | null => {
+    try {
+      return fs.readFileSync(controlTokenPath(urdHome()), "utf8").trim();
+    } catch {
+      return null;
+    }
+  };
+
+  if (sub === "on") {
+    const hours = Number(args.find((a) => a.startsWith("--hours="))?.slice(8) ?? SHADOW_DEFAULT_HOURS);
+    const t = token();
+    if (!t) return console.error("Shadow mode means Urd stops asking about everyday actions, so it needs root: sudo urd shadow on"), 1;
+    if (!args.includes("--yes")) {
+      console.log(`Shadow mode for ${hours} hours: everyday actions that would ask you (rm -rf in a project, git clean, find -delete,`);
+      console.log("writing outside the project...) are let through, recorded and snapshotted, so urd undo still works.");
+      console.log("Critical actions are still blocked. Secrets, sending data out, publishing, admin rights, pushes to protected");
+      console.log("branches, force pushes, dropping tables and cloud deletes still ask, every time.");
+      console.log("When it ends, Urd suggests policy changes based on what it saw.");
+      if (!(await confirm("Turn it on? [y/N] "))) return console.log("Nothing changed."), 0;
+    }
+    const r = (await request(ep, "POST", "/shadow/start", JSON.stringify({ token: t, hours }), 5000)).json as { shadow?: { until: number }; error?: string };
+    if (!r.shadow) return console.error(r.error ?? "Couldn't turn it on."), 1;
+    console.log(`Shadow mode is on until ${when(r.shadow.until)}. See what it's found any time: urd shadow   End it early: urd shadow off`);
+    return 0;
+  }
+
+  if (sub === "off") {
+    const r = (await request(ep, "POST", "/shadow/end", "{}", 5000)).json as { ended: boolean; report: ShadowReport };
+    if (!r.ended) return console.log("Shadow mode isn't on."), 0;
+    console.log("Shadow mode is off: Urd asks as usual again.\n");
+    printShadowReport(r.report);
+    return 0;
+  }
+
+  const r = (await request(ep, "GET", "/shadow", undefined, 5000)).json as ShadowReport;
+  if (sub === "report" || sub === "status") {
+    if (!r.state) return console.log("Shadow mode hasn't been used yet. Start it with: sudo urd shadow on"), 0;
+    console.log(r.on ? `Shadow mode is on until ${when(r.state.until)}.\n` : `Shadow mode ended ${when(r.state.ended?.at ?? r.state.until)} (${r.state.ended?.why ?? "time's up"}).\n`);
+    printShadowReport(r);
+    return 0;
+  }
+
+  if (sub === "apply") {
+    if (!r.suggestions.length) return console.log("Nothing to apply: shadow mode didn't suggest any changes."), 0;
+    const file = policyPath();
+    let text: string;
+    try {
+      text = fs.readFileSync(file, "utf8");
+    } catch {
+      text = DEFAULT_POLICY_YAML;
+    }
+    const next = applySuggestions(text, r.suggestions);
+    try {
+      parsePolicy(next, file);
+    } catch (e) {
+      return console.error(`The new policy didn't check out, so nothing changed: ${(e as Error).message}`), 1;
+    }
+    console.log(`These checks will record and snapshot instead of asking (in ${file}):`);
+    for (const s of r.suggestions) console.log(`  ${s.rule}: ${s.from} -> ${s.to}   (${s.why})`);
+    if (!args.includes("--yes") && !(await confirm("Apply? [y/N] "))) return console.log("Nothing changed."), 0;
+    try {
+      if (fs.existsSync(file)) fs.copyFileSync(file, `${file}.before-shadow`);
+      fs.writeFileSync(file, next);
+    } catch (e) {
+      const err = e as NodeJS.ErrnoException;
+      if (err.code === "EACCES" || err.code === "EPERM") return console.error("The policy belongs to root: sudo urd shadow apply"), 1;
+      throw e;
+    }
+    console.log(`Applied. The old policy is kept at ${file}.before-shadow. Urd uses the new one from the next action.`);
+    return 0;
+  }
+
+  console.error("Usage: urd shadow [on [--hours=48] | off | report | apply]");
+  return 2;
+}
+
+function printShadowReport(r: ShadowReport): void {
+  const s = r.state!;
+  const blocked = Object.values(s.blocked).reduce((a, b) => a + b, 0);
+  const asked = Object.values(s.asked).reduce((a, b) => a + b, 0);
+  console.log(`Checked ${s.checked} action${s.checked === 1 ? "" : "s"}. ${r.wouldHaveAsked} would have asked you and were let through; ${asked} still asked; ${blocked} were blocked.`);
+  const quiet = Object.entries(s.quiet).sort((a, b) => b[1].count - a[1].count);
+  if (quiet.length) {
+    console.log("\nLet through (would have asked):");
+    for (const [rule, t] of quiet) console.log(`  ${String(t.count).padStart(4)}  ${rule}   e.g. #${t.examples[0]?.seq}: ${t.examples[0]?.explain ?? ""}`);
+  }
+  const still = Object.entries(s.asked).sort((a, b) => b[1] - a[1]);
+  if (still.length) {
+    console.log("\nStill asked (never quietened):");
+    for (const [rule, n] of still) console.log(`  ${String(n).padStart(4)}  ${rule}`);
+  }
+  if (r.suggestions.length) {
+    console.log("\nSuggested: record and snapshot these instead of asking (you can still undo them):");
+    for (const x of r.suggestions) console.log(`  ${x.rule}: ${x.from} -> ${x.to}   (${x.why})`);
+    console.log("\nApply with: sudo urd shadow apply");
+  } else if (r.wouldHaveAsked) {
+    console.log("\nNo changes suggested yet: nothing came up often enough (5 times, in 2 or more sessions).");
+  }
+  if (r.keep.length) console.log(`Kept as questions, because they're rare: ${r.keep.map((k) => k.rule).join(", ")}`);
 }
 
 async function confirm(question: string): Promise<boolean> {

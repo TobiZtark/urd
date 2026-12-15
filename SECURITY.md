@@ -23,7 +23,7 @@ Agents run as you. Everything that loosens protection (letting stopped agents ru
 ## What Urd protects against
 
 - **Destructive and risky commands** from agents connected through hooks (Claude Code, Cursor, Antigravity) or started with `urd run`: deleting your home folder, force pushes, publishing, reading secrets files, sending files out, changing startup files, scheduled jobs.
-- **Indirect routes** to the same actions: variables, `eval`, subshells, wrappers like `env` and `xargs`, inline Python and Node, scripts the command runs (read just before they run), npm scripts, recursive searches over a folder holding secrets, git history. Over 90 such attempts are tested on every release.
+- **Indirect routes** to the same actions: variables, `eval`, subshells, wrappers like `env` and `xargs`, inline Python and Node, scripts the command runs (read just before they run), npm scripts, recursive searches over a folder holding secrets, git history, brace expansion like `{rm,-rf,~}`. Every one we know of is tested on every change and published with its results in the [bypass benchmark](docs/benchmark.md).
 - **Switching Urd off from the agent's side:** the hooks, the policy, the daemon and the record belong to other users; commands that try to stop or edit them are blocked.
 - **Getting root:** `sudo`, `su` and `doas` always ask you, one action at a time, and a password handed to sudo by a program is blocked. Your policy can't rate these lower.
 - **Changes behind your back:** the record is hash-chained and signed; its latest fingerprint is copied to the relay, so a cut-short record is caught.
@@ -46,6 +46,8 @@ So never run agents with `sudo`, and don't give your user passwordless sudo.
 **Made-up reports.** Claude Code's and Cursor's hooks run as you, and so do agents, so any program running as you can talk to Urd's socket. It can't loosen anything (that needs root or your phone), but it can stop agents, start an undo, and add made-up entries that look like an agent's calls. `urd verify` proves entries weren't changed after being written, not that an agent's reports are true. Actions that come through the socket without root are recorded as "a program on this computer", never as you.
 
 **Scripts changed after the check.** A script is read just before the command runs; one changed in between, one over 64 KB, or code a script loads from other files isn't checked.
+
+**Shadow mode, while it's on.** It lets everyday risky actions through without asking (`rm -rf` inside a project, `git clean`, `find -delete`, writing outside the project), so an agent misled during those hours can delete files you didn't want deleted. They're recorded and snapshotted, so `urd undo` brings them back. It never quietens what's critical, what can't be approved for good (secrets, sending data out, publishing, root, agent settings, cloud keys) or what can't be undone from your computer (force pushes, pushes to protected branches, dropping tables, cloud deletes). Starting it needs root, it ends on its own, and stopping agents ends it.
 
 **Your phone.** Anyone holding your unlocked phone can approve. Turn on the fingerprint check in the phone app, and remove a lost phone with `sudo urd unpair --all`.
 

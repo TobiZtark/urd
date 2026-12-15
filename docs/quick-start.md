@@ -16,7 +16,17 @@ The installer:
 
 - creates a separate system user for Urd, so agents running as you can't change its record or switch it off;
 - connects **Claude Code**, **Cursor** and **Antigravity** through their hooks;
-- starts Urd in the background, and again after every restart.
+- starts Urd in the background, and again after every restart;
+- on a first install, asks how Urd should start:
+  - **Shadow mode** (recommended): for 48 hours Urd lets everyday actions through, records and
+    snapshots them, and learns how you work. Dangerous actions are still blocked, and secrets,
+    sending data out, publishing and pushes to protected branches still ask. Then it suggests a
+    policy that fits your work, so the questions that remain are worth reading.
+  - **Normal mode**: Urd asks about every risky action from the start. Best if you want full
+    protection straight away, or on a shared or production machine.
+
+  To choose without being asked, add `--shadow` or `--no-shadow`. With no one at the keyboard
+  (a script, a server), it starts in normal mode.
 
 It runs as root, so read it first: it prints each step, and [every file and setting it changes](how-it-works.md#what-the-installer-changes) is listed. `sudo bash ./scripts/uninstall-macos.sh` (or `uninstall-linux.sh`) removes it all.
 
@@ -41,6 +51,13 @@ Then look at the record:
 ```sh
 urd log            # the latest entries
 urd dashboard      # the same in your browser
+```
+
+If you chose shadow mode, see what it's learned at any time, and apply its suggestions when it ends:
+
+```sh
+urd shadow                 # what it let through, what still asked, and what it suggests
+sudo urd shadow apply      # apply the suggestions (your old policy is kept)
 ```
 
 ## 3. Connect your phone

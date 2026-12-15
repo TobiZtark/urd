@@ -94,7 +94,9 @@ chown _urd:_urd "$RUN"; chmod 755 "$RUN"
 chown _urd:_urd "$LOGDIR"; chmod 755 "$LOGDIR"
 touch "$LOG"; chown _urd:_urd "$LOG"; chmod 644 "$LOG"
 rm -f /usr/local/var/log/urd.log  # where older versions logged
+FRESH=0
 if [[ ! -f "$ETC/policy.yaml" ]]; then
+  FRESH=1
   URD_POLICY="$ETC/policy.yaml" URD_HOME="$VAR" "$LIB/node" --no-warnings "$LIB/dist/src/cli.js" init
   chown root:wheel "$ETC/policy.yaml"; chmod 644 "$ETC/policy.yaml"
 fi
@@ -165,6 +167,13 @@ for _ in $(seq 1 40); do
   sleep 0.25
 done
 [[ $OK -eq 1 ]] || { echo "The daemon didn't come up as version $VERSION. See $LOG and $LOGDIR/crash.log" >&2; exit 1; }
+
+# First install: shadow mode (a quiet start, recommended) or normal mode. Updates keep what you have.
+if [[ $FRESH -eq 1 ]]; then
+  URD_CLI="$LIB/bin/urd"
+  source "$SRC_DIR/scripts/choose-mode.sh"
+  choose_mode "$@"
+fi
 
 
 echo

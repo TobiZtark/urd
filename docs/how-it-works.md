@@ -24,6 +24,40 @@ When a Claude Code session starts, Urd checks the hooks and permissions in your 
 
 Urd **never approves anything on its own**. It can only add a prompt or a block on top of your agent's own permission rules, never remove one.
 
+## Shadow mode: a quiet start
+
+A tool that asks about everything gets switched off. Shadow mode lets Urd learn how you work
+before it starts asking. The installer offers it (recommended), or start it any time:
+
+```sh
+sudo urd shadow on              # 48 hours; --hours=N for 1 to 168
+urd shadow                      # what it let through, what still asked, what it suggests
+sudo urd shadow apply           # apply the suggestions to your policy
+urd shadow off                  # end it early (also from the phone or dashboard)
+```
+
+While it's on, everyday actions that would ask you (`rm -rf` inside a project, `git clean`,
+`find -delete`, writing outside the project) are let through, written to the record and
+snapshotted, so `urd undo` still works for each one. It never quietens:
+
+- anything **critical**: still blocked, like `rm -rf ~`, decoys and switching Urd off;
+- anything that can't be approved for good: **secrets**, **sending data out**, **publishing**,
+  **admin rights**, **agent settings**, **cloud keys and access**;
+- what can't be undone from your computer: **force pushes**, **pushes to protected branches**,
+  **deleting remote branches**, **dropping tables**, **deleting cloud resources**, **unattended
+  infrastructure changes**;
+- commands Urd can't read, your own rules, and a company's approvals.
+
+When it ends (time's up, `urd shadow off`, or stopping all agents), your phone gets a summary.
+A check that came up at least 5 times, in at least 2 sessions, is suggested for `medium`:
+recorded and snapshotted instead of asked about. Rare ones stay as questions, since a rare
+question is one you'll actually read. `sudo urd shadow apply` shows the changes, asks, keeps
+your old policy as `policy.yaml.before-shadow`, and writes the new one with a comment on each line
+it changed.
+
+Starting shadow mode needs root, like trusting a session: an agent running `urd shadow on` or
+`urd shadow apply` is blocked as tampering with Urd. Ending it doesn't.
+
 ## Your phone
 
 Pair your phone once, and when you step away, Urd sends high-risk calls to your phone instead of waiting in a terminal nobody is watching. You get a notification, see exactly what the agent wants to run, and tap **Approve** or **Deny**. A big red button stops every agent at once.
@@ -168,7 +202,8 @@ Urd is built to fail closed:
 
 ## What's tested
 
-- `npm test` runs on every change, on macOS and Linux: the policy and its detectors, the bypass suite (`test/bypass.test.ts`, over 90 scripted ways around Urd), the red-team suite (`test/redteam.test.ts`), fail-closed drills (daemon killed, hung or restarted; relay down), the record (tampering, forged signatures, a cut-short record), undo, pairing and phone approvals (replays, forgeries, unconfirmed phones), every agent's hooks, the MCP proxy, search, the dashboard's access rules, trusted sessions, diffs and joining a company.
+- `npm test` runs on every change, on macOS and Linux: the policy and its detectors, the bypass suite (every scripted way around Urd we know of, published with its results as the [bypass benchmark](benchmark.md)), the red-team suite (`test/redteam.test.ts`), fail-closed drills (daemon killed, hung or restarted; relay down), the record (tampering, forged signatures, a cut-short record), undo, pairing and phone approvals (replays, forgeries, unconfirmed phones), every agent's hooks, the MCP proxy, search, the dashboard's access rules, trusted sessions, diffs, shadow mode and joining a company.
+- The bypass benchmark is checked on every change: CI fails if any case fails or if [benchmark.md](benchmark.md) doesn't match the code.
 - The phone app, driven in headless Chromium against a local relay: pairing, matching codes, approving, and stopping all agents.
 - The separate-user setup on Linux, with a `urd` user running the daemon and a `dev` user attacking it: editing the record, stopping the daemon, rewriting the policy, replacing the program, faking the socket and overwriting the managed hook all failed.
 - Live sessions with Claude Code, Cursor and Antigravity on an Intel Mac, and a Linux install as a cloud machine joined to a control centre.

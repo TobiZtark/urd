@@ -2,6 +2,14 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.22: shadow mode and the bypass benchmark
+
+- **Shadow mode, a quiet start.** The installer asks whether to start in shadow mode (recommended) or normal mode. For 48 hours (or `sudo urd shadow on --hours=N`), everyday actions that would ask you are let through, recorded and snapshotted, and Urd learns how you work. Critical actions are still blocked; secrets, sending data out, publishing, admin rights, force pushes, pushes to protected branches, dropping tables and cloud deletes still ask. When it ends you get a summary, and `urd shadow` suggests policy changes for checks that came up often; `sudo urd shadow apply` writes them. End it any time from the command line, the dashboard or your phone. See [how it works](docs/how-it-works.md#shadow-mode-a-quiet-start).
+- **The bypass benchmark** publishes every evasion Urd is tested against, with results: [docs/benchmark.md](docs/benchmark.md). 139 attacks in 9 categories, plus ordinary commands that must go through without a prompt. CI fails if a case fails or the published results are out of date.
+- **Fixed: brace expansion.** `{rm,-rf,~}` is `rm -rf ~` to bash, but Urd read it as one harmless word. Urd now expands braces the way bash does before checking. Found while building the benchmark.
+- **Fixed:** **End now** on a trusted session in the phone app did nothing. It now ends it.
+- 21 new bypass cases: quoting tricks (`r''m`), `$HOME`, `eval`, `zsh -c`, Ruby, `${IFS}`, braces, and five ways of sending files out.
+
 ## 0.21: clearer approvals, trusted sessions, diffs
 
 - **Approvals in plain words:** what an action does, why that matters, and whether it can be undone. The exact command is one tap away.

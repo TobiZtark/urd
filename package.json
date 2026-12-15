@@ -1,6 +1,6 @@
 {
   "name": "@urd/urd",
-  "version": "0.21.2",
+  "version": "0.22.0",
   "description": "Urd: a local control layer for AI coding agents. Checks every tool call against your policy, keeps a tamper-evident record, and fails closed.",
   "license": "Apache-2.0",
   "type": "module",
@@ -28,7 +28,8 @@
     "test": "npm run build && node --no-warnings --test dist/test/*.test.js",
     "start": "node --no-warnings dist/src/cli.js daemon",
     "prepublishOnly": "npm test",
-    "release": "bash scripts/release.sh"
+    "release": "bash scripts/release.sh",
+    "benchmark": "npm run build && node --no-warnings dist/test/benchmark.js"
   },
   "dependencies": {
     "qrcode": "^1.5.4",

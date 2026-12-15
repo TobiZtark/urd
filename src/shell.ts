@@ -132,6 +132,8 @@ function tokenize(s: string, depth: number, out: Collector): RawCommand[] {
   let wordStarted = false;
   let wordDynamic = false;
   let wordGlob = false;
+  /** Where in the word unquoted characters are: only those can start a brace expansion. */
+  let unquoted: number[] = [];
   let expectRedirect: "out" | "in" | "heredoc" | "heredoc-strip" | "herestring" | null = null;
   /** Heredocs whose bodies start after the next newline. */
   const pendingHeredocs: Array<{ delim: string; strip: boolean; cmd: RawCommand }> = [];
@@ -147,15 +149,21 @@ function tokenize(s: string, depth: number, out: Collector): RawCommand[] {
     } else if (expectRedirect === "herestring") {
       cur.stdinText = word;
     } else {
-      cur.words.push(word);
-      cur.dynamic.push(wordDynamic);
-      cur.glob.push(wordGlob);
+      // {rm,-rf,~} is three words to the shell: expand braces first, as bash does.
+      const words = unquoted.length ? expandBraces(word, new Set(unquoted)) : [word];
+      if (words === null) out.malformed = true;
+      for (const w of words ?? [word]) {
+        cur.words.push(w);
+        cur.dynamic.push(wordDynamic);
+        cur.glob.push(wordGlob);
+      }
     }
     expectRedirect = null;
     word = "";
     wordStarted = false;
     wordDynamic = false;
     wordGlob = false;
+    unquoted = [];
   };
 
   const endCommand = (nextPiped: boolean) => {
@@ -421,12 +429,71 @@ function tokenize(s: string, depth: number, out: Collector): RawCommand[] {
     }
 
     if (c === "*" || c === "?" || c === "[") wordGlob = true;
+    if (c === "{" || c === "}" || c === ",") unquoted.push(word.length);
     word += c;
     wordStarted = true;
     i++;
   }
   endCommand(false);
   return commands;
+}
+
+const MAX_BRACE_WORDS = 64;
+
+/**
+ * Bash brace expansion: a{b,c}d is abd acd, {1..3} is 1 2 3. Only braces and commas that
+ * weren't quoted count (`at` holds their positions). Returns null when it would make too many
+ * words to check, so the command is treated as one Urd can't read.
+ */
+export function expandBraces(word: string, at: Set<number>): string[] | null {
+  // The first unquoted { with a matching } and a top-level comma or a range inside.
+  for (let open = 0; open < word.length; open++) {
+    if (word[open] !== "{" || !at.has(open)) continue;
+    let depth = 0;
+    const commas: number[] = [];
+    let close = -1;
+    for (let j = open + 1; j < word.length; j++) {
+      if (!at.has(j)) continue;
+      if (word[j] === "{") depth++;
+      else if (word[j] === "}") {
+        if (depth === 0) {
+          close = j;
+          break;
+        }
+        depth--;
+      } else if (word[j] === "," && depth === 0) commas.push(j);
+    }
+    if (close < 0) continue;
+    const before = word.slice(0, open);
+    const after = word.slice(close + 1);
+    const shift = (n: number) => new Set([...at].filter((p) => p > close).map((p) => p - close - 1 + n));
+    let parts: Array<{ text: string; at: Set<number> }>;
+    if (commas.length) {
+      const bounds = [open, ...commas, close];
+      parts = bounds.slice(0, -1).map((b, k) => ({ text: word.slice(b + 1, bounds[k + 1]), at: new Set([...at].filter((p) => p > b && p < bounds[k + 1]!).map((p) => p - b - 1)) }));
+    } else {
+      const m = /^(-?\d+|[A-Za-z])\.\.(-?\d+|[A-Za-z])(?:\.\.(-?\d+))?$/.exec(word.slice(open + 1, close));
+      if (!m) continue;
+      const num = /^-?\d+$/.test(m[1]!);
+      const a = num ? Number(m[1]) : m[1]!.charCodeAt(0);
+      const b = num ? Number(m[2]) : m[2]!.charCodeAt(0);
+      const step = Math.max(1, Math.abs(Number(m[3] ?? 1)));
+      if (Math.abs(b - a) / step >= MAX_BRACE_WORDS) return null;
+      parts = [];
+      for (let v = a; a <= b ? v <= b : v >= b; v += a <= b ? step : -step) parts.push({ text: num ? String(v) : String.fromCharCode(v), at: new Set() });
+    }
+    const out: string[] = [];
+    for (const p of parts) {
+      const head = before + p.text;
+      const marks = new Set<number>([...[...at].filter((x) => x < open), ...[...p.at].map((x) => x + open), ...shift(head.length)]);
+      const more = expandBraces(head + after, marks);
+      if (more === null) return null;
+      out.push(...more);
+      if (out.length > MAX_BRACE_WORDS) return null;
+    }
+    return out;
+  }
+  return [word];
 }
 
 function basename(p: string): string {

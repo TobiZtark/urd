@@ -279,6 +279,12 @@ function render() {
   $("trusts").replaceChildren(...trusts.map((x) =>
     row("✓", "ok", `${agentName(x.agent)} in ${x.project}`, `Trusted until ${clock(x.until)}. ${x.used} of ${x.limit} actions approved so far.`, [button("End now", "", () => command({ type: "end-trust", id: x.id }, "Ended. A list of what it approved is on its way."))])));
 
+  // Shadow mode: everyday actions let through and recorded while Urd learns how you work.
+  const sh = st.shadow && st.shadow.until > now ? st.shadow : null;
+  $("sec-shadow").hidden = !sh;
+  if (sh) $("shadow").replaceChildren(
+    row("◐", "ok", "Shadow mode is on", `Until ${clock(sh.until)}. ${sh.quiet} everyday action${sh.quiet === 1 ? "" : "s"} let through and recorded so far. Risky actions still ask; dangerous ones are still blocked.`, [button("End now", "", () => command({ type: "end-shadow" }, "Ended. Urd asks as usual again, and a summary is on its way."))]));
+
   // Approved for a while / always
   const grants = (st.grants || []).filter((x) => x.until > now);
   $("sec-grants").hidden = !grants.length;

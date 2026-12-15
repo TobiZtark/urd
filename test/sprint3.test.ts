@@ -715,3 +715,22 @@ test("stopping agents ends trust, and an agent can't trust its own session", asy
   for (let i = 0; i < 60 && ((await request(ep, "GET", "/status")).json as any).trusts.length; i++) await new Promise((r) => setTimeout(r, 50));
   assert.equal(((await request(ep, "GET", "/status")).json as any).trusts.length, 0);
 });
+
+test("the phone can end a trusted session and shadow mode", async () => {
+  await request(ep, "POST", "/resume", JSON.stringify({ token: controlToken() }));
+  await nextMessages(phone);
+  const first = hook("git push --force origin feature");
+  const a = await waitForApproval(phone);
+  await sealedReply(phone, "reply", { type: "reply", id: a.id, decision: "allow", trust: 15 });
+  await first;
+  assert.equal(((await request(ep, "GET", "/status")).json as any).trusts.length, 1);
+  await sealedReply(phone, "command", { type: "end-trust", id: "all" });
+  for (let i = 0; i < 60 && ((await request(ep, "GET", "/status")).json as any).trusts.length; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(((await request(ep, "GET", "/status")).json as any).trusts.length, 0, "End now on the phone ends it");
+
+  assert.equal((await request(ep, "POST", "/shadow/start", JSON.stringify({ hours: 2, token: controlToken() }))).status, 200);
+  assert.ok(((await request(ep, "GET", "/status")).json as any).shadow);
+  await sealedReply(phone, "command", { type: "end-shadow" });
+  for (let i = 0; i < 60 && ((await request(ep, "GET", "/status")).json as any).shadow; i++) await new Promise((r) => setTimeout(r, 50));
+  assert.equal(((await request(ep, "GET", "/status")).json as any).shadow, null);
+});

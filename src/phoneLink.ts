@@ -83,7 +83,7 @@ export interface ApprovalRequest {
 
 /** A sealed command from a trusted phone, already checked for freshness and replays. */
 export interface PhoneCommand {
-  type: "freeze" | "resume" | "hello" | "revoke" | "mode" | "stop" | "unstop" | "deny-all" | "remove-allowance" | "trust-site" | "mute" | "watch-add" | "watch-remove" | "end-trust";
+  type: "freeze" | "resume" | "hello" | "revoke" | "mode" | "stop" | "unstop" | "deny-all" | "remove-allowance" | "trust-site" | "mute" | "watch-add" | "watch-remove" | "end-trust" | "end-shadow";
   /** For watch-add: the search to save. */
   query?: string;
   scope?: string;
@@ -461,7 +461,7 @@ export class PhoneLink {
       await this.sendTo(phone.id, "result", { type: "result", requestId, ...answer }, 300);
       return "query: search";
     }
-    if (m.kind === "command" && ["freeze", "resume", "hello", "revoke", "mode", "stop", "unstop", "deny-all", "remove-allowance", "trust-site", "mute", "watch-add", "watch-remove", "end-trust"].includes(String(msg.type))) {
+    if (m.kind === "command" && ["freeze", "resume", "hello", "revoke", "mode", "stop", "unstop", "deny-all", "remove-allowance", "trust-site", "mute", "watch-add", "watch-remove", "end-trust", "end-shadow"].includes(String(msg.type))) {
       const str = (k: string) => (typeof msg[k] === "string" ? (msg[k] as string) : undefined);
       this.opts.onCommand({
         type: msg.type as PhoneCommand["type"],
