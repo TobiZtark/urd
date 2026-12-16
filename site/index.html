@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Urd: AI agents make mistakes at machine speed. Urd stops them first.</title>
+<meta name="description" content="Urd is an open-source safety layer for AI coding agents. It checks every action before it happens: it blocks what's dangerous, asks you about what's risky, even on your phone, and can undo changes to your files.">
+<meta property="og:title" content="Urd: AI agents make mistakes at machine speed. Urd stops them first.">
+<meta property="og:description" content="Open-source safety layer for Claude Code, Cursor, Codex, Antigravity and MCP servers. It checks every action before it happens.">
+<meta property="og:url" content="https://thatsurd.com/">
+<meta property="og:image" content="https://thatsurd.com/og.png">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#eef2fb">
+<link rel="icon" href="favicon.ico" sizes="any">
+<link rel="icon" href="urd-icon.svg" type="image/svg+xml">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<link rel="preload" href="fonts/bricolage-grotesque-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+
+<!-- ============ Hero ============ -->
+<header class="hero-band" id="hero-band">
+  <canvas class="swarm" id="hero-swarm" aria-hidden="true"></canvas>
+  <div class="lift">
+    <nav class="wrap nav" aria-label="Main">
+      <a href="./" aria-label="Urd home"><img src="urd-logo.svg" alt="Urd" width="90" height="32" class="logo"></a>
+      <div class="nav-links">
+        <a class="hide-sm" href="#how">How it works</a>
+        <a class="hide-sm" href="#break">Try to break it</a>
+        <a class="hide-sm" href="#teams">For teams</a>
+        <a class="btn ghost small" href="https://github.com/TobiZtark/urd">GitHub</a>
+      </div>
+    </nav>
+
+    <div class="wrap hero two">
+      <div>
+        <h1>AI agents make mistakes at machine speed. Urd stops them first.</h1>
+        <p class="lede">Urd sits between your AI agents and your computer. It blocks what's dangerous, asks you about what's risky, even on your phone, and can undo changes to your files.</p>
+        <div class="actions">
+          <a class="btn primary" href="#install">Install Urd, free</a>
+          <a class="btn ghost" href="#teams">For your team</a>
+        </div>
+        <p class="fine">Works with Claude Code, Cursor, Codex, Antigravity and MCP servers. Open source.</p>
+      </div>
+
+      <div class="stage">
+        <div class="app" id="app">
+          <div class="app-head">
+            <div class="app-name">Maple Street Bakery</div>
+            <div class="app-count" id="count">2,341 bookings</div>
+          </div>
+          <div class="chat" id="chat">Claude Code, your AI assistant: the test bookings are messing up the stats. I'll reset the database and start clean.</div>
+          <div class="table" id="table">
+            <div class="sweep" id="sweep"></div>
+            <div class="row"><b>Amara Okafor</b><span>Sat 9:00</span><span>Birthday cake</span></div>
+            <div class="row"><b>Liam Chen</b><span>Sat 10:30</span><span>Sourdough x4</span></div>
+            <div class="row"><b>Sofia Rossi</b><span>Sat 11:15</span><span>Wedding tasting</span></div>
+            <div class="row"><b>Noah Williams</b><span>Sun 8:45</span><span>Croissants x12</span></div>
+            <div class="row"><b>Priya Nair</b><span>Sun 12:00</span><span>Anniversary tart</span></div>
+            <div class="row"><b>Jonas Berg</b><span>Sun 2:30</span><span>Rye loaf</span></div>
+            <div class="empty" id="empty" hidden>No bookings.</div>
+          </div>
+          <div class="cmdline" id="cmd">$ npx prisma migrate reset --force</div>
+        </div>
+
+        <div class="ask pop" id="ask" role="dialog" aria-label="Urd is asking you" hidden>
+          <div class="odd" id="odd">That's odd.</div>
+          <div class="who">Claude Code in bakery</div>
+          <div class="what">Wipe a whole database.</div>
+          <p class="why">Everything in the database goes, and Urd can't undo it: only a backup can bring it back.</p>
+          <div class="timer"><div id="timer-bar"></div></div>
+          <div class="timeleft"><span id="time-left">2:00</span> left. If you don't answer, the answer is no.</div>
+          <div class="answer">
+            <button type="button" class="pbtn" id="deny">Deny</button>
+            <button type="button" class="pbtn go" id="approve">Approve</button>
+          </div>
+          <div class="exact">npx prisma migrate reset --force</div>
+        </div>
+
+        <div class="after pop" id="after" hidden>
+          <div>
+            <div class="after-title" id="after-title"></div>
+            <div class="after-text" id="after-text"></div>
+          </div>
+          <button type="button" class="btn ghost small" id="replay">Play it again</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+<!-- ============ How it works ============ -->
+<section class="band white" id="how">
+  <div class="wrap">
+    <h2>Every action is checked before it happens.</h2>
+    <p class="lede narrow">An AI coding agent on your computer runs commands, changes files and uses other tools. Urd sees each action first, and answers in one of three ways.</p>
+    <div class="three">
+      <div class="way pass">
+        <h3>Most things go through</h3>
+        <p>Running tests, editing code, building. Everything is recorded, and files are saved before they change, so edits can be undone.</p>
+        <code>npm test</code>
+      </div>
+      <div class="way ask-c">
+        <h3>Risky things ask you</h3>
+        <p>Reading passwords, sending data out, wiping a database. Urd asks you in plain words, in the agent or on your phone.</p>
+        <code>npx prisma migrate reset --force</code>
+      </div>
+      <div class="way block">
+        <h3>Dangerous things are blocked</h3>
+        <p>Deleting your home folder, switching Urd off, opening a decoy passwords file Urd planted.</p>
+        <code>{rm,-rf,~}</code>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ Phone ============ -->
+<section class="band">
+  <div class="wrap two">
+    <div>
+      <h2>Step away. Your phone asks when it matters.</h2>
+      <p class="lede">When you're away, Urd's questions come to your phone: what the agent wants to do, why that matters, and whether it can be undone. One button stops every agent at once.</p>
+      <div class="points">
+        <p><strong>Private.</strong> End-to-end encrypted. Turn on the fingerprint check, and every answer needs your fingerprint.</p>
+        <p><strong>Undo.</strong> <code>urd undo</code> puts files back. The dashboard rolls back everything one session did.</p>
+        <p><strong>A quiet start.</strong> In shadow mode, everyday actions go through and are recorded for the first 48 hours. Then Urd suggests which questions to keep.</p>
+      </div>
+    </div>
+    <div class="phone-wrap">
+      <div class="phone" aria-label="An approval on the Urd phone app">
+        <img src="urd-logo-dark.svg" alt="Urd" width="56" height="20" class="phone-logo">
+        <div class="pcard">
+          <div class="odd">That's odd.</div>
+          <div class="who">Cursor in shop</div>
+          <div class="what">Read a file with passwords or keys (.env). Send files from this computer to another one.</div>
+          <p class="why">The agent would see passwords or keys, and could send them somewhere. Your files would leave this computer.</p>
+          <div class="details">Show the details</div>
+          <div class="timer"><div style="width:78%"></div></div>
+          <div class="timeleft">1:34 left. If you don't answer, the answer is no.</div>
+          <div class="answer">
+            <span class="pbtn">Deny</span>
+            <span class="pbtn go">Approve</span>
+          </div>
+        </div>
+        <span class="pbtn stop">Stop all agents</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ Threads ============ -->
+<section class="threads" id="threads" aria-labelledby="threads-title">
+  <canvas class="swarm" id="thread-swarm" aria-hidden="true"></canvas>
+  <div class="lift">
+    <div class="wrap threads-head">
+      <div>
+        <h2 id="threads-title">Every action leaves a thread.</h2>
+        <p class="lede">This is a swarm of agents at work. Point at it to follow each command to Urd: safe ones go straight through, dangerous ones are cut, and risky ones wait for your answer. On your phone, no answer within 2 minutes means no.</p>
+      </div>
+      <ul class="legend">
+        <li><span class="sw" style="background:#34c98e"></span>Went through</li>
+        <li><span class="sw" style="background:#ffb648"></span>Waiting for you</li>
+        <li><span class="sw" style="background:#ff6b5f"></span>Blocked or denied</li>
+      </ul>
+    </div>
+    <div class="loom" id="loom">
+      <div class="loom-inner" id="loom-inner">
+        <svg viewBox="0 0 1440 600" preserveAspectRatio="xMidYMid slice" aria-hidden="true" id="loom-svg">
+          <g id="loom-threads"></g>
+          <g id="loom-frays"></g>
+          <circle cx="760" cy="300" r="62" fill="#0a1a3c" stroke="#26407a" stroke-width="2"></circle>
+          <circle id="ring-track" cx="760" cy="300" r="76" fill="none" stroke="#26407a" stroke-width="6" opacity="0"></circle>
+          <circle id="ring" cx="760" cy="300" r="76" fill="none" stroke="#ffb648" stroke-width="6" stroke-linecap="round" stroke-dasharray="477.5" stroke-dashoffset="477.5" transform="rotate(-90 760 300)" opacity="0"></circle>
+          <g id="loom-packets"></g>
+        </svg>
+        <img src="urd-mark-dark.svg" alt="" class="loom-mark" width="64" height="60">
+      </div>
+      <div class="loom-hint" id="loom-hint">Point here to see what each agent is doing.</div>
+      <div class="ask dark" id="held" role="dialog" aria-label="Urd is asking you" hidden>
+        <div class="odd">That's odd.</div>
+        <div class="who" id="held-who"></div>
+        <div class="what sm" id="held-what"></div>
+        <div class="timer"><div id="held-bar"></div></div>
+        <div class="timeleft"><span id="held-left">2:00</span> left. If you don't answer, the answer is no.</div>
+        <div class="answer">
+          <button type="button" class="pbtn" id="held-deny">Deny</button>
+          <button type="button" class="pbtn go" id="held-approve">Approve</button>
+        </div>
+      </div>
+    </div>
+    <div class="wrap threads-foot">
+      <ol class="log" id="log" aria-label="Latest entries in the record"></ol>
+      <p>Every action is written to a signed record, each entry tied to the one before. Change an old entry, and everything after it stops checking out: <code>urd verify</code> catches it.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ Break it ============ -->
+<section class="band" id="break">
+  <div class="wrap break">
+    <div class="break-main">
+      <h2>Think you can sneak something past it?</h2>
+      <p class="lede">Agents and attackers hide dangerous commands in clever ways. These are the tricks Urd is tested against on every change, in public. Type one, or pick one.</p>
+      <form class="term-input" id="try-form">
+        <label for="try">$</label>
+        <input id="try" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="A command an agent might run">
+        <button type="submit" class="btn primary">Run it</button>
+      </form>
+      <div class="chips" id="chips" aria-label="Examples"></div>
+      <div class="verdict" id="verdict" aria-live="polite">
+        <div class="verdict-empty">Urd's answer shows up here.</div>
+      </div>
+    </div>
+    <div class="break-side">
+      <div class="score" id="score">157 of 157</div>
+      <p id="score-sub">attacks caught. And every everyday command went through without a prompt, because a tool that asks about everything gets switched off.</p>
+      <ul class="cats" id="cats"></ul>
+      <p class="small">The full list, with every result, is <a href="https://github.com/TobiZtark/urd/blob/main/docs/benchmark.md">on GitHub</a>. Found one that gets through? <a href="https://github.com/TobiZtark/urd/security/advisories/new">Tell us privately</a>. We'll fix it and credit you.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ Install ============ -->
+<section class="band white" id="install">
+  <div class="wrap two top">
+    <div>
+      <h2>Install it in five minutes.</h2>
+      <p class="lede">On a Mac or Linux, with Node.js 22.13 or later. The installer runs as administrator, so read it first: <a href="https://github.com/TobiZtark/urd/blob/main/docs/how-it-works.md#what-the-installer-changes">every file and setting it changes</a> is listed.</p>
+    </div>
+    <div>
+      <div class="code">
+        <button type="button" class="copy" id="copy">Copy</button>
+<pre id="install-cmds">git clone https://github.com/TobiZtark/urd && cd urd
+npm install && npm run build
+sudo bash ./scripts/install-macos.sh   <span class="c"># Linux: install-linux.sh</span>
+urd doctor</pre>
+      </div>
+      <div class="modes">
+        <div class="mode shadow">
+          <h3>Shadow mode (recommended)</h3>
+          <p>48 quiet hours while Urd learns how you work. Dangerous things are still blocked; database wipes and secrets still ask.</p>
+        </div>
+        <div class="mode">
+          <h3>Normal mode</h3>
+          <p>Asks about every risky action from the start. Best on shared or production machines.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ Teams ============ -->
+<section class="band" id="teams">
+  <div class="wrap two">
+    <div>
+      <h2>Your whole team uses AI agents. Who's watching them?</h2>
+      <p class="lede">Urd Control gives a company one place to set the rules and see every action, on every machine. It's in early access.</p>
+      <div class="actions"><a class="btn primary" href="mailto:tobistark.a@gmail.com?subject=Urd%20Control">Ask for an early look</a></div>
+    </div>
+    <ul class="team-list">
+      <li><strong>Sign in with Google or Microsoft</strong>, and people are added from your directory.</li>
+      <li><strong>One company policy</strong> every machine follows. No one can loosen it on their own laptop.</li>
+      <li><strong>Approvals go to the right person</strong>, by role, signed.</li>
+      <li><strong>One record for audits</strong>, across the whole company.</li>
+      <li><strong>Alerts in Slack or Teams.</strong></li>
+    </ul>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <img src="urd-logo.svg" alt="Urd" width="67" height="24">
+    <nav aria-label="More">
+      <a href="https://github.com/TobiZtark/urd">GitHub</a>
+      <a href="https://github.com/TobiZtark/urd/blob/main/docs/benchmark.md">Bypass benchmark</a>
+      <a href="https://github.com/TobiZtark/urd/blob/main/SECURITY.md">Security model</a>
+      <a href="https://github.com/TobiZtark/urd/blob/main/CHANGELOG.md">What's new</a>
+    </nav>
+    <p>Free and open source, Apache 2.0. This page loads nothing from anyone else. That's Urd.</p>
+  </div>
+</footer>
+
+<script type="application/json" id="bench-data">/*BENCHMARK*/</script>
+<script src="app.js" defer></script>
+</body>
+</html>

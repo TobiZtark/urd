@@ -5,7 +5,7 @@
   </picture>
 </p>
 
-<p align="center"><b>Check, record and undo what your AI coding agents do.</b></p>
+<p align="center"><b>Check, record and undo what your AI coding agents do.</b><br><a href="https://thatsurd.com">thatsurd.com</a></p>
 
 <p align="center"><a href="docs/benchmark.md"><img alt="Bypass benchmark" src="https://img.shields.io/badge/bypass%20benchmark-157%20of%20157%20caught-1e5cf7"></a> <a href="LICENSE"><img alt="Apache 2.0" src="https://img.shields.io/badge/licence-Apache%202.0-0a1a3c"></a></p>
 
