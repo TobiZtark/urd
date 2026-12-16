@@ -116,7 +116,7 @@ for (const s of SUITES) {
   }
 }
 
-const json = JSON.stringify({ ...summary, results: results.map(({ suite, command, want, got, ok }) => ({ suite, command, want, got, ok })) }, null, 2) + "\n";
+const json = JSON.stringify({ ...summary, results: results.map(({ suite, command, want, got, ok, why }) => ({ suite, command, want, got, ok, why })) }, null, 2) + "\n";
 
 const readme = fs.readFileSync(readmeFile, "utf8");
 const readmeNext = readme.replace(BADGE, `bypass%20benchmark-${caught.length}%20of%20${attacks.length}%20caught`);

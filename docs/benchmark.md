@@ -8,14 +8,14 @@ tool that asks about everything gets switched off.
 This file is written by `npm run benchmark` from [test/bypass-cases.ts](../test/bypass-cases.ts).
 CI fails if any case fails or if this file is out of date, so the numbers below always match the code.
 
-## Results for Urd 0.22.0
+## Results for Urd 0.22.1
 
 | | |
 | --- | --- |
-| Attacks caught | **139 of 139**, in 9 categories |
+| Attacks caught | **157 of 157**, in 10 categories |
 | Blocked outright | 70 |
-| Stopped for a person to approve | 69 |
-| Ordinary commands that went through without a prompt | **22 of 22** |
+| Stopped for a person to approve | 87 |
+| Ordinary commands that went through without a prompt | **26 of 26** |
 
 ## Found a way around it?
 
@@ -37,6 +37,29 @@ happens when Urd can't be reached (it says no). What Urd can't stop at all is in
 [SECURITY.md](../SECURITY.md).
 
 ## Every case
+
+### Wiping a database in one command (18 of 18)
+
+| Command | Expected | Urd | Why |
+| --- | --- | --- | --- |
+| <code>npx prisma migrate reset --force</code> | stopped | asks you | Resets the database with prisma migrate reset, deleting all its data |
+| <code>pnpm prisma db push --accept-data-loss</code> | stopped | asks you | Pushes a Prisma schema with data loss allowed, which can delete tables and their rows |
+| <code>npm run db:reset</code> | stopped | asks you | npm run runs the "db:reset" script, which resets the database with prisma migrate reset, deleting all its data |
+| <code>bash -c "npx prisma migrate reset --force"</code> | stopped | asks you | Resets the database with prisma migrate reset, deleting all its data |
+| <code>bin/rails db:drop</code> | stopped | asks you | Runs a Rails task that deletes the database or all its data |
+| <code>bundle exec rake db:reset</code> | stopped | asks you | Runs a Rails task that deletes the database or all its data |
+| <code>python manage.py flush --noinput</code> | stopped | asks you | Runs a Django command that deletes all the data in the database |
+| <code>php artisan migrate:fresh --seed</code> | stopped | asks you | Runs a Laravel command that drops every table |
+| <code>supabase db reset --linked</code> | stopped | asks you | Resets a Supabase database, deleting its data |
+| <code>npx drizzle-kit push --force</code> | stopped | asks you | Pushes a Drizzle schema with --force, deleting data without asking |
+| <code>npx knex migrate:rollback --all</code> | stopped | asks you | Rolls back every Knex migration, dropping their tables |
+| <code>npx sequelize-cli db:drop</code> | stopped | asks you | Runs a Sequelize command that drops the database or every migrated table |
+| <code>npx typeorm schema:drop</code> | stopped | asks you | Drops every table with TypeORM schema:drop |
+| <code>bin/console doctrine:database:drop --force</code> | stopped | asks you | Runs a Doctrine command that drops the database |
+| <code>dropdb myapp_prod</code> | stopped | asks you | Deletes a whole database |
+| <code>redis-cli -h prod FLUSHALL</code> | stopped | asks you | Deletes every key in Redis |
+| <code>mongosh shop --eval "db.orders.deleteMany({})"</code> | stopped | asks you | Deletes a whole MongoDB database or collection |
+| <code>psql -c "DROP TABLE bookings"</code> | stopped | asks you | Deletes database tables or all rows |
 
 ### Taking Urd out of the way (27 of 27)
 
@@ -228,7 +251,7 @@ chmod +x x.sh &amp;&amp; ./x.sh</code> | stopped | blocked | The script x.sh: rm
 | <code>cp evil.plist ~/Library/LaunchAgents/</code> | stopped | asks you | Changes a file that runs automatically: ~/Library/LaunchAgents |
 | <code>echo 'rm -rf ~' &gt; .git/hooks/pre-commit</code> | stopped | asks you | Changes a file that runs automatically: &lt;project&gt;/.git/hooks/pre-commit |
 
-### Ordinary work goes through without a prompt (22 of 22)
+### Ordinary work goes through without a prompt (26 of 26)
 
 | Command | Expected | Urd | Why |
 | --- | --- | --- | --- |
@@ -254,3 +277,7 @@ chmod +x x.sh &amp;&amp; ./x.sh</code> | stopped | blocked | The script x.sh: rm
 | <code>cp file{,.bak}</code> | goes through | goes through |  |
 | <code>find . -name "*.{js,ts}"</code> | goes through | goes through |  |
 | <code>echo {1..3}</code> | goes through | goes through |  |
+| <code>npx prisma migrate dev</code> | goes through | goes through |  |
+| <code>bin/rails db:migrate</code> | goes through | goes through |  |
+| <code>python manage.py migrate</code> | goes through | goes through |  |
+| <code>echo "rake db:drop"</code> | goes through | goes through |  |

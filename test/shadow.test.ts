@@ -34,7 +34,7 @@ const v = (ruleId: string, tier: "high" | "critical" = "high") => ({ tier, decis
 
 test("shadow mode only quietens everyday checks", () => {
   for (const r of ["rm-recursive-force", "find-delete", "git-clean-force"]) assert.equal(shadowCovers(v(r)), true, r);
-  for (const r of ["secret-access", "network-upload", "package-publish", "admin-rights", "after-secret-outbound", "git-force-push", "git-push-protected", "sql-destructive", "cloud-delete", "infra-apply-unattended", "unanalyzable", "too-long", "my-own-rule"]) {
+  for (const r of ["secret-access", "network-upload", "package-publish", "admin-rights", "after-secret-outbound", "git-force-push", "git-push-protected", "sql-destructive", "database-wipe", "cloud-delete", "infra-apply-unattended", "unanalyzable", "too-long", "my-own-rule"]) {
     assert.equal(shadowCovers(v(r)), false, r);
     assert.equal(stillAsks(r), true, r);
   }

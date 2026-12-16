@@ -19,7 +19,7 @@ How should Urd start?
      ask you (rm -rf inside a project, git clean, find -delete, writing outside the
      project) are let through, recorded and snapshotted, so urd undo still works.
      Dangerous actions are still blocked. Secrets, sending data out, publishing,
-     admin rights, force pushes, pushes to protected branches, dropping tables and
+     admin rights, force pushes, pushes to protected branches, wiping databases and
      cloud deletes still ask, every time. After 48 hours Urd tells you what it saw
      and suggests a policy that fits your work.
 

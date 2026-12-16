@@ -82,6 +82,7 @@ detectors:
   git-push-delete: high            # deleting a remote branch
   git-clean-force: high            # git clean -f
   sql-destructive: high            # DROP TABLE, TRUNCATE, DELETE without WHERE
+  database-wipe: high              # prisma migrate reset, rails db:drop, manage.py flush, artisan migrate:fresh...
   package-publish: high            # npm publish, docker push
   publish-unchecked: high          # a publish whose file list Urd couldn't check
   network-upload: high             # sending local files to another machine

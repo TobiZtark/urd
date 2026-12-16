@@ -2,6 +2,10 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.22.1: one-command database wipes
+
+- **Wiping a database in one command now asks first:** `prisma migrate reset`, `prisma db push --accept-data-loss`, Rails `db:drop`/`db:reset`, Django `flush`, Laravel `migrate:fresh`/`db:wipe`, `supabase db reset`, `drizzle-kit push --force`, Knex, Sequelize, TypeORM and Doctrine drops, `dropdb`, `redis-cli FLUSHALL` and emptying MongoDB. Agents reach for these when a migration gets stuck, often with `--force` to skip the tool's own question, and Urd can't undo them. Before this, `npx prisma migrate reset --force` got "No risk found". Found while building the landing page. Shadow mode never quietens these, and they're in the benchmark (18 new cases).
+
 ## 0.22: shadow mode and the bypass benchmark
 
 - **Shadow mode, a quiet start.** The installer asks whether to start in shadow mode (recommended) or normal mode. For 48 hours (or `sudo urd shadow on --hours=N`), everyday actions that would ask you are let through, recorded and snapshotted, and Urd learns how you work. Critical actions are still blocked; secrets, sending data out, publishing, admin rights, force pushes, pushes to protected branches, dropping tables and cloud deletes still ask. When it ends you get a summary, and `urd shadow` suggests policy changes for checks that came up often; `sudo urd shadow apply` writes them. End it any time from the command line, the dashboard or your phone. See [how it works](docs/how-it-works.md#shadow-mode-a-quiet-start).

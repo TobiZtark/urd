@@ -1652,7 +1652,7 @@ async function shadowCommand(args: string[]): Promise<number> {
       console.log(`Shadow mode for ${hours} hours: everyday actions that would ask you (rm -rf in a project, git clean, find -delete,`);
       console.log("writing outside the project...) are let through, recorded and snapshotted, so urd undo still works.");
       console.log("Critical actions are still blocked. Secrets, sending data out, publishing, admin rights, pushes to protected");
-      console.log("branches, force pushes, dropping tables and cloud deletes still ask, every time.");
+      console.log("branches, force pushes, wiping databases and cloud deletes still ask, every time.");
       console.log("When it ends, Urd suggests policy changes based on what it saw.");
       if (!(await confirm("Turn it on? [y/N] "))) return console.log("Nothing changed."), 0;
     }

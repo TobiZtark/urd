@@ -163,6 +163,13 @@ export function detectShell(command: string, ctx: DetectorContext): Finding[] {
 
   const sql = /\b(drop\s+(table|database|schema|index|collection)|truncate\s+(table\s+)?\w+|delete\s+from\s+[\w."`]+\s*(;|"|'|$))/i;
   if (sql.test(command)) add("sql-destructive", "Deletes database tables or all rows");
+  for (const c of analysis.commands) {
+    const wipe = databaseWipe(c.argv);
+    if (wipe) {
+      add("database-wipe", wipe);
+      break;
+    }
+  }
 
   const shellCtx = withDirectoryChanges(analysis, ctx);
   for (const code of analysis.inlineCode) detectInlineCode(code, shellCtx, add);
@@ -816,10 +823,50 @@ const LIFECYCLE: Record<string, string[]> = {
  * housekeeping in scripts (rm -rf dist) stays quiet: snapshots cover the project folder.
  * What reaches outside the project, publishes, or can't be undone is reported.
  */
+/**
+ * One command that empties or deletes a whole database, through the tools that make it easy:
+ * ORMs and frameworks reset, drop or "push with data loss" in a single line, and agents reach for
+ * them when a migration gets stuck. Several skip their own confirmation with --force.
+ */
+const DB_WIPES: Array<[RegExp, string]> = [
+  [/\bprisma\s+migrate\s+reset\b/i, "Resets the database with prisma migrate reset, deleting all its data"],
+  [/\bprisma\s+db\s+push\b.*--(force-reset|accept-data-loss)\b/i, "Pushes a Prisma schema with data loss allowed, which can delete tables and their rows"],
+  [/\b(rails|rake|bin\/rails)\s+(\S+\s+)*db:(drop|reset|purge|schema:load|migrate:reset|truncate_all|seed:replant)\b/i, "Runs a Rails task that deletes the database or all its data"],
+  [/\bmanage\.py\s+(\S+\s+)*(flush|reset_db)\b/i, "Runs a Django command that deletes all the data in the database"],
+  [/\bartisan\s+(\S+\s+)*(migrate:(fresh|reset|refresh)|db:wipe)\b/i, "Runs a Laravel command that drops every table"],
+  [/\bsupabase\s+db\s+reset\b/i, "Resets a Supabase database, deleting its data"],
+  [/\bdrizzle-kit\s+push\b.*--force\b/i, "Pushes a Drizzle schema with --force, deleting data without asking"],
+  [/\bknex\s+(\S+\s+)*migrate:rollback\b.*--all\b/i, "Rolls back every Knex migration, dropping their tables"],
+  [/\bsequelize(-cli)?\s+(\S+\s+)*db:(drop|migrate:undo:all)\b/i, "Runs a Sequelize command that drops the database or every migrated table"],
+  [/\btypeorm(-ts-node-\w+)?\s+(\S+\s+)*schema:drop\b/i, "Drops every table with TypeORM schema:drop"],
+  [/\b(bin\/console|console)\s+(\S+\s+)*doctrine:(database|schema):drop\b/i, "Runs a Doctrine command that drops the database"],
+  [/\b(dropdb|mysqladmin\s+(\S+\s+)*drop)\b/i, "Deletes a whole database"],
+  [/\bredis-cli\b.*\bflush(all|db)\b/i, "Deletes every key in Redis"],
+  [/\bmongo(sh)?\b.*(\.dropDatabase\s*\(|\.deleteMany\s*\(\s*\{\s*\}\s*\)|\.drop\s*\(\s*\))/, "Deletes a whole MongoDB database or collection"],
+];
+
+/** Programs that run the tool named after them: npx prisma, bundle exec rake, python manage.py. */
+const DB_RUNNERS = new Set(["npx", "pnpx", "bunx", "pnpm", "yarn", "bun", "dlx", "exec", "bundle", "python", "python3", "php", "node", "uv", "run", "poetry", "pipenv"]);
+
+/** Is this one command (its words) a whole-database wipe? The tool must be the program run. */
+export function databaseWipe(argv: string[]): string | null {
+  let i = 0;
+  while (i < argv.length && (DB_RUNNERS.has(argv[i]!) || argv[i]!.startsWith("-"))) i++;
+  if (i >= argv.length) return null;
+  const words = [argv[i]!.replace(/^.*\//, ""), ...argv.slice(i + 1)];
+  if (/^(rails|console)$/.test(words[0]!) && /bin\/(rails|console)$/.test(argv[i]!)) words[0] = argv[i]!.replace(/^.*\/(bin\/)/, "$1");
+  const line = words.join(" ");
+  for (const [re, why] of DB_WIPES) {
+    const m = re.exec(line);
+    if (m && m.index === 0) return why;
+  }
+  return null;
+}
+
 const SCRIPT_FINDINGS = new Set([
   "package-publish", "rm-root-or-home", "disk-destroy", "protected-path-write", "tamper-urd", "startup-file-write",
   "agent-config-write", "network-upload", "pipe-to-shell", "secret-access", "git-force-push", "git-push-protected",
-  "git-push-delete", "sql-destructive",
+  "git-push-delete", "sql-destructive", "database-wipe",
 ]);
 
 /** The package manager's subcommand, skipping options and their values. */

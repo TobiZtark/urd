@@ -118,6 +118,7 @@ const WHY: Record<string, string> = {
   "dynamic-command": "Urd can't tell in advance which program will run.",
   "inline-code-risky": "Small programs like this are a common way to slip past checks.",
   "sql-destructive": "Deleted data can't be got back without a backup.",
+  "database-wipe": "Everything in the database goes, and Urd can't undo it: only a backup can bring it back.",
   "admin-rights": "With full control, a program can change anything here, including switching Urd off.",
   "permissions-recursive": "It can make private files readable by others, or stop programs working.",
   "outside-project-write": "It's outside the folder you're working in.",
@@ -213,6 +214,8 @@ function sentence(ruleId: string, reason: string, call: ToolCall): string {
       return /hides/.test(reason) ? "Run a small program that hides what it does" : "Run a small program that deletes files or starts other programs";
     case "sql-destructive":
       return "Delete database tables or all their rows";
+    case "database-wipe":
+      return "Wipe a whole database";
     case "admin-rights":
       return "Run a command as administrator, with full control of this computer";
     case "permissions-recursive":

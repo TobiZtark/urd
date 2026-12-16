@@ -44,7 +44,7 @@ snapshotted, so `urd undo` still works for each one. It never quietens:
 - anything that can't be approved for good: **secrets**, **sending data out**, **publishing**,
   **admin rights**, **agent settings**, **cloud keys and access**;
 - what can't be undone from your computer: **force pushes**, **pushes to protected branches**,
-  **deleting remote branches**, **dropping tables**, **deleting cloud resources**, **unattended
+  **deleting remote branches**, **dropping tables or wiping a database**, **deleting cloud resources**, **unattended
   infrastructure changes**;
 - commands Urd can't read, your own rules, and a company's approvals.
 
