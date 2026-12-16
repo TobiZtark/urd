@@ -4,7 +4,7 @@ self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
 self.addEventListener("push", (event) => {
   event.waitUntil(
-    self.registration.showNotification("Urd needs your approval", { body: "An agent is waiting. Open Urd to review.", icon: "/icon-192.png", tag: "urd-approval", renotify: true, requireInteraction: true }),
+    self.registration.showNotification("That's odd. Urd needs your approval", { body: "An agent is waiting. Open Urd to review.", icon: "/icon-192.png", tag: "urd-approval", renotify: true, requireInteraction: true }),
   );
 });
 self.addEventListener("notificationclick", (event) => {

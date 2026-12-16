@@ -151,3 +151,6 @@ code { background: var(--raised); padding: 2px 6px; border-radius: 6px; font-siz
 .search-more { display: flex; gap: 16px; flex-wrap: wrap; }
 .row code { display: block; margin-top: 4px; font-size: 13px; word-break: break-all; }
 .caution { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--raised); color: var(--waits, #b54708); font-size: 14px; font-weight: 600; }
+
+/* "That's odd.": Urd's voice at the top of an approval. */
+.card .odd { font-weight: 700; color: var(--wait); margin-bottom: 2px; }

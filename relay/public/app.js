@@ -376,10 +376,12 @@ async function command(obj, done) {
 
 function approvalCard(a, now) {
   const card = el("div", `card ${a.tier}`);
+  // Urd's voice: something an agent wants to do needs a person.
+  const odd = el("div", "odd", "That's odd.");
   const who = el("div", "who", `${agentName(a.agent || a.tool)} in ${a.project || "a project"}`);
   // What it does, why that matters, and whether it can be undone: in plain words.
   const what = el("div", "what", plain(a.explain || a.summary));
-  const parts = [who, what];
+  const parts = [odd, who, what];
   if (a.why) parts.push(el("p", "why", a.why));
   if (a.undo) parts.push(el("p", "undo", a.undo));
   // A long run of requests, or a late hour, is when a yes is least considered: say so.

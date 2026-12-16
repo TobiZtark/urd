@@ -75,7 +75,7 @@ async function showWaiting() {
         }
         if (a.expires < Date.now()) continue;
         const secs = Math.round((a.expires - Date.now()) / 1000);
-        await self.registration.showNotification(`Approve? ${a.agent || "An agent"} in ${a.project || "a project"}`, {
+        await self.registration.showNotification(`That's odd. Approve ${a.agent || "an agent"} in ${a.project || "a project"}?`, {
           body: `${a.explain || a.summary}\n${secs} s to answer. No answer means no.`,
           icon: "/icon-192.png",
           badge: "/badge-96.png",
@@ -94,7 +94,7 @@ async function showWaiting() {
     }
   }
   if (!shown) {
-    await self.registration.showNotification("Urd needs your approval", { body: "An agent is waiting. Open Urd to review.", icon: "/icon-192.png", tag: "urd-approval", renotify: true });
+    await self.registration.showNotification("That's odd. Urd needs your approval", { body: "An agent is waiting. Open Urd to review.", icon: "/icon-192.png", tag: "urd-approval", renotify: true });
   }
 }
 
