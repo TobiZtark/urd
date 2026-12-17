@@ -7,7 +7,7 @@
 
 <p align="center"><b>Check, record and undo what your AI coding agents do.</b><br><a href="https://thatsurd.com">thatsurd.com</a></p>
 
-<p align="center"><a href="docs/benchmark.md"><img alt="Bypass benchmark" src="https://img.shields.io/badge/bypass%20benchmark-171%20of%20171%20caught-1e5cf7"></a> <a href="LICENSE"><img alt="Apache 2.0" src="https://img.shields.io/badge/licence-Apache%202.0-0a1a3c"></a></p>
+<p align="center"><a href="docs/benchmark.md"><img alt="Bypass benchmark" src="https://img.shields.io/badge/bypass%20benchmark-173%20of%20173%20caught-1e5cf7"></a> <a href="LICENSE"><img alt="Apache 2.0" src="https://img.shields.io/badge/licence-Apache%202.0-0a1a3c"></a></p>
 
 Urd sits between your AI agents (Claude Code, Cursor, Antigravity, MCP servers and others) and your computer. It checks every action before it runs, asks you before anything risky, blocks what should never happen, keeps a signed record of everything, and can put your files back.
 

@@ -205,7 +205,8 @@ export class PhoneLink {
     const before = this.config?.phones ?? [];
     this.config = readRelayConfig(this.opts.dir);
     this.keys.clear();
-    if (this.config && !this.privateKey) this.privateKey = (await loadE2EKey(this.opts.dir, false))?.privateKey ?? null;
+    // Read the key again too: `urd rotate-keys --phone` replaces it, and pairing makes the new one.
+    this.privateKey = this.config ? ((await loadE2EKey(this.opts.dir, false))?.privateKey ?? null) : null;
     if (this.config && this.privateKey) {
       for (const p of this.config.phones) {
         try {

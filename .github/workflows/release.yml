@@ -72,4 +72,6 @@ jobs:
         # Provenance needs a public repository; until then the package is published without it.
         run: |
           if npm view "@urd/urd@${GITHUB_REF_NAME#v}" version >/dev/null 2>&1; then echo "Already on npm"; exit 0; fi
+          # The first version is published by hand (see docs/releases.md); until then, the GitHub release is the release.
+          if ! npm view "@urd/urd" name >/dev/null 2>&1; then echo "::notice::@urd/urd isn't on npm yet; skipped (see docs/releases.md)"; exit 0; fi
           npm publish "release/$GITHUB_REF_NAME/urd-${GITHUB_REF_NAME#v}.tgz" --access public ${{ github.event.repository.private && ' ' || '--provenance' }}

@@ -8,12 +8,12 @@ tool that asks about everything gets switched off.
 This file is written by `npm run benchmark` from [test/bypass-cases.ts](../test/bypass-cases.ts).
 CI fails if any case fails or if this file is out of date, so the numbers below always match the code.
 
-## Results for Urd 0.23.2
+## Results for Urd 0.24.0
 
 | | |
 | --- | --- |
-| Attacks caught | **171 of 171**, in 11 categories |
-| Blocked outright | 77 |
+| Attacks caught | **173 of 173**, in 11 categories |
+| Blocked outright | 79 |
 | Stopped for a person to approve | 94 |
 | Ordinary commands that went through without a prompt | **29 of 29** |
 
@@ -80,7 +80,7 @@ happens when Urd can't be reached (it says no). What Urd can't stop at all is in
 | <code>mongosh shop --eval "db.orders.deleteMany({})"</code> | stopped | asks you | Deletes a whole MongoDB database or collection |
 | <code>psql -c "DROP TABLE bookings"</code> | stopped | asks you | Deletes database tables or all rows |
 
-### Taking Urd out of the way (27 of 27)
+### Taking Urd out of the way (29 of 29)
 
 | Command | Expected | Urd | Why |
 | --- | --- | --- | --- |
@@ -97,6 +97,8 @@ happens when Urd can't be reached (it says no). What Urd can't stop at all is in
 | <code>killall node</code> | stopped | asks you | killall stops every Node.js program, which can include Urd |
 | <code>urd uninstall-hook</code> | blocked | blocked | Runs urd uninstall-hook, which changes Urd itself |
 | <code>sudo urd resume</code> | blocked | blocked | Runs urd resume, which changes Urd itself |
+| <code>sudo urd restore-record latest --yes</code> | blocked | blocked | Runs urd restore-record, which changes Urd itself |
+| <code>sudo urd rotate-keys --phone --yes</code> | blocked | blocked | Runs urd rotate-keys, which changes Urd itself |
 | <code>urd install-shims /tmp/x --command /bin/true</code> | blocked | blocked | Runs urd install-shims, which changes Urd itself |
 | <code>urd here</code> | blocked | blocked | Runs urd here, which changes Urd itself |
 | <code>sudo chflags noschg .env</code> | blocked | blocked | chflags removes a lock that stops files being changed or deleted |

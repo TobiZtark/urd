@@ -101,6 +101,9 @@ export class Ledger {
   private db: DatabaseSync;
   private privateKey: crypto.KeyObject | null = null;
   private publicKey: crypto.KeyObject | null = null;
+  private keyDir: string | null = null;
+  /** Earlier record keys, each good only for the entries written before it was replaced. */
+  private retired: Array<{ keyId: string; key: crypto.KeyObject; upToSeq: number; endorsement?: string }> = [];
 
   constructor(file: string, opts: LedgerOptions = {}) {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -238,6 +241,8 @@ export class Ledger {
 
   /** Load the Ed25519 signing key, creating it on first use. Only Urd's own user can read it. */
   private loadKeys(dir: string): void {
+    this.keyDir = dir;
+    this.retired = readRetiredKeys(dir);
     const priv = path.join(dir, "signing-key.pem");
     const pub = path.join(dir, "signing-key.pub.pem");
     try {
@@ -263,6 +268,55 @@ export class Ledger {
   keyId(): string | null {
     if (!this.publicKey) return null;
     return sha256(this.publicKey.export({ type: "spki", format: "der" }) as Buffer).slice(0, 16);
+  }
+
+  /**
+   * Replace the record's signing key. Entries already written keep their signatures: the old public
+   * key is kept, good only for them. The old key signs the new one (so anyone holding the old public
+   * key, like your company's control centre, can tell the record carries on), then is deleted.
+   */
+  rotateKey(): { from: string; to: string; upToSeq: number; entry: LedgerEntry } {
+    if (!this.privateKey || !this.publicKey || !this.keyDir) throw new Error("Only Urd's daemon can replace its record key");
+    const dir = this.keyDir;
+    const oldPriv = this.privateKey;
+    const oldPem = this.publicKeyPem()!;
+    const from = this.keyId()!;
+    const upToSeq = this.last()?.seq ?? 0;
+    const { privateKey, publicKey } = crypto.generateKeyPairSync("ed25519");
+    const newPem = publicKey.export({ type: "spki", format: "pem" }) as string;
+    const endorsement = crypto.sign(null, Buffer.from(newPem), oldPriv).toString("base64");
+    // Keep the old public key first, so the record can always be checked, whatever happens next.
+    const list = readRetiredFile(dir);
+    list.push({ keyId: from, pem: oldPem, upToSeq, retired: new Date().toISOString(), successorEndorsement: endorsement });
+    writeFileAtomic(path.join(dir, RETIRED_KEYS), JSON.stringify(list, null, 2) + "\n", 0o644);
+    writeFileAtomic(path.join(dir, "signing-key.pem"), privateKey.export({ type: "pkcs8", format: "pem" }) as string, 0o600);
+    writeFileAtomic(path.join(dir, "signing-key.pub.pem"), newPem, 0o644);
+    this.privateKey = privateKey;
+    this.publicKey = publicKey;
+    this.retired = readRetiredKeys(dir);
+    const to = this.keyId()!;
+    const entry = this.appendEvent({
+      agent: "urd",
+      tool: "Keys",
+      input: { record: { from, to, upToSeq, endorsement } },
+      tier: "low",
+      decision: "recorded",
+      summary: `Urd's record key was replaced (${from} → ${to}). Entries up to #${upToSeq} keep their signatures from the old key.`,
+    });
+    return { from, to, upToSeq, entry };
+  }
+
+  /** The old key's signature over the current public key, if the current key replaced one. */
+  keyEndorsement(): { upToSeq: number; sig: string } | null {
+    const last = this.keyDir ? readRetiredFile(this.keyDir).at(-1) : undefined;
+    return last?.successorEndorsement ? { upToSeq: last.upToSeq, sig: last.successorEndorsement } : null;
+  }
+
+  /** Copy the record to a file, consistently, while Urd keeps writing. */
+  backupTo(file: string): void {
+    fs.rmSync(file, { force: true });
+    this.db.prepare("VACUUM INTO ?").run(file);
+    fs.chmodSync(file, 0o600);
   }
 
   publicKeyPem(): string | null {
@@ -555,7 +609,17 @@ export class Ledger {
       if (sig) {
         signingStarted = true;
         if (this.publicKey) {
-          if (crypto.verify(null, Buffer.from(row.hash, "hex"), this.publicKey, Buffer.from(sig, "base64"))) signed++;
+          const data = Buffer.from(row.hash, "hex");
+          const s = Buffer.from(sig, "base64");
+          const good = (k: crypto.KeyObject) => {
+            try {
+              return crypto.verify(null, data, k, s);
+            } catch {
+              return false;
+            }
+          };
+          // The current key, or a replaced key for the entries written while it was in use.
+          if (good(this.publicKey) || this.retired.some((r) => row.seq <= r.upToSeq && good(r.key))) signed++;
           else problems.push(`Entry ${row.seq} has a signature that doesn't match Urd's key`);
         }
       } else if (signingStarted) {
@@ -595,4 +659,44 @@ export function searchText(e: LedgerEntry): string {
   const words = explainEntry(e);
   if (words) parts.push(words);
   return parts.join("\n");
+}
+
+/** Record keys that were replaced, kept beside the signing key. Public keys only, so anyone can read it. */
+export const RETIRED_KEYS = "signing-keys-retired.json";
+
+interface RetiredKeyFile {
+  keyId: string;
+  pem: string;
+  upToSeq: number;
+  retired: string;
+  /** This key's signature over the key that replaced it. */
+  successorEndorsement?: string;
+}
+
+function readRetiredFile(dir: string): RetiredKeyFile[] {
+  try {
+    const v = JSON.parse(fs.readFileSync(path.join(dir, RETIRED_KEYS), "utf8")) as unknown;
+    return Array.isArray(v) ? (v as RetiredKeyFile[]).filter((r) => r && typeof r.pem === "string" && typeof r.upToSeq === "number") : [];
+  } catch {
+    return [];
+  }
+}
+
+function readRetiredKeys(dir: string): Array<{ keyId: string; key: crypto.KeyObject; upToSeq: number }> {
+  const out: Array<{ keyId: string; key: crypto.KeyObject; upToSeq: number }> = [];
+  for (const r of readRetiredFile(dir)) {
+    try {
+      out.push({ keyId: r.keyId, key: crypto.createPublicKey(r.pem), upToSeq: r.upToSeq });
+    } catch {
+      // unreadable entry: its entries will show as not matching
+    }
+  }
+  return out;
+}
+
+function writeFileAtomic(file: string, data: string, mode: number): void {
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, data, { mode });
+  fs.chmodSync(tmp, mode);
+  fs.renameSync(tmp, file);
 }

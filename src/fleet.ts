@@ -134,9 +134,9 @@ export class FleetLink {
   recordAcked: number | null = null;
   recordError: string | null = null;
 
-  async heartbeat(status: Record<string, unknown>, recordKey?: string | null): Promise<void> {
+  async heartbeat(status: Record<string, unknown>, recordKey?: string | null, recordKeyEndorsement?: { upToSeq: number; sig: string } | null): Promise<void> {
     try {
-      const j = await this.post("/api/v1/heartbeat", { ...machineInfo(this.version), status, ...(recordKey ? { recordKey } : {}) });
+      const j = await this.post("/api/v1/heartbeat", { ...machineInfo(this.version), status, ...(recordKey ? { recordKey } : {}), ...(recordKey && recordKeyEndorsement ? { recordKeyEndorsement } : {}) });
       if (typeof j.recordFrom === "number") this.recordAcked = j.recordFrom;
       if (typeof j.policyVersion === "number") this.policyVersion = j.policyVersion;
       // Joined before company policies existed: trust the first key the control centre gives, then keep it.

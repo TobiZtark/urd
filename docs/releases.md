@@ -11,6 +11,8 @@ ssh-keygen -Y verify -f allowed_signers -I releases@urd -n urd-release -s SHA256
 shasum -a 256 -c SHA256SUMS          # Linux: sha256sum -c SHA256SUMS
 ```
 
+Or in one step, with the key built in: `bash scripts/verify-release.sh urd-VERSION.tgz` (from the repository, with `SHA256SUMS` and `SHA256SUMS.sig` beside the file).
+
 The first should say `Good "urd-release" signature for releases@urd`, and the second `urd-VERSION.tgz: OK`. If either doesn't, don't install it, and please report it (see [SECURITY.md](../SECURITY.md)).
 
 For the npm package: `npm audit signatures` checks its registry signature and provenance.

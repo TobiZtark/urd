@@ -56,7 +56,7 @@ function isCommon(host: string): boolean {
 // ---------------------------------------------------------------------------
 
 export interface Alert {
-  kind: "mass-delete" | "new-domain" | "bait" | "unconnected" | "root-agent" | "unclean-stop" | "crash-loop" | "not-a-hook" | "watch" | "urd-recon" | "leftover";
+  kind: "mass-delete" | "new-domain" | "bait" | "unconnected" | "root-agent" | "unclean-stop" | "crash-loop" | "record-restored" | "record-problem" | "not-a-hook" | "watch" | "urd-recon" | "leftover";
   text: string;
   agent: string;
   project: string;

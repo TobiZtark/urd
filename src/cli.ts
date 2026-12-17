@@ -16,6 +16,8 @@ import { antigravityHookStatus, antigravityHooksPath, installAntigravityHooks, u
 import { runMain, shellMain, writeShims } from "./urdShell.js";
 import { lockFiles, lockStatus, secretsIn, unlockFiles } from "./lock.js";
 import { crashGoodbye, recordCrash } from "./daemon/crashes.js";
+import { checkCopy, listBackups, restoredMark, type RestoredNote } from "./daemon/backups.js";
+import { startUrdService, stopUrdService, urdService } from "./daemon/service.js";
 import { controlTokenPath, snapshotSummary, startDaemon, VERSION } from "./server.js";
 import { APPROVAL_WAIT_MAX, APPROVAL_WAIT_MIN, loadE2EKey, readRelayConfig, relayConfigPath, e2eKeyPath, relayFetch, writeRelayConfig } from "./phoneLink.js";
 import { verificationCode } from "./urd-crypto.js";
@@ -80,6 +82,9 @@ Usage:
   urd mcp wrap FILE             Put Urd in front of every local server in an MCP config file
   urd pair --relay URL          Pair your phone (needs sudo). Shows a QR code to scan
   urd unpair [--all]            Remove paired phones (needs sudo)
+  sudo urd restore-record [latest|NAME]  List Urd's daily copies of its record, or bring one back if the record is damaged
+  sudo urd rotate-keys --record|--phone  Replace the key that signs the record, or this computer's phone-link key
+                                (that one unpairs your phones; pair again after)
   urd search WORDS [--csv]      Search the record: deleted, .env, agent:cursor blocked 7d, project:shop-api
                                 --csv writes every match as a spreadsheet: urd search blocked 30d --csv > out.csv
   urd enroll URL TOKEN          Join this machine to your company's control centre (needs sudo)
@@ -709,6 +714,12 @@ async function main(argv: string[]): Promise<number> {
 
     case "unpair":
       return unpairCommand(args);
+
+    case "restore-record":
+      return restoreRecordCommand(args);
+
+    case "rotate-keys":
+      return rotateKeysCommand(args);
 
     case "approval-wait":
       return approvalWaitCommand(args);
@@ -1989,5 +2000,126 @@ async function unpairCommand(args: string[]): Promise<number> {
   writeRelayConfig(dir, { ...cfg, phones: keep });
   handOver(dir, [relayConfigPath(dir)]);
   console.log(removed ? `Removed ${removed} phone(s). They can no longer approve or stop agents.` : `No phone matches "${which}".`);
+  return 0;
+}
+
+// ---------------------------------------------------------------------------
+// urd restore-record / rotate-keys
+// ---------------------------------------------------------------------------
+
+function rootOnly(what: string, cmd: string): boolean {
+  try {
+    fs.accessSync(urdHome(), fs.constants.W_OK);
+    return true;
+  } catch {
+    console.error(`${what} needs sudo, so an agent running as you can't do it. Run: sudo urd ${cmd}`);
+    return false;
+  }
+}
+
+async function restoreRecordCommand(args: string[]): Promise<number> {
+  const dir = urdHome();
+  if (!rootOnly("Restoring the record", "restore-record")) return 1;
+  const copies = listBackups(dir);
+  const which = args.find((a) => !a.startsWith("--"));
+  if (!copies.length) {
+    console.log("Urd has no copies of its record yet. It makes the first a minute after it starts, then one a day.");
+    return which ? 1 : 0;
+  }
+  if (!which) {
+    console.log("Urd's checked copies of its record (newest last):");
+    for (const c of copies) console.log(`  ${c.name}  ${new Date(c.at).toLocaleString()}  ${c.entries} entries`);
+    console.log("\nIf the record is damaged (urd verify says so), bring back a copy with: sudo urd restore-record latest   (or a name above)");
+    return 0;
+  }
+  const pick = which === "latest" ? copies.at(-1)! : copies.find((c) => c.name === which || c.name === `${which}.db`);
+  if (!pick) {
+    console.error(`No copy named "${which}". See them with: sudo urd restore-record`);
+    return 1;
+  }
+  const check = checkCopy(pick.file, dir, path.join(dir, "backups"));
+  if (!check.ok) {
+    console.error(`That copy doesn't check out (${check.problems[0]}), so it wasn't restored. Try an earlier one.`);
+    return 1;
+  }
+  const svc = urdService();
+  if (!svc && !args.includes("--stopped")) {
+    console.error("Urd isn't running as an installed service here. Stop it yourself, then run this again with --stopped.");
+    return 1;
+  }
+  console.log(`This brings back the copy from ${new Date(pick.at).toLocaleString()} (${pick.entries} entries).`);
+  console.log("Urd stops for a few seconds (agents are blocked meanwhile). The current record is set aside, not deleted.");
+  if (!args.includes("--yes") && !(await confirm("Go ahead? [y/N] "))) {
+    console.log("Nothing changed.");
+    return 1;
+  }
+  if (svc) {
+    try {
+      await stopUrdService(svc);
+    } catch (e) {
+      await startUrdService(svc).catch(() => {});
+      throw e;
+    }
+  }
+  const live = ledgerPath();
+  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+  let setAside: string | null = null;
+  let setAsideEntries: number | null = null;
+  try {
+    if (fs.existsSync(live)) {
+      setAside = path.join(path.dirname(live), `record-set-aside-${stamp}.db`);
+      for (const ext of ["", "-wal", "-shm"]) if (fs.existsSync(live + ext)) fs.renameSync(live + ext, setAside + ext);
+      try {
+        const { DatabaseSync } = await import("node:sqlite");
+        const db = new DatabaseSync(setAside, { readOnly: true });
+        setAsideEntries = Number((db.prepare("SELECT COUNT(*) AS n FROM entries").get() as { n: number }).n);
+        db.close();
+      } catch {
+        setAsideEntries = null; // too damaged to count
+      }
+    }
+    fs.copyFileSync(pick.file, live);
+    fs.chmodSync(live, 0o600);
+    const note: RestoredNote = { at: new Date().toISOString(), from: pick.at, entries: pick.entries, setAside, setAsideEntries };
+    fs.writeFileSync(restoredMark(dir), JSON.stringify(note) + "\n", { mode: 0o600 });
+    handOver(dir, [live, restoredMark(dir), ...(setAside ? [setAside, setAside + "-wal", setAside + "-shm"] : [])]);
+  } finally {
+    if (svc) await startUrdService(svc);
+  }
+  console.log(`Restored. Urd's record now has the ${pick.entries} entries from that copy${setAside ? `; the record as it was is in ${setAside}` : ""}.`);
+  console.log("The restore is written in the record and sent to your phone. urd verify will show the gap against the last fingerprint on your relay.");
+  return 0;
+}
+
+async function rotateKeysCommand(args: string[]): Promise<number> {
+  const record = args.includes("--record") || args.includes("--all");
+  const phone = args.includes("--phone") || args.includes("--all");
+  if (!record && !phone) {
+    console.log("Usage: sudo urd rotate-keys --record   replace the key that signs Urd's record");
+    console.log("       sudo urd rotate-keys --phone    replace this computer's phone-link key (unpairs your phones)");
+    console.log("       sudo urd rotate-keys --all");
+    return 2;
+  }
+  const dir = urdHome();
+  if (!rootOnly("Replacing Urd's keys", `rotate-keys ${record && phone ? "--all" : record ? "--record" : "--phone"}`)) return 1;
+  if (record) {
+    // The daemon holds the record key, so it makes the new one.
+    const token = fs.readFileSync(controlTokenPath(dir), "utf8").trim();
+    const r = await request(endpointFrom(args), "POST", "/keys/rotate", JSON.stringify({ token }), 10_000);
+    if (r.status !== 200) throw new Error((r.json as { error?: string }).error ?? `Urd answered ${r.status}`);
+    const j = r.json as { from: string; to: string; upToSeq: number };
+    console.log(`The record is now signed with a new key (${j.from} → ${j.to}). Entries up to #${j.upToSeq} keep their old signatures, and urd verify still checks them.`);
+  }
+  if (phone) {
+    const cfg = readRelayConfig(dir);
+    if (phone && cfg && cfg.phones.length && !args.includes("--yes") && !(await confirm(`This unpairs ${cfg.phones.length} phone(s); you pair again after. Go ahead? [y/N] `))) {
+      console.log("Phone key not changed.");
+      return record ? 0 : 1;
+    }
+    fs.rmSync(relayConfigPath(dir), { force: true });
+    fs.rmSync(e2eKeyPath(dir), { force: true });
+    console.log("This computer's phone-link key and its relay login are gone, and your phones are unpaired.");
+    console.log(`Pair again (a new key is made then): sudo urd pair${cfg ? ` --relay ${cfg.relay}` : ""}`);
+  }
   return 0;
 }

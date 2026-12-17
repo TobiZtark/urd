@@ -13,6 +13,7 @@ import { PhoneLink, type PhoneAnswer, type PhoneCommand } from "./phoneLink.js";
 import { projectFacts } from "./publishCheck.js";
 import { agentLabel, explainCall, explainEntry, explainForPerson, projectOf, redactSecrets } from "./explain.js";
 import { noteStart } from "./daemon/crashes.js";
+import { backupDue, backupRecord, listBackups, restoredMark, type RestoredNote } from "./daemon/backups.js";
 import { AlertWatcher, digestFacts, readAdvisorConfig, touchesBait, writeDigest, type Alert, type Bait } from "./advisor.js";
 import { antigravityResponse, antigravityToCall, type AntigravityInput } from "./antigravity.js";
 import { CURSOR_PERMISSION_EVENTS, cursorResponse, cursorToCall, type CursorInput } from "./cursor.js";
@@ -41,7 +42,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.23.2";
+export const VERSION = "0.24.0";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -264,6 +265,36 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     if (started.unclean) log(`last run ended without a clean stop${started.reason ? ` (${started.reason})` : ""}; ${started.recentStarts} start(s) in 15 minutes`);
     if (started.text) startupAlerts.push({ kind: started.looping ? "crash-loop" : "unclean-stop", text: started.text, agent: "", project: "" });
   }
+  // `sudo urd restore-record` brought back a copy of the record while Urd was stopped: say so in it.
+  try {
+    const note = JSON.parse(fs.readFileSync(restoredMark(dataDir), "utf8")) as RestoredNote;
+    fs.rmSync(restoredMark(dataDir), { force: true });
+    const aside = note.setAside ? ` The record as it was (${note.setAsideEntries ?? "an unknown number of"} entries) is set aside in ${note.setAside}.` : "";
+    const text = `Urd's record was restored from its copy of ${new Date(note.from).toLocaleString()} (${note.entries} entries), at ${new Date(note.at).toLocaleString()}.${aside} urd verify will show the gap against the record's last fingerprint on your relay.`;
+    ledger.appendEvent({ agent: "urd", tool: "Restore", input: { ...note }, tier: "high", decision: "recorded", summary: text });
+    startupAlerts.push({ kind: "record-restored", text, agent: "", project: "" });
+  } catch {
+    // nothing restored
+  }
+  // A checked copy of the record once a day (kept 7 days), so a damaged record can be brought back.
+  const recordKeyDir = opts.keyDir ?? urdHome();
+  let lastBackupTry = 0;
+  const maybeBackup = () => {
+    if (Date.now() - lastBackupTry < 6 * 3_600_000 || !backupDue(dataDir)) return;
+    lastBackupTry = Date.now();
+    try {
+      const b = backupRecord(ledger, dataDir, recordKeyDir);
+      if (b.ok) log(`record copied to backups/${b.name} (${b.entries} entries, checked)`);
+      else {
+        const good = listBackups(dataDir).at(-1);
+        const text = `Urd's daily check of its record found a problem: ${b.problem}. ${good ? `The last good copy is from ${new Date(good.at).toLocaleString()}.` : "There's no good copy yet."} On your computer, run urd verify${good ? "; sudo urd restore-record brings back the good copy" : ""}.`;
+        log(text);
+        raise({ kind: "record-problem", text, agent: "", project: "" });
+      }
+    } catch (e) {
+      log(`record copy failed: ${(e as Error).message}`);
+    }
+  };
   const markRunning = () => {
     try {
       fs.writeFileSync(runningFile, String(process.pid), { mode: 0o600 });
@@ -277,6 +308,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   let lastDigestDay = "";
   const digestTimer = setInterval(() => {
     markRunning();
+    maybeBackup();
     const now = new Date();
     const hour = readAdvisorConfig(dataDir).hour ?? 8;
     const day = now.toDateString();
@@ -382,7 +414,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       unchecked: unconnectedNow.length,
       recordSeq: ledger.last()?.seq ?? 0,
       companyPolicy: company?.status(),
-    }, ledger.publicKeyPem()).then(async () => {
+    }, ledger.publicKeyPem(), ledger.keyEndorsement()).then(async () => {
       if (fleet.state.revoked) return log("this machine was removed from the company's control centre; check-ins stopped");
       // A newer company policy: fetch it, check the company signed it, apply it. Told at the next check-in.
       if (company && fleet.policyVersion && fleet.policyVersion !== company.current?.version) {
@@ -1703,6 +1735,16 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         const e = ledger.appendEvent({ agent: trusted ? "user" : "local", tool: "Mode", input: { mode: body.mode }, tier: "low", decision: "recorded", summary: `Mode set to ${body.mode}${trusted ? " (with sudo)" : " by a program on this computer"}` });
         log(`#${e.seq} ${e.summary}`);
         return send(res, 200, { mode: state.mode, away: isAway() });
+      }
+
+      // Replace the record's signing key: sudo urd rotate-keys --record.
+      if (req.method === "POST" && url.pathname === "/keys/rotate") {
+        const body = JSON.parse(await readBody(req)) as { token?: string };
+        if (!tokenOk(body.token)) return send(res, 403, { error: "replacing Urd's keys needs the control token: run sudo urd rotate-keys --record" });
+        const r = ledger.rotateKey();
+        log(`#${r.entry.seq} ${r.entry.summary}`);
+        anchorSoon();
+        return send(res, 200, { from: r.from, to: r.to, upToSeq: r.upToSeq });
       }
 
       // Register a decoy planted by `urd bait add`. Adding a decoy only ever adds an alarm.

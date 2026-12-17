@@ -61,6 +61,7 @@ So never run agents with `sudo`, and don't give your user passwordless sudo.
 
 ## Data
 
-- **The record** stays on your computer. Prompts are never recorded. Passwords and tokens in commands are masked before anything is stored or sent.
+- **The record** stays on your computer. Prompts are never recorded. Once a day Urd checks it end to end and keeps a copy in its own folder (the last 7 good copies), so a damaged record can be brought back with `sudo urd restore-record`. The copies are on the same disk: they protect against a damaged record, not a lost disk.
+- **Keys.** `sudo urd rotate-keys --record` replaces the key that signs the record; entries already written keep their signatures and still check out, and the old key signs the new one so your company's control centre carries on the same record. `sudo urd rotate-keys --phone` replaces the phone-link key and unpairs your phones; pair again after. Passwords and tokens in commands are masked before anything is stored or sent.
 - **The relay** stores encrypted messages for up to a day, and the latest fingerprints of your record.
 - **The daily digest**, if you give Urd a Claude API key, sends a masked plain-language summary to the Claude API: project and agent names and short descriptions, never commands, file contents or secrets.

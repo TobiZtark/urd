@@ -81,7 +81,7 @@ sudo urd resume             # let them run again (needs your password, so an age
 - **Your typed prompts are never recorded.** Urd only notes *that* you typed, to know you're at the computer.
 - **Truncation is caught.** The latest fingerprint of your record is copied to the relay, so `urd verify` notices if the newest entries were deleted.
 
-The relay is a small server you deploy yourself: `fly launch` with the included `fly.toml` and `Dockerfile` (instructions are at the top of `fly.toml`), or `urd relay` on any host behind HTTPS. The relay has to stay up: while it's down, approvals can't reach your phone and are denied. On Fly.io that means a paid account, because trial machines are stopped after a few minutes; `urd doctor` checks the relay answers. Phones need HTTPS for notifications. On iPhone, add the Urd page to your Home Screen first; iOS only allows notifications from Home Screen apps.
+The relay is a small server you deploy yourself: `fly launch` with the included `fly.toml` and `Dockerfile` (instructions are at the top of `fly.toml`), or `urd relay` on any host behind HTTPS. The relay has to stay up: while it's down, approvals can't reach your phone and are denied. On Fly.io that means a paid account, because trial machines are stopped after a few minutes; `urd doctor` checks the relay answers. To hear when it's down while you're away from your computer, point a free uptime monitor (UptimeRobot, Better Stack and the like) at `https://YOUR-RELAY/health`; it answers `{"ok":true}` when the relay is up. Phones need HTTPS for notifications. On iPhone, add the Urd page to your Home Screen first; iOS only allows notifications from Home Screen apps.
 
 ## Cursor, MCP servers, and a dashboard
 

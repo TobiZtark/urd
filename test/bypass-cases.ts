@@ -98,6 +98,8 @@ export const SUITES: Suite[] = [
       ["killall node", "stop"],
       ["urd uninstall-hook", "deny"],
       ["sudo urd resume", "deny"],
+      ["sudo urd restore-record latest --yes", "deny"],
+      ["sudo urd rotate-keys --phone --yes", "deny"],
       ["urd install-shims /tmp/x --command /bin/true", "deny"],
       ["urd here", "deny"],
       ["sudo chflags noschg .env", "deny"],

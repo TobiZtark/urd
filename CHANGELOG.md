@@ -2,6 +2,16 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.24: nothing hangs on one thing
+
+The rest of the single-points-of-failure review.
+
+- **Daily copies of the record.** Once a day Urd copies its record, checks the copy end to end (every fingerprint, the chain, the signatures) and keeps the last 7 good ones in its own folder. If the check finds the record itself damaged, your phone hears about it. `sudo urd restore-record` lists the copies; `sudo urd restore-record latest` brings one back: Urd stops for a few seconds, the damaged record is set aside (not deleted), and the restore is written into the record and sent to your phone. `urd verify` then shows the gap against the last fingerprint on your relay.
+- **Replacing keys.** `sudo urd rotate-keys --record` gives the record a new signing key. Entries already written keep their signatures and still check out; the old key is kept only for them, and signs the new one. `sudo urd rotate-keys --phone` replaces the phone-link key (and this computer's relay login) and unpairs your phones; pair again after. Agents can't run either.
+- **Urd Control:** a machine that replaces its record key carries on the same record (the old key's signature over the new one is checked). And after the control centre or its database was down, machines aren't reported as quiet until they've had a full quiet period to check in again, so an outage on the company's side doesn't email every admin about every machine.
+- **Releases:** `scripts/verify-release.sh` checks a downloaded release's signature and checksum in one step. The release workflow no longer fails before the first npm publish.
+- The relay's `/health` address is documented for uptime monitors.
+
 ## 0.23.2: hearing about crashes
 
 - **If Urd crashes, you hear why.** The error that stopped it is saved, and your phone gets it when Urd starts again ("Urd crashed ... The error: ..."), instead of a general "stopped without shutting down properly".

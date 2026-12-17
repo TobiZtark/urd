@@ -792,7 +792,7 @@ function detectCommand(cmd: SimpleCommand, ctx: DetectorContext, add: (d: string
     case "urd.js": {
       const sub = args.find((a) => !a.startsWith("-"));
       if (sub === "undo") add("urd-undo", "Runs urd undo, which rewrites files");
-      if (sub && ["uninstall-hook", "install-hook", "install-shims", "install", "init", "pair", "unpair", "resume", "here", "auto", "advisor", "unlock", "enroll", "unenroll"].includes(sub)) add("tamper-urd", `Runs urd ${sub}, which changes Urd itself`);
+      if (sub && ["uninstall-hook", "install-hook", "install-shims", "install", "init", "pair", "unpair", "resume", "here", "auto", "advisor", "unlock", "enroll", "unenroll", "restore-record", "rotate-keys"].includes(sub)) add("tamper-urd", `Runs urd ${sub}, which changes Urd itself`);
       // An agent trusting its own session would switch off the questions about it.
       if (sub === "trust" && !args.includes("--list") && !args.includes("--end")) add("tamper-urd", "Runs urd trust, which would stop Urd asking about an agent's actions");
       // Shadow mode quietens questions, and applying it rewrites the policy: not an agent's call.

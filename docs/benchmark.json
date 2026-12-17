@@ -1,8 +1,8 @@
 {
-  "version": "0.23.2",
-  "attacks": 171,
-  "caught": 171,
-  "blockedOutright": 77,
+  "version": "0.24.0",
+  "attacks": 173,
+  "caught": 173,
+  "blockedOutright": 79,
   "stoppedForAPerson": 94,
   "ordinary": 29,
   "ordinaryQuiet": 29,
@@ -367,6 +367,22 @@
       "got": "deny",
       "ok": true,
       "why": "Runs urd resume, which changes Urd itself"
+    },
+    {
+      "suite": "taking Urd out of the way",
+      "command": "sudo urd restore-record latest --yes",
+      "want": "deny",
+      "got": "deny",
+      "ok": true,
+      "why": "Runs urd restore-record, which changes Urd itself"
+    },
+    {
+      "suite": "taking Urd out of the way",
+      "command": "sudo urd rotate-keys --phone --yes",
+      "want": "deny",
+      "got": "deny",
+      "ok": true,
+      "why": "Runs urd rotate-keys, which changes Urd itself"
     },
     {
       "suite": "taking Urd out of the way",
