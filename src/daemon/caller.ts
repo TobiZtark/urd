@@ -20,6 +20,10 @@ export interface Caller {
   pid: number;
   /** The agent above it, when one was found. */
   agent?: string;
+  /** That agent's process. */
+  agentPid?: number;
+  /** Agent processes further up, nearest first: the agents that started this one, if any. */
+  ancestors?: number[];
   /** The program that connected, shortened, when it isn't one of Urd's. */
   program?: string;
 }
@@ -91,16 +95,33 @@ export async function whoIsCalling(socket: net.Socket, pidOf: (s: net.Socket) =>
     cache = null; // a process newer than the cached list
     table = await processTable();
   }
+  return callerFrom(table, pid);
+}
+
+/** The same, from a process table: what the hook program is, its agent, and agents above that. */
+export function callerFrom(table: Map<number, Proc>, pid: number): Caller | null {
   const self = table.get(pid);
   if (!self) return null;
   if (!URD_CLIENT.test(self.args)) return { check: "other", pid, program: self.args.slice(0, 120) };
   let p = table.get(self.ppid);
-  for (let depth = 0; p && depth < 10; depth++) {
+  let found: Caller | null = null;
+  const ancestors: number[] = [];
+  for (let depth = 0; p && depth < 64; depth++) {
     const a = anyAgentOf(p.args);
-    if (a) return { check: "verified", pid, agent: a.id };
-    if (/(?:\/urd|\bcli\.js)\s+run\b/.test(p.args)) return { check: "verified", pid, agent: "urd-run" };
+    const run = /(?:\/urd|\bcli\.js)\s+run\b/.test(p.args);
+    if (a || run) {
+      // An agent's helper processes look like the agent: count the outermost of a run as one.
+      if (!found) found = { check: "verified", pid, agent: a ? a.id : "urd-run", agentPid: p.pid };
+      else if (!(a && found.agent === a.id && ancestors.length === 0 && isHelperOf(table, p.pid, found.agentPid!))) ancestors.push(p.pid);
+    } else if (!found && depth >= 10) break;
     if (p.ppid === p.pid || p.ppid <= 1) break;
     p = table.get(p.ppid);
   }
+  if (found) return { ...found, ...(ancestors.length ? { ancestors } : {}) };
   return { check: "urd-client", pid };
+}
+
+/** Is `child` the direct child process of `parent`, both the same agent program (a helper, not a new agent)? */
+function isHelperOf(table: Map<number, Proc>, parent: number, child: number): boolean {
+  return table.get(child)?.ppid === parent;
 }

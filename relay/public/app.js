@@ -502,6 +502,7 @@ function openStopSheet(ref) {
     opts.push(b);
   };
   if (ref.session) opt("Just this session", "Other work by the same agent carries on.", { scope: "session", agent: ref.agent, session: ref.session, cwd: ref.cwd });
+  if (ref.session) opt("This session and every agent it started", "Also any agent it starts later. Others carry on.", { scope: "family", agent: ref.agent, session: ref.session, cwd: ref.cwd });
   if (ref.agent) opt(`${agentName(ref.agent)}, everywhere`, "Every session of this agent stops.", { scope: "agent", agent: ref.agent });
   if (ref.cwd) opt(`Every agent in ${projectOf(ref.cwd)}`, "Agents in other projects carry on.", { scope: "project", cwd: ref.cwd });
   $("sheet-options").replaceChildren(...opts);

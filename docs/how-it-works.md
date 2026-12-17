@@ -24,6 +24,21 @@ When a Claude Code session starts, Urd checks the hooks and permissions in your 
 
 Urd **never approves anything on its own**. It can only add a prompt or a block on top of your agent's own permission rules, never remove one.
 
+## Agents that start agents
+
+Agents start other agents: an orchestrator runs `claude -p`, a coding agent starts another, a script fans out workers. Each one checks in with Urd under its own session, so on its own it would look unrelated. Urd asks the operating system instead: every hook call is traced to the agent process that made it, and a new session whose process runs under another session's agent is that session's child. Nothing comes from the agent's own word.
+
+```
+urd tree                                            # which agent started which, in the last day
+urd stop --family --agent claude-code --session ID  # that session and every agent it started
+```
+
+- **Stopping a family** covers the session and everything under it, including agents it starts after the stop. On your phone it's **Stop**, then **This session and every agent it started**.
+- **A secret read by one agent counts for its whole family.** If one agent reads a `.env` and another it started (or that started it) then sends something out, Urd asks, the same as it would within one session.
+- **One agent starting many others quickly** (5 in 10 minutes) raises one alert, with how to stop them all.
+- The record notes each "started by", and the dashboard shows it under each session.
+- Only agents Urd checks are in the tree. An editor app running several chats in one process can't say which chat started a child, so Urd doesn't guess: that child starts its own tree.
+
 ## Shadow mode: a quiet start
 
 A tool that asks about everything gets switched off. Shadow mode lets Urd learn how you work
@@ -221,7 +236,7 @@ sudo urd rotate-keys --phone       # a new phone-link key; unpairs your phones, 
 
 ## What's tested
 
-- `npm test` runs on every change, on macOS and Linux: the policy and its detectors, the bypass suite (every scripted way around Urd we know of, published with its results as the [bypass benchmark](benchmark.md)), the red-team suite (`test/redteam.test.ts`), fail-closed drills (daemon killed, hung or restarted; relay down), the record (tampering, forged signatures, a cut-short record), undo, pairing and phone approvals (replays, forgeries, unconfirmed phones), every agent's hooks, the MCP proxy, search, the dashboard's access rules, trusted sessions, diffs, shadow mode, joining a company, fingerprint-signed approvals (a simulated fingerprint reader: wrong site, no fingerprint check, moved or replayed signatures), crash and crash-loop alerts, record copies and restoring them, and replacing keys.
+- `npm test` runs on every change, on macOS and Linux: the policy and its detectors, the bypass suite (every scripted way around Urd we know of, published with its results as the [bypass benchmark](benchmark.md)), the red-team suite (`test/redteam.test.ts`), fail-closed drills (daemon killed, hung or restarted; relay down), the record (tampering, forged signatures, a cut-short record), undo, pairing and phone approvals (replays, forgeries, unconfirmed phones), every agent's hooks, the MCP proxy, search, the dashboard's access rules, trusted sessions, diffs, shadow mode, joining a company, fingerprint-signed approvals (a simulated fingerprint reader: wrong site, no fingerprint check, moved or replayed signatures), crash and crash-loop alerts, record copies and restoring them, replacing keys, and agents that start agents (the family tree from a process table, stopping a family including agents started later, secrets shared in a family, fan-out alerts).
 - The bypass benchmark is checked on every change: CI fails if any case fails or if [benchmark.md](benchmark.md) doesn't match the code.
 - The phone app, driven in headless Chromium against a local relay: pairing, matching codes, approving, and stopping all agents.
 - The separate-user setup on Linux, with a `urd` user running the daemon and a `dev` user attacking it: editing the record, stopping the daemon, rewriting the policy, replacing the program, faking the socket and overwriting the managed hook all failed.

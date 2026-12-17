@@ -105,7 +105,8 @@ Usage:
   urd freeze                    Stop all agents now
   sudo urd lock [FOLDER|FILE]   Lock secrets files so nothing can delete or change them (--list shows locks)
   sudo urd unlock FILE|FOLDER|--all
-  urd stop --agent NAME | --project DIR | --session ID --agent NAME
+  urd stop --agent NAME | --project DIR | --session ID --agent NAME [--family]
+  urd tree                      Which agent started which, in the last day
                                 Stop just one agent, project or session
   urd resume [--id ID]          Let agents run again: all, or one stop (needs sudo)
   urd status                    Show the mode, paired phones and whether agents are stopped
@@ -753,9 +754,10 @@ async function main(argv: string[]): Promise<number> {
       const agent = flag(args, "--agent");
       const project = flag(args, "--project");
       const session = flag(args, "--session");
-      const scope = session ? "session" : project ? "project" : agent ? "agent" : null;
-      if (!scope) {
-        console.error("Usage: urd stop --agent claude-code | --project FOLDER | --session ID --agent NAME\n       (urd freeze stops everything)");
+      const family = args.includes("--family");
+      const scope = session ? (family ? "family" : "session") : project ? "project" : agent ? "agent" : null;
+      if (!scope || (family && !session)) {
+        console.error("Usage: urd stop --agent claude-code | --project FOLDER | --session ID --agent NAME [--family]\n       --family also stops every agent that session started, now or later (see urd tree)\n       (urd freeze stops everything)");
         return 2;
       }
       const r = await request(endpointFrom(args), "POST", "/stop", JSON.stringify({ scope, agent, session, cwd: project ? path.resolve(project) : undefined }), 5000);
@@ -763,6 +765,29 @@ async function main(argv: string[]): Promise<number> {
       const stop = (r.json as { stop: { id: string; label: string } }).stop;
       console.log(`Stopped ${stop.label}. Everything else keeps working.`);
       console.log(`Let it run again from your phone, or with: sudo urd resume --id ${stop.id}`);
+      return 0;
+    }
+
+    case "tree": {
+      const r = await request(endpointFrom(args), "GET", "/lineage", undefined, 5000);
+      if (r.status !== 200) throw new Error((r.json as { error?: string }).error ?? `Urd answered ${r.status}`);
+      const trees = (r.json as { trees: TreeView[] }).trees;
+      const withKids = trees.filter((t) => t.children.length);
+      if (!withKids.length) {
+        console.log(trees.length ? `${trees.length} session(s) in the last day, and none of them started another agent.` : "No agent sessions in the last day.");
+        return 0;
+      }
+      const line = (t: TreeView, pre: string, last: boolean, top: boolean): void => {
+        const when = new Date(t.firstSeen).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        console.log(`${top ? "" : pre + (last ? "└─ " : "├─ ")}${t.label}  session ${t.session.slice(0, 8)}, from ${when}${t.stopped ? "  (stopped)" : ""}`);
+        t.children.forEach((c, i) => line(c, top ? "" : pre + (last ? "   " : "│  "), i === t.children.length - 1, false));
+      };
+      for (const t of withKids) {
+        line(t, "", true, true);
+        console.log(`   Stop all of it: urd stop --family --agent ${t.agent} --session ${t.session}\n`);
+      }
+      const alone = trees.length - withKids.length;
+      if (alone) console.log(`And ${alone} session(s) that didn't start another agent.`);
       return 0;
     }
 
@@ -2122,4 +2147,13 @@ async function rotateKeysCommand(args: string[]): Promise<number> {
     console.log(`Pair again (a new key is made then): sudo urd pair${cfg ? ` --relay ${cfg.relay}` : ""}`);
   }
   return 0;
+}
+
+interface TreeView {
+  agent: string;
+  session: string;
+  label: string;
+  firstSeen: number;
+  stopped: boolean;
+  children: TreeView[];
 }

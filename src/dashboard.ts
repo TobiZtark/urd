@@ -20,7 +20,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const PAGE = path.resolve(here, "..", "..", "dashboard", "index.html");
 
 /** Daemon questions the page may ask. Nothing else is relayed. */
-const READ_ONLY = new Set(["/log", "/status", "/verify", "/entry", "/snapshots", "/health", "/pending", "/summary", "/sessions", "/page", "/watches", "/export", "/diff", "/trusts", "/shadow"]);
+const READ_ONLY = new Set(["/log", "/status", "/verify", "/entry", "/snapshots", "/health", "/pending", "/summary", "/sessions", "/page", "/watches", "/export", "/diff", "/trusts", "/shadow", "/lineage"]);
 
 export interface RunningDashboard {
   url: string;

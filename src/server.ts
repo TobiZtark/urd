@@ -13,6 +13,7 @@ import { PhoneLink, type PhoneAnswer, type PhoneCommand } from "./phoneLink.js";
 import { projectFacts } from "./publishCheck.js";
 import { agentLabel, explainCall, explainEntry, explainForPerson, projectOf, redactSecrets } from "./explain.js";
 import { noteStart } from "./daemon/crashes.js";
+import { Lineage, lineageKey, type LineageNode, type TreeNode } from "./daemon/lineage.js";
 import { backupDue, backupRecord, listBackups, restoredMark, type RestoredNote } from "./daemon/backups.js";
 import { AlertWatcher, digestFacts, readAdvisorConfig, touchesBait, writeDigest, type Alert, type Bait } from "./advisor.js";
 import { antigravityResponse, antigravityToCall, type AntigravityInput } from "./antigravity.js";
@@ -42,7 +43,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.24.0";
+export const VERSION = "0.25.0";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -77,6 +78,8 @@ export interface DaemonOptions {
   checkLimitMs?: number;
   /** Where to write one line per decision (default: decisions.jsonl in the data folder). */
   decisionLogFile?: string;
+  /** Who sent a hook call, in place of asking the operating system (tests). */
+  callerOf?: (req: http.IncomingMessage) => Promise<Caller | null>;
 }
 
 export interface RunningDaemon {
@@ -204,6 +207,39 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   const approvals = new Approvals(dataDir, (why) => log(why));
   const shadow = new Shadow(path.join(dataDir, "shadow.json"), (why) => log(why));
   const sessionTaint = new SessionTaint();
+  // Which agent started which, from the process table (see daemon/lineage.ts).
+  const lineage = new Lineage(path.join(dataDir, "lineage.json"));
+  const FANOUT = { count: 5, windowMs: 10 * 60_000 };
+  const fanoutTold = new Map<string, number>();
+  const sessionName = (n: LineageNode) => `${agentLabel(n.agent)} in ${projectOf(n.cwd)}`;
+  const noteLineage = (agent: string, call: HookInput, caller: Caller | null) => {
+    if (caller?.check === "other") return; // only the process table counts, never a stranger's word
+    const o = lineage.observe(agent, call.session_id, call.cwd, caller);
+    if (!o?.newParent) return;
+    const parent = o.newParent;
+    const e = ledger.appendEvent({
+      agent: "urd",
+      tool: "Lineage",
+      input: { agent: o.node.agent, session: o.node.session, cwd: o.node.cwd, parent: { agent: parent.agent, session: parent.session } },
+      tier: "low",
+      decision: "recorded",
+      summary: `${sessionName(parent)} started ${agentLabel(o.node.agent)} (session ${o.node.session.slice(0, 8)})`,
+    });
+    log(`#${e.seq} ${e.summary}`);
+    const kids = lineage.recentChildren(parent.key, FANOUT.windowMs);
+    if (kids.length >= FANOUT.count && Date.now() - (fanoutTold.get(parent.key) ?? 0) > 3_600_000) {
+      fanoutTold.set(parent.key, Date.now());
+      raise(
+        {
+          kind: "swarm",
+          agent: parent.agent,
+          project: projectOf(parent.cwd),
+          text: `${sessionName(parent)} has started ${kids.length} agents in the last 10 minutes. To stop it and every agent it started at once: Stop on your phone, then "This session and every agent it started", or on your computer: urd stop --family --agent ${parent.agent} --session ${parent.session}`,
+        },
+        { cwd: parent.cwd, session: parent.session },
+      );
+    }
+  };
   const watches = new Watches(dataDir, (why) => log(why));
   const grantList = () => approvals.grantList();
   // --- Advisor: alerts, decoys and the daily digest ---
@@ -653,32 +689,39 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
 
   // --- Partial stops: one session, one agent, or one project ---
   const inside = (cwd: string | null | undefined, root: string) => !!cwd && (cwd === root || cwd.startsWith(root.endsWith("/") ? root : root + "/"));
+  /** Does this stop cover a call from this agent, session and folder? */
+  const covers = (x: Stop, agent: string, session: string | null | undefined, cwd: string | null | undefined): boolean =>
+    (x.scope === "agent" && x.agent === agent) ||
+    (x.scope === "session" && x.agent === agent && !!session && x.session === session) ||
+    (x.scope === "project" && !!x.cwd && inside(cwd, x.cwd)) ||
+    // A session and every agent it started, including ones it starts after the stop.
+    (x.scope === "family" && !!x.agent && !!x.session && !!session && lineage.inFamily(lineageKey(x.agent, x.session), lineageKey(agent, session)));
   const stopFor = (agent: string, session: string | null | undefined, cwd: string | null | undefined): Stop | undefined =>
-    state.stops.find(
-      (x) =>
-        (x.scope === "agent" && x.agent === agent) ||
-        (x.scope === "session" && x.agent === agent && !!session && x.session === session) ||
-        (x.scope === "project" && !!x.cwd && inside(cwd, x.cwd)),
-    );
+    state.stops.find((x) => covers(x, agent, session, cwd));
   const stoppedReason = (x: Stop) =>
     `Urd has stopped ${x.label}, so this was not run. Don't try another way. Tell the user; they can let it run again from their phone or with: sudo urd resume`;
   const addStop = (scope: Stop["scope"], t: { agent?: string; session?: string; cwd?: string }, by: string): Stop | { error: string } => {
     if (scope === "agent" && !t.agent) return { error: "which agent?" };
-    if (scope === "session" && (!t.agent || !t.session)) return { error: "which session?" };
+    if ((scope === "session" || scope === "family") && (!t.agent || !t.session)) return { error: "which session?" };
     if (scope === "project" && (!t.cwd || !path.isAbsolute(t.cwd))) return { error: "which project folder?" };
     const project = projectOf(t.cwd);
     const name = t.agent ? agentLabel(t.agent) : "";
-    const label = scope === "agent" ? `${name}, everywhere` : scope === "session" ? `${name} in ${project}, this session only` : `every agent in ${project}`;
+    const familyProject = scope === "family" ? projectOf(lineage.get(t.agent!, t.session)?.cwd ?? t.cwd) : project;
+    const label =
+      scope === "agent" ? `${name}, everywhere`
+      : scope === "session" ? `${name} in ${project}, this session only`
+      : scope === "family" ? `${name} in ${familyProject} and every agent it started`
+      : `every agent in ${project}`;
     const existing = state.stops.find((x) => x.scope === scope && x.agent === t.agent && x.session === t.session && x.cwd === t.cwd);
     if (existing) return existing;
-    const stop: Stop = { id: crypto.randomUUID().slice(0, 8), scope, agent: scope === "project" ? undefined : t.agent, session: scope === "session" ? t.session : undefined, cwd: scope === "agent" ? undefined : t.cwd, label, at: new Date().toISOString(), by };
+    const stop: Stop = { id: crypto.randomUUID().slice(0, 8), scope, agent: scope === "project" ? undefined : t.agent, session: scope === "session" || scope === "family" ? t.session : undefined, cwd: scope === "agent" ? undefined : t.cwd, label, at: new Date().toISOString(), by };
     setState({ stops: [...state.stops, stop] });
     // Requests from it that are still waiting on the phone: no.
     for (const w of waitingNow.values()) {
-      if ((scope === "agent" && w.agent === stop.agent) || (scope === "session" && w.agent === stop.agent && w.session === stop.session) || (scope === "project" && inside(w.cwd, stop.cwd!))) w.cancel.abort();
+      if (covers(stop, w.agent, w.session, w.cwd)) w.cancel.abort();
     }
     approvals.endGrants((g) => (scope === "agent" && g.agent === stop.agent) || (scope === "project" && inside(g.cwd, stop.cwd!)));
-    for (const tr of approvals.endTrusts((x) => (scope === "agent" && x.agent === stop.agent) || (scope === "session" && x.agent === stop.agent && x.session === stop.session) || (scope === "project" && inside(x.cwd, stop.cwd!)))) trustEnded(tr, `${label} was stopped`);
+    for (const tr of approvals.endTrusts((x) => covers(stop, x.agent, x.session, x.cwd))) trustEnded(tr, `${label} was stopped`);
     const e = ledger.appendEvent({ agent: who(by), tool: "Freeze", input: { stop }, tier: "low", decision: "recorded", summary: `Stopped ${label}, by ${by}` });
     log(`#${e.seq} ${e.summary}`);
     link.notifyStatus(state.frozen, statusExtra());
@@ -803,6 +846,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     if (typeof call.tool_name !== "string" || typeof call.tool_input !== "object" || call.tool_input === null) return null;
     const policy = policyNow();
 
+    // A family stop covers agents it started later: find out who started this one before deciding.
+    if (!state.frozen && state.stops.some((x) => x.scope === "family")) noteLineage(agent, call, await (opts.caller ?? null));
     const stopped = state.frozen ? null : stopFor(agent, call.session_id, call.cwd);
     if (state.frozen || stopped) {
       const reason = stopped ? stoppedReason(stopped) : FROZEN_REASON;
@@ -839,11 +884,30 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       verdict.summary = verdict.matches[verdict.matches.length - 1]!.reason;
     }
     // Risk that builds up across a session: a secret read earlier, and now something that could carry it out.
-    const taint = sessionTaint.get(agent, call);
+    // Who sent it was being worked out while the call was checked. Knowing it now also says which
+    // agent started this one, which the next step needs.
+    const caller = await (opts.caller ?? null);
+    noteLineage(agent, call, caller);
+    // Agents started by one another share what they know: a secret read by one counts for its whole family.
+    const ownTaint = sessionTaint.get(agent, call);
+    let familyFrom: LineageNode | null = null;
+    let taint = ownTaint;
+    if (!taint && call.session_id) {
+      for (const n of lineage.family(lineageKey(agent, call.session_id))) {
+        if (n.agent === agent && n.session === call.session_id) continue;
+        const t = sessionTaint.get(n.agent, { tool_name: "", tool_input: {}, session_id: n.session } as HookInput);
+        if (t && (!taint || t.at > taint.at)) {
+          taint = t;
+          familyFrom = n;
+        }
+      }
+    }
     const out = taint ? sendsOut(call) : null;
     if (taint && out) {
       const tier = atLeast(policy.detectorTiers["after-secret-outbound"] ?? "high", "high");
-      const reason = `Earlier in this session the agent read ${taint.what} (#${taint.seq}), and this ${out}. Check nothing secret goes with it`;
+      const reason = familyFrom
+        ? `Earlier, ${sessionName(familyFrom)}, an agent in the same family as this one (one started the other), read ${taint.what} (#${taint.seq}), and this ${out}. Check nothing secret goes with it`
+        : `Earlier in this session the agent read ${taint.what} (#${taint.seq}), and this ${out}. Check nothing secret goes with it`;
       verdict.matches.push({ ruleId: "after-secret-outbound", tier, reason });
       if (tierRank(tier) > tierRank(verdict.tier)) {
         verdict.tier = tier;
@@ -852,8 +916,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       }
     }
     // Record first. If the record can't be written, the call is not allowed.
-    // Who sent it was being worked out while the call was checked.
-    call.urd_caller = await (opts.caller ?? null);
+    call.urd_caller = caller;
     if (call.urd_caller?.check === "other") {
       const c = call.urd_caller;
       log(`a program that isn't one of Urd's hooks sent a ${agent} call: pid ${c.pid} (${c.program ?? "?"})`);
@@ -1294,7 +1357,11 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       const url = new URL(req.url ?? "/", "http://localhost");
       // For hook calls over the socket, start finding out who sent it while the call is read and checked.
       const callerP: Promise<Caller | null> =
-        opts.socket && req.method === "POST" && url.pathname.startsWith("/hook/") ? whoIsCalling(req.socket).catch(() => null) : Promise.resolve(null);
+        req.method === "POST" && url.pathname.startsWith("/hook/")
+          ? opts.callerOf ? opts.callerOf(req).catch(() => null)
+          : opts.socket ? whoIsCalling(req.socket).catch(() => null)
+          : Promise.resolve(null)
+          : Promise.resolve(null);
 
       if (req.method === "GET") {
         switch (url.pathname) {
@@ -1431,6 +1498,20 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           }
           case "/public-key":
             return send(res, 200, { keyId: ledger.keyId(), pem: ledger.publicKeyPem() });
+          case "/lineage": {
+            // Which agent started which, in the last day.
+            const view = (t: TreeNode): Record<string, unknown> => ({
+              agent: t.agent,
+              session: t.session,
+              cwd: t.cwd,
+              label: sessionName(t),
+              firstSeen: t.firstSeen,
+              lastSeen: t.lastSeen,
+              stopped: !!stopFor(t.agent, t.session, t.cwd),
+              children: t.children.map(view),
+            });
+            return send(res, 200, { trees: lineage.trees(24 * 3_600_000).map(view) });
+          }
           case "/status": {
             await link.refresh();
             return send(res, 200, {
@@ -1773,7 +1854,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       // Stopping part of the agents, denying what's waiting, and removing a standing approval only ever make things safer.
       if (req.method === "POST" && url.pathname === "/stop") {
         const b = JSON.parse((await readBody(req)) || "{}") as { scope?: string; agent?: string; session?: string; cwd?: string };
-        if (!["session", "agent", "project"].includes(b.scope ?? "")) return send(res, 400, { error: "scope must be session, agent or project" });
+        if (!["session", "agent", "project", "family"].includes(b.scope ?? "")) return send(res, 400, { error: "scope must be session, family, agent or project" });
         const r = addStop(b.scope as Stop["scope"], b, "the dashboard or command line");
         return "error" in r ? send(res, 400, r) : send(res, 200, { stop: r });
       }
@@ -1920,6 +2001,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           new Promise<void>((r) => {
             closed = true;
             checks.close();
+            lineage.close();
             if (indexTimer) clearInterval(indexTimer);
             if (fleetTimer) clearInterval(fleetTimer);
             if (recordTimer) clearInterval(recordTimer);

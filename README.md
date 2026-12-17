@@ -57,6 +57,8 @@ urd log / urd search    Look through the record (urd search deleted 7d, agent:cu
 urd undo ENTRY          Put files back as they were before an action
 urd diff ENTRY          See what a file change changed
 urd shadow              What shadow mode let through, and the policy changes it suggests
+urd tree                Which agent started which
+urd stop --family ...   Stop a session and every agent it started
 urd freeze              Stop every agent now (sudo urd resume to let them run again)
 urd away                Send approvals to your phone
 sudo urd pair --relay URL    Pair your phone

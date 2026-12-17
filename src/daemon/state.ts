@@ -10,7 +10,7 @@ export const MODES: readonly Mode[] = ["auto", "here", "away"];
 /** A stop that covers part of the agents: one session, one agent everywhere, or every agent in one project. */
 export interface Stop {
   id: string;
-  scope: "session" | "agent" | "project";
+  scope: "session" | "agent" | "project" | "family";
   agent?: string;
   session?: string;
   cwd?: string;
@@ -42,7 +42,7 @@ export function readState(dir: string): DaemonState {
       frozen: s.frozen === true,
       frozenAt: typeof s.frozenAt === "string" ? s.frozenAt : null,
       frozenBy: typeof s.frozenBy === "string" ? s.frozenBy : null,
-      stops: Array.isArray(s.stops) ? s.stops.filter((x) => x && typeof x.id === "string" && ["session", "agent", "project"].includes(x.scope)) : [],
+      stops: Array.isArray(s.stops) ? s.stops.filter((x) => x && typeof x.id === "string" && ["session", "agent", "project", "family"].includes(x.scope)) : [],
     };
   } catch {
     return base;

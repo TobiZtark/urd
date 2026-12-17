@@ -99,6 +99,7 @@ urd run codex
 ## When something goes wrong
 
 - **Undo an agent's change:** `urd log` to find the entry, then `urd undo <entry>`. Or use **Roll back this session** in the dashboard.
+- **Stop one agent and everything it started:** `urd tree` shows which agent started which; `urd stop --family --agent NAME --session ID` stops that session and its whole family, including agents it starts later.
 - **Stop everything now:** `urd freeze`, or **Stop all agents** on your phone. Letting agents run again needs your phone or `sudo urd resume`.
 - **Check the record hasn't been tampered with:** `urd verify`.
 - **The record is damaged:** `sudo urd restore-record` lists Urd's daily checked copies, and `sudo urd restore-record latest` brings the newest back.

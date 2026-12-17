@@ -2,6 +2,14 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.25: agents that start agents
+
+- **Which agent started which.** Every hook call is traced to its agent process, and a new session whose agent runs under another session's agent is recorded as its child. Only the operating system's process table counts, never an agent's word. `urd tree` shows the families of the last day; the record notes each "started by"; the dashboard shows it under each session.
+- **Stop a whole family.** `urd stop --family --agent NAME --session ID`, or **This session and every agent it started** on your phone or the dashboard, stops a session and everything under it, including agents it starts after the stop.
+- **Secrets across agents.** A secret read by one agent now counts for its whole family: if another agent in it then sends something out, Urd asks, as it already did within one session. A parent reading `.env` and handing the work to a child no longer splits the trail.
+- **Fan-out alert.** One agent starting 5 others in 10 minutes raises one alert (at most once an hour), with how to stop them all.
+- No guessing: an editor app running several chats in one process can't say which chat started a child, so no parent is recorded; nor from a process last seen more than 12 hours ago.
+
 ## 0.24: nothing hangs on one thing
 
 The rest of the single-points-of-failure review.
