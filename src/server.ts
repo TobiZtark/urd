@@ -12,6 +12,7 @@ import { takeSnapshot, type SnapshotRecord, type SnapshotRequest } from "./snaps
 import { PhoneLink, type PhoneAnswer, type PhoneCommand } from "./phoneLink.js";
 import { projectFacts } from "./publishCheck.js";
 import { agentLabel, explainCall, explainEntry, explainForPerson, projectOf, redactSecrets } from "./explain.js";
+import { noteStart } from "./daemon/crashes.js";
 import { AlertWatcher, digestFacts, readAdvisorConfig, touchesBait, writeDigest, type Alert, type Bait } from "./advisor.js";
 import { antigravityResponse, antigravityToCall, type AntigravityInput } from "./antigravity.js";
 import { CURSOR_PERMISSION_EVENTS, cursorResponse, cursorToCall, type CursorInput } from "./cursor.js";
@@ -40,7 +41,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.23.1";
+export const VERSION = "0.23.2";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -252,11 +253,16 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   // Alerts found while starting go out once the phone link exists.
   const startupAlerts: Alert[] = [];
   if (baitsDamaged) startupAlerts.push({ kind: "bait", text: `Urd's list of decoy credentials couldn't be read (${baitsDamaged}), so decoys aren't being watched. Plant them again with: urd bait add`, agent: "", project: "" });
-  try {
-    const last = fs.statSync(runningFile).mtime;
-    startupAlerts.push({ kind: "unclean-stop", text: `Urd stopped without shutting down properly, at about ${last.toLocaleString()}. That happens after a crash, a power cut, or when something forces it to stop. Check urd log for anything you don't expect around then.`, agent: "", project: "" });
-  } catch {
-    // no mark: the last stop was clean, or this is the first start
+  {
+    let last: Date | null = null;
+    try {
+      last = fs.statSync(runningFile).mtime;
+    } catch {
+      // no mark: the last stop was clean, or this is the first start
+    }
+    const started = noteStart(dataDir, { unclean: last !== null, lastRunAt: last });
+    if (started.unclean) log(`last run ended without a clean stop${started.reason ? ` (${started.reason})` : ""}; ${started.recentStarts} start(s) in 15 minutes`);
+    if (started.text) startupAlerts.push({ kind: started.looping ? "crash-loop" : "unclean-stop", text: started.text, agent: "", project: "" });
   }
   const markRunning = () => {
     try {

@@ -29,7 +29,7 @@ Agents run as you. Everything that loosens protection (letting stopped agents ru
 - **A taken-over relay answering for you.** The relay serves the phone app, so whoever controls the relay could change that app. Two things stop it. Agents can't change the relay: deploys, SSH sessions and machine changes to Urd's relay app on Fly.io are blocked, and reading a hosting login (Fly, Google Cloud, Azure, Vercel, Netlify, Cloudflare and more) asks first. And phones paired since 0.23 sign every Approve, and every command that loosens Urd, with a key held by the phone's fingerprint or face reader. Urd checks that signature on your computer, so a changed app can't approve without your fingerprint on that exact request. That key is part of the 6-digit code you compare when pairing. Phones paired earlier keep working without it; `urd doctor` says which, and pairing again turns it on.
 - **Replays:** every message from the phone carries a one-time code and a time; codes already used are kept on disk, so a restart doesn't let an old message be sent again.
 - **Changes behind your back:** the record is hash-chained and signed; its latest fingerprint is copied to the relay, so a cut-short record is caught.
-- **Outages:** if the daemon is down or hung, every hook blocks; if the relay is down while you're away, requests are denied, not waved through.
+- **Outages:** if the daemon is down or hung, every hook blocks; if the relay is down while you're away, requests are denied, not waved through. If Urd crashes, your phone is told why when it starts again; if it doesn't come back within 3 minutes, the relay tells your phone it crashed; if it keeps crashing, you get one alert an hour, not one per restart.
 
 ## What Urd can't protect against
 

@@ -78,6 +78,8 @@ cat > /etc/systemd/system/urd.service <<EOF
 [Unit]
 Description=Urd agent control layer
 After=network.target
+# Keep trying after repeated crashes (hooks block while Urd is down); your phone hears if it keeps crashing.
+StartLimitIntervalSec=0
 
 [Service]
 User=urd
@@ -91,7 +93,7 @@ StateDirectoryMode=0700
 RuntimeDirectory=urd
 RuntimeDirectoryMode=0755
 Restart=always
-RestartSec=1
+RestartSec=3
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=read-only

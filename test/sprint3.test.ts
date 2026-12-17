@@ -570,6 +570,11 @@ test("the relay tells the phone when Urd stops and doesn't come back, and shows 
     await call("GET", "/v1/device/inbox", dev.deviceToken);
     await new Promise((r) => setTimeout(r, 700));
     assert.equal(row().stopped_told, 0);
+    // A crash is remembered as one, and checking in again clears it.
+    await call("POST", "/v1/device/goodbye", dev.deviceToken, { reason: "crash" });
+    assert.equal((db.prepare("SELECT stopped_reason FROM devices WHERE id = ?").get(dev.deviceId) as Record<string, any>).stopped_reason, "crash");
+    await call("GET", "/v1/device/inbox", dev.deviceToken);
+    assert.equal((db.prepare("SELECT stopped_reason FROM devices WHERE id = ?").get(dev.deviceId) as Record<string, any>).stopped_reason, null);
     db.close();
   } finally {
     await relay.close();

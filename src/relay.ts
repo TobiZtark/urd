@@ -106,7 +106,7 @@ export function startRelay(opts: RelayOptions): Promise<RunningRelay> {
   if (!(db.prepare("PRAGMA table_info(phones)").all() as Array<{ name: string }>).some((c) => c.name === "fp")) db.exec("ALTER TABLE phones ADD COLUMN fp TEXT");
 
   // Newer columns, added to relays created before them.
-  for (const col of ["last_seen INTEGER", "stopped_at INTEGER", "stopped_told INTEGER NOT NULL DEFAULT 0"]) {
+  for (const col of ["last_seen INTEGER", "stopped_at INTEGER", "stopped_told INTEGER NOT NULL DEFAULT 0", "stopped_reason TEXT"]) {
     try {
       db.exec(`ALTER TABLE devices ADD COLUMN ${col}`);
     } catch {
@@ -165,7 +165,7 @@ export function startRelay(opts: RelayOptions): Promise<RunningRelay> {
       | undefined;
     if (!row) throw new HttpError(401, "unknown device");
     // Any call from the computer means Urd is running there.
-    db.prepare("UPDATE devices SET last_seen = ?, stopped_at = NULL, stopped_told = 0 WHERE id = ?").run(Date.now(), row.id);
+    db.prepare("UPDATE devices SET last_seen = ?, stopped_at = NULL, stopped_told = 0, stopped_reason = NULL WHERE id = ?").run(Date.now(), row.id);
     if (row.stopped_told) {
       for (const ph of phonesOf(row.id)) void push(ph, "Urd is running again", "Your computer is checking in with Urd again.");
     }
@@ -339,7 +339,9 @@ export function startRelay(opts: RelayOptions): Promise<RunningRelay> {
     // two), its phones are told: Urd being switched off is something you should hear about.
     if (m === "POST" && p === "/v1/device/goodbye") {
       const dev = authDevice(req);
-      db.prepare("UPDATE devices SET stopped_at = ?, stopped_told = 0 WHERE id = ?").run(Date.now(), dev.id);
+      const body = await readBody(req).catch(() => ({}) as Record<string, unknown>);
+      const reason = body.reason === "crash" ? "crash" : null;
+      db.prepare("UPDATE devices SET stopped_at = ?, stopped_told = 0, stopped_reason = ? WHERE id = ?").run(Date.now(), reason, dev.id);
       return [200, { ok: true }];
     }
 
@@ -440,11 +442,12 @@ export function startRelay(opts: RelayOptions): Promise<RunningRelay> {
   // Tell phones when Urd stopped on their computer and hasn't come back.
   const stoppedAfter = opts.stoppedAfterMs ?? 180_000;
   const stoppedTimer = setInterval(() => {
-    const due = db.prepare("SELECT id, stopped_at FROM devices WHERE stopped_at IS NOT NULL AND stopped_told = 0 AND stopped_at < ?").all(Date.now() - stoppedAfter) as Array<{ id: string; stopped_at: number }>;
+    const due = db.prepare("SELECT id, stopped_at, stopped_reason FROM devices WHERE stopped_at IS NOT NULL AND stopped_told = 0 AND stopped_at < ?").all(Date.now() - stoppedAfter) as Array<{ id: string; stopped_at: number; stopped_reason: string | null }>;
     for (const d of due) {
       db.prepare("UPDATE devices SET stopped_told = 1 WHERE id = ?").run(d.id);
       for (const ph of phonesOf(d.id)) {
-        void push(ph, "Urd stopped on your computer", "It was switched off and hasn't come back. If you didn't shut down or stop it yourself, check your computer.");
+        if (d.stopped_reason === "crash") void push(ph, "Urd crashed on your computer", "It hasn't come back, so your agents are blocked. On your computer, run urd doctor and urd log.");
+        else void push(ph, "Urd stopped on your computer", "It was switched off and hasn't come back. If you didn't shut down or stop it yourself, check your computer.");
       }
       log(`device ${d.id} stopped and didn't come back; phones told`);
     }

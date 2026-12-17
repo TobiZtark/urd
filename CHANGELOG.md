@@ -2,6 +2,13 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.23.2: hearing about crashes
+
+- **If Urd crashes, you hear why.** The error that stopped it is saved, and your phone gets it when Urd starts again ("Urd crashed ... The error: ..."), instead of a general "stopped without shutting down properly".
+- **If it doesn't come back,** Urd tells the relay as it goes down, and after 3 minutes your phone gets "Urd crashed on your computer" (your agents are blocked meanwhile). Needs the relay update (`fly deploy`).
+- **If it keeps crashing,** 3 starts in 15 minutes after unclean stops, you get one "Urd keeps crashing" alert an hour with the last error, not one per restart.
+- On Linux, systemd keeps restarting Urd after repeated crashes (it used to give up after 5 in 10 seconds, leaving every hook blocked with no alert), 3 seconds apart.
+
 ## 0.23.1: new logo
 
 The new Urd mark and wordmark everywhere: README, website, phone app and its icons (including the Android notification badge), dashboard, the Mac notifier's icon.

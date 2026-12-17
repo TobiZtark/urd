@@ -15,6 +15,7 @@ import { agentsAsRoot, findUnconnected, listProcesses, runHint } from "./agents.
 import { antigravityHookStatus, antigravityHooksPath, installAntigravityHooks, uninstallAntigravityHooks } from "./antigravity.js";
 import { runMain, shellMain, writeShims } from "./urdShell.js";
 import { lockFiles, lockStatus, secretsIn, unlockFiles } from "./lock.js";
+import { crashGoodbye, recordCrash } from "./daemon/crashes.js";
 import { controlTokenPath, snapshotSummary, startDaemon, VERSION } from "./server.js";
 import { APPROVAL_WAIT_MAX, APPROVAL_WAIT_MIN, loadE2EKey, readRelayConfig, relayConfigPath, e2eKeyPath, relayFetch, writeRelayConfig } from "./phoneLink.js";
 import { verificationCode } from "./urd-crypto.js";
@@ -172,6 +173,22 @@ async function main(argv: string[]): Promise<number> {
       // Installed daemons keep their own log, rotated at 5 MB, with the decision log beside it.
       const logFile = flag(args, "--log-file");
       const out = logFile ? new RotatingFile(logFile) : null;
+      // A crash: note why, tell the relay (so your phone hears if Urd doesn't come back), then exit.
+      // Hooks block while Urd is down; the service manager starts it again.
+      let crashing = false;
+      process.on("uncaughtException", (err) => {
+        if (crashing) process.exit(1);
+        crashing = true;
+        const line = `Urd crashed: ${(err as Error)?.stack ?? String(err)}`;
+        try {
+          if (out) out.write(`${new Date().toISOString()} ${line}`);
+          else console.error(line);
+        } catch {
+          // exiting anyway
+        }
+        recordCrash(urdHome(), err);
+        void crashGoodbye(urdHome()).finally(() => process.exit(1));
+      });
       const d = await startDaemon({
         host: "127.0.0.1",
         port: port(args),
