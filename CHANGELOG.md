@@ -2,6 +2,10 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.23.1: new logo
+
+The new Urd mark and wordmark everywhere: README, website, phone app and its icons (including the Android notification badge), dashboard, the Mac notifier's icon.
+
 ## 0.23: the relay can't answer for you
 
 From a security review of the relay and the phone link.

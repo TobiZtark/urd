@@ -5,6 +5,7 @@
 - `urd-icon.svg` / `urd-icon-dark.svg`: app icons (rounded square). PNGs at 1024 and 512.
 - `favicon.ico`, `urd.icns` (the Mac notifier app's icon).
 
-The mark is an undo loop: an action and the way back from it. Colours: blue `#1e5cf7`, navy `#0a1a3c`;
-on dark backgrounds the mark uses gradients (wave `#35c9f9` to `#1b6cec`, loop `#2f97f3` to `#3a4fd2`) and the wordmark is white.
-The mark and the wordmark are drawn as strokes, redrawn from the original design.
+The mark is one unbroken stroke with a short bar above it.
+Light backgrounds: a blue gradient (`#1c4fe8` to `#2b8ff6`) and a near-black wordmark (`#0b1220`).
+Dark backgrounds: a cyan-to-blue gradient (`#36c8f7`, `#22d6ff`, `#1f5fff`; the bar `#19f0ff` to `#2078ff`) with a soft glow, and a white wordmark.
+Everything is drawn as round-ended strokes; `badge-96.png` in the phone app is the mark in white for Android notifications.
