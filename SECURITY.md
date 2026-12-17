@@ -15,8 +15,8 @@ Please report security problems privately, not in a public issue: email **tobist
 | The policy | root (`/usr/local/etc/urd/policy.yaml`) | No. |
 | Claude Code's and Cursor's hook settings | root (managed settings) | No. |
 | Antigravity's hook settings | you (`~/.gemini/config/hooks.json`) | Blocked by policy for every agent Urd checks; Antigravity's own sandbox also keeps its agent out of that folder. |
-| The relay | your own server | Only sees encrypted messages and fingerprints. |
-| Your phone | you | Holds the key that approves; pairing needs root and a matching code. |
+| The relay | your own server | Only sees encrypted messages and fingerprints. Changing it from an agent (Fly.io deploys, SSH, machine changes, its API) is blocked as tampering, and hosting logins like `~/.fly` are secrets. |
+| Your phone | you | Holds the key that approves; pairing needs root and a matching code. Phones paired since 0.23 sign every Approve with a fingerprint key, checked on the computer. |
 
 Agents run as you. Everything that loosens protection (letting stopped agents run, keeping approvals off your phone, pairing a phone, replacing a decoy, unlocking files) needs either root on the computer or your phone.
 
@@ -26,6 +26,8 @@ Agents run as you. Everything that loosens protection (letting stopped agents ru
 - **Indirect routes** to the same actions: variables, `eval`, subshells, wrappers like `env` and `xargs`, inline Python and Node, scripts the command runs (read just before they run), npm scripts, recursive searches over a folder holding secrets, git history, brace expansion like `{rm,-rf,~}`. Every one we know of is tested on every change and published with its results in the [bypass benchmark](docs/benchmark.md).
 - **Switching Urd off from the agent's side:** the hooks, the policy, the daemon and the record belong to other users; commands that try to stop or edit them are blocked.
 - **Getting root:** `sudo`, `su` and `doas` always ask you, one action at a time, and a password handed to sudo by a program is blocked. Your policy can't rate these lower.
+- **A taken-over relay answering for you.** The relay serves the phone app, so whoever controls the relay could change that app. Two things stop it. Agents can't change the relay: deploys, SSH sessions and machine changes to Urd's relay app on Fly.io are blocked, and reading a hosting login (Fly, Google Cloud, Azure, Vercel, Netlify, Cloudflare and more) asks first. And phones paired since 0.23 sign every Approve, and every command that loosens Urd, with a key held by the phone's fingerprint or face reader. Urd checks that signature on your computer, so a changed app can't approve without your fingerprint on that exact request. That key is part of the 6-digit code you compare when pairing. Phones paired earlier keep working without it; `urd doctor` says which, and pairing again turns it on.
+- **Replays:** every message from the phone carries a one-time code and a time; codes already used are kept on disk, so a restart doesn't let an old message be sent again.
 - **Changes behind your back:** the record is hash-chained and signed; its latest fingerprint is copied to the relay, so a cut-short record is caught.
 - **Outages:** if the daemon is down or hung, every hook blocks; if the relay is down while you're away, requests are denied, not waved through.
 
@@ -49,7 +51,9 @@ So never run agents with `sudo`, and don't give your user passwordless sudo.
 
 **Shadow mode, while it's on.** It lets everyday risky actions through without asking (`rm -rf` inside a project, `git clean`, `find -delete`, writing outside the project), so an agent misled during those hours can delete files you didn't want deleted. They're recorded and snapshotted, so `urd undo` brings them back. It never quietens what's critical, what can't be approved for good (secrets, sending data out, publishing, root, agent settings, cloud keys) or what can't be undone from your computer (force pushes, pushes to protected branches, dropping tables, wiping databases, cloud deletes). Starting it needs root, it ends on its own, and stopping agents ends it.
 
-**Your phone.** Anyone holding your unlocked phone can approve. Turn on the fingerprint check in the phone app, and remove a lost phone with `sudo urd unpair --all`.
+**Your phone.** On a phone paired since 0.23, Approve needs your fingerprint or face. On one paired earlier, anyone holding it unlocked can approve unless you turned on the fingerprint check in the app. Remove a lost phone with `sudo urd unpair --all`.
+
+**A changed phone app that fools you.** If someone took over your relay, the phone app they serve could show you one request while asking your fingerprint for another waiting request. It can't approve without your fingerprint, but it could mislead you into giving it. Keeping the relay out of agents' reach is the first defence; turn on two-factor sign-in for your Fly.io account too.
 
 **The relay's metadata.** It can't read messages, but it knows when your computer asks for approval and when your phone answers.
 

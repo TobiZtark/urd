@@ -5,6 +5,7 @@ import path from "node:path";
 import { Ledger, type LedgerEntry } from "./ledger.js";
 import { CheckPool } from "./checkPool.js";
 import { atLeast, builtInTiers, loadPolicy, notSecret, PolicyError, type Policy } from "./policy.js";
+import { relayAppOf } from "./detectors.js";
 import { matchesAny, policyPath, resolveFrom, urdHome, userHome } from "./paths.js";
 import { collectSessionFacts, reviewSession, type SessionFacts } from "./session.js";
 import { takeSnapshot, type SnapshotRecord, type SnapshotRequest } from "./snapshot.js";
@@ -39,7 +40,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.22.1";
+export const VERSION = "0.23.0";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -118,7 +119,20 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   // Joined to a company: its signed policy is added to yours as minimums.
   const fleetCfg = readFleet(dataDir);
   const company = fleetCfg ? new CompanyPolicyStore(dataDir, fleetCfg.org, () => policyKeyFor(dataDir, fleetCfg), log) : null;
-  const policyNow = () => (company ? company.mergeInto(policies.get(), builtInTiers()) : policies.get());
+  // The policy in force, with the Fly.io app running Urd's relay (changing it from an agent is
+  // tampering). The same object comes back until something changes, so the check workers reuse it.
+  let derived: { base: Policy; app: string | null; p: Policy } | null = null;
+  const policyNow = (): Policy => {
+    const base = company ? company.mergeInto(policies.get(), builtInTiers()) : policies.get();
+    let app: string | null = null;
+    try {
+      app = relayAppOf(link.relayUrl());
+    } catch {
+      app = null; // not set up yet
+    }
+    if (!derived || derived.base !== base || derived.app !== app) derived = { base, app, p: { ...base, urdRelayApp: app } };
+    return derived.p;
+  };
   /** What a file change changes, for the phone and the dashboard. Secrets files are never shown. */
   const diffOf = (call: { tool_name: string; tool_input: Record<string, unknown>; cwd?: string | null; urd_before?: string | null }): (FileDiff & { summary: string }) | null => {
     const p = policyNow();
@@ -1390,7 +1404,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
               relayHealth: link.relayUrl() ? link.relayHealth() : null,
               approvalWaitSeconds: Math.round(link.approvalWaitMs() / 1000),
               phonePush: link.paired() ? await link.phonePush() : null,
-              phones: link.phones().map((p) => ({ id: p.id, name: p.name, paired: p.paired })),
+              phones: link.phones().map((p) => ({ id: p.id, name: p.name, paired: p.paired, signed: !!p.fp })),
               grants: grantList(),
               trusts: approvals.trustList(),
               shadow: statusExtra().shadow,

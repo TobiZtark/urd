@@ -51,6 +51,8 @@ paths:
     - "~/.netrc"
     - "~/.npmrc"
     - "~/.config/gh/hosts.yml"
+    # Hosting and cloud logins (Fly, Google Cloud, Azure, Vercel, Netlify, Cloudflare and more)
+    # are always secret too, even if they aren't listed here.
     - "**/*.pem"
     - "**/*.key"
     - "**/id_rsa*"

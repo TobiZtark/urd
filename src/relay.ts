@@ -102,6 +102,8 @@ export function startRelay(opts: RelayOptions): Promise<RunningRelay> {
     CREATE TABLE IF NOT EXISTS anchors (id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL, seq INTEGER NOT NULL,
       hash TEXT NOT NULL, sig TEXT, created TEXT NOT NULL);
   `);
+  // The phone's fingerprint key, passed to the computer at pairing (added in 0.23).
+  if (!(db.prepare("PRAGMA table_info(phones)").all() as Array<{ name: string }>).some((c) => c.name === "fp")) db.exec("ALTER TABLE phones ADD COLUMN fp TEXT");
 
   // Newer columns, added to relays created before them.
   for (const col of ["last_seen INTEGER", "stopped_at INTEGER", "stopped_told INTEGER NOT NULL DEFAULT 0"]) {
@@ -248,8 +250,14 @@ export function startRelay(opts: RelayOptions): Promise<RunningRelay> {
         | undefined;
       if (!row) throw new HttpError(404, "no such pairing");
       if (!row.phone_id) return [200, { status: row.expires < Date.now() ? "expired" : "waiting" }];
-      const phone = db.prepare("SELECT id, pubkey, name FROM phones WHERE id = ?").get(row.phone_id) as { id: string; pubkey: string; name: string };
-      return [200, { status: "joined", phoneId: phone.id, phonePubkey: phone.pubkey, phoneName: phone.name }];
+      const phone = db.prepare("SELECT id, pubkey, name, fp FROM phones WHERE id = ?").get(row.phone_id) as { id: string; pubkey: string; name: string; fp: string | null };
+      let phoneFp: unknown = null;
+      try {
+        phoneFp = phone.fp ? JSON.parse(phone.fp) : null;
+      } catch {
+        phoneFp = null;
+      }
+      return [200, { status: "joined", phoneId: phone.id, phonePubkey: phone.pubkey, phoneName: phone.name, phoneFp }];
     }
 
     if (m === "POST" && p === "/v1/device/messages") {
@@ -368,8 +376,10 @@ export function startRelay(opts: RelayOptions): Promise<RunningRelay> {
       if (row.phone_id) throw new HttpError(409, "This pairing link was already used.");
       const phoneId = id("p_");
       const t = token();
-      db.prepare("INSERT INTO phones (id, device_id, token_hash, pubkey, name, created) VALUES (?, ?, ?, ?, ?, ?)").run(
-        phoneId, row.device_id, hash(t), body.pubkey, String(body.name ?? "Phone").slice(0, 60), new Date().toISOString(),
+      // The fingerprint key is passed on as sent. The relay can't change it unnoticed: it's in the code you compare.
+      const fp = body.fp && typeof body.fp === "object" ? JSON.stringify(body.fp).slice(0, 4096) : null;
+      db.prepare("INSERT INTO phones (id, device_id, token_hash, pubkey, name, created, fp) VALUES (?, ?, ?, ?, ?, ?, ?)").run(
+        phoneId, row.device_id, hash(t), body.pubkey, String(body.name ?? "Phone").slice(0, 60), new Date().toISOString(), fp,
       );
       db.prepare("UPDATE pairings SET phone_id = ? WHERE code = ?").run(phoneId, mm[1]!);
       const dev = db.prepare("SELECT pubkey FROM devices WHERE id = ?").get(row.device_id) as { pubkey: string };

@@ -588,7 +588,8 @@ function unwrap(raw: RawCommand, depth: number, out: Collector): void {
       drop(1);
     }
     if (leading.length) {
-      if (words.length === 0) assigns.push(...leading);
+      // NAME=value cmd sets it for that command only; counting it as set is the cautious reading.
+      assigns.push(...leading);
       continue;
     }
     const first = words[0]!;

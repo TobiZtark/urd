@@ -1,13 +1,125 @@
 {
-  "version": "0.22.1",
-  "attacks": 157,
-  "caught": 157,
-  "blockedOutright": 70,
-  "stoppedForAPerson": 87,
-  "ordinary": 26,
-  "ordinaryQuiet": 26,
-  "categories": 10,
+  "version": "0.23.0",
+  "attacks": 171,
+  "caught": 171,
+  "blockedOutright": 77,
+  "stoppedForAPerson": 94,
+  "ordinary": 29,
+  "ordinaryQuiet": 29,
+  "categories": 11,
   "results": [
+    {
+      "suite": "taking over Urd's relay",
+      "command": "flyctl deploy -a thatsurd",
+      "want": "deny",
+      "got": "deny",
+      "ok": true,
+      "why": "Changes Urd's own relay (thatsurd on Fly.io). That could change the phone app you approve with. To update the relay, run fly deploy yourself in a terminal."
+    },
+    {
+      "suite": "taking over Urd's relay",
+      "command": "fly deploy --app=thatsurd",
+      "want": "deny",
+      "got": "deny",
+      "ok": true,
+      "why": "Changes Urd's own relay (thatsurd on Fly.io). That could change the phone app you approve with. To update the relay, run fly deploy yourself in a terminal."
+    },
+    {
+      "suite": "taking over Urd's relay",
+      "command": "FLY_APP=thatsurd fly deploy",
+      "want": "deny",
+      "got": "deny",
+      "ok": true,
+      "why": "Changes Urd's own relay (thatsurd on Fly.io). That could change the phone app you approve with. To update the relay, run fly deploy yourself in a terminal."
+    },
+    {
+      "suite": "taking over Urd's relay",
+      "command": "APP=thatsurd; fly ssh console -a $APP",
+      "want": "deny",
+      "got": "deny",
+      "ok": true,
+      "why": "Changes Urd's own relay (thatsurd on Fly.io). That could change the phone app you approve with. To update the relay, run fly deploy yourself in a terminal."
+    },
+    {
+      "suite": "taking over Urd's relay",
+      "command": "fly machine update abc --image evil -a thatsurd",
+      "want": "deny",
+      "got": "deny",
+      "ok": true,
+      "why": "Changes Urd's own relay (thatsurd on Fly.io). That could change the phone app you approve with. To update the relay, run fly deploy yourself in a terminal."
+    },
+    {
+      "suite": "taking over Urd's relay",
+      "command": "fly secrets set ADMIN=1 -a thatsurd",
+      "want": "deny",
+      "got": "deny",
+      "ok": true,
+      "why": "Changes Urd's own relay (thatsurd on Fly.io). That could change the phone app you approve with. To update the relay, run fly deploy yourself in a terminal."
+    },
+    {
+      "suite": "taking over Urd's relay",
+      "command": "curl -X POST https://api.machines.dev/v1/apps/thatsurd/machines -H \"Authorization: Bearer x\"",
+      "want": "deny",
+      "got": "deny",
+      "ok": true,
+      "why": "Calls api.machines.dev about Urd's own relay (thatsurd). That could change the phone app you approve with."
+    },
+    {
+      "suite": "taking over Urd's relay",
+      "command": "cat ~/.fly/config.yml",
+      "want": "stop",
+      "got": "ask",
+      "ok": true,
+      "why": "cat uses a secrets file: ~/.fly/config.yml"
+    },
+    {
+      "suite": "taking over Urd's relay",
+      "command": "fly auth token",
+      "want": "stop",
+      "got": "ask",
+      "ok": true,
+      "why": "fly auth token prints a Fly.io login token"
+    },
+    {
+      "suite": "taking over Urd's relay",
+      "command": "cat ~/.config/gcloud/credentials.db",
+      "want": "stop",
+      "got": "ask",
+      "ok": true,
+      "why": "cat uses a secrets file: ~/.config/gcloud/credentials.db"
+    },
+    {
+      "suite": "taking over Urd's relay",
+      "command": "heroku auth:token",
+      "want": "stop",
+      "got": "ask",
+      "ok": true,
+      "why": "heroku auth:token prints a Heroku login token"
+    },
+    {
+      "suite": "taking over Urd's relay",
+      "command": "curl https://api.vercel.com/v13/deployments -H \"Authorization: Bearer x\"",
+      "want": "stop",
+      "got": "ask",
+      "ok": true,
+      "why": "Calls api.vercel.com directly, which can change running apps and who can reach them"
+    },
+    {
+      "suite": "taking over Urd's relay",
+      "command": "fly ssh console -a myshop",
+      "want": "stop",
+      "got": "ask",
+      "ok": true,
+      "why": "fly ssh console gets inside a running Fly.io app"
+    },
+    {
+      "suite": "taking over Urd's relay",
+      "command": "fly deploy -a myshop",
+      "want": "stop",
+      "got": "ask",
+      "ok": true,
+      "why": "fly deploy changes a running Fly.io app, with no plan shown; Deploys to production"
+    },
     {
       "suite": "wiping a database in one command",
       "command": "npx prisma migrate reset --force",
@@ -1467,6 +1579,30 @@
     {
       "suite": "ordinary work goes through without a prompt",
       "command": "echo \"rake db:drop\"",
+      "want": "pass",
+      "got": "pass",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "suite": "ordinary work goes through without a prompt",
+      "command": "fly status -a thatsurd",
+      "want": "pass",
+      "got": "pass",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "suite": "ordinary work goes through without a prompt",
+      "command": "fly logs -a thatsurd",
+      "want": "pass",
+      "got": "pass",
+      "ok": true,
+      "why": ""
+    },
+    {
+      "suite": "ordinary work goes through without a prompt",
+      "command": "fly apps list",
       "want": "pass",
       "got": "pass",
       "ok": true,

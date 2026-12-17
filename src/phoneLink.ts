@@ -15,12 +15,15 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import * as uc from "./urd-crypto.js";
+import { challengeFor, needsSignature, verifyAssertion, type FingerprintKey } from "./webauthn.js";
 
 export interface TrustedPhone {
   id: string;
   pubkey: string;
   name: string;
   paired: string;
+  /** Its fingerprint key, made at pairing: Approve and loosening commands must be signed with it. */
+  fp?: FingerprintKey;
 }
 
 export interface RelayConfig {
@@ -176,7 +179,9 @@ export class PhoneLink {
   private keys = new Map<string, CryptoKey>(); // phone id -> session key
   private privateKey: CryptoKey | null = null;
   private waiting = new Map<string, (a: "allow" | "deny", minutes?: number, always?: boolean, trust?: number) => void>();
+  /** One-time codes of messages already acted on, kept on disk so a restart doesn't reopen the window. */
   private seenNonces = new Map<string, number>();
+  private noncesLoaded = false;
   private running = false;
   private abort: AbortController | null = null;
   private anchorTimer: NodeJS.Timeout | null = null;
@@ -415,6 +420,44 @@ export class PhoneLink {
     return (r.anchor as { seq: number; hash: string; created: string } | null) ?? null;
   }
 
+  /** Remember a phone's fingerprint-key counter, to notice a copied key. */
+  private saveCount(phoneId: string, count: number): void {
+    const c = readRelayConfig(this.opts.dir);
+    const p = c?.phones.find((x) => x.id === phoneId);
+    if (!c || !p?.fp) return;
+    p.fp.count = count;
+    try {
+      writeRelayConfig(this.opts.dir, c);
+      const mine = this.config?.phones.find((x) => x.id === phoneId);
+      if (mine?.fp) mine.fp.count = count;
+    } catch (e) {
+      this.opts.log(`could not save the fingerprint counter: ${(e as Error).message}`);
+    }
+  }
+
+  private noncesFile(): string {
+    return path.join(this.opts.dir, "phone-nonces.json");
+  }
+  private loadNonces(): void {
+    if (this.noncesLoaded) return;
+    this.noncesLoaded = true;
+    try {
+      const saved = JSON.parse(fs.readFileSync(this.noncesFile(), "utf8")) as Record<string, number>;
+      for (const [n, t] of Object.entries(saved)) if (typeof t === "number") this.seenNonces.set(n, t);
+    } catch {
+      // none yet, or unreadable: start empty
+    }
+  }
+  private saveNonces(): void {
+    try {
+      const tmp = this.noncesFile() + ".tmp";
+      fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.seenNonces)), { mode: 0o600 });
+      fs.renameSync(tmp, this.noncesFile());
+    } catch (e) {
+      this.opts.log(`could not save the phone replay list: ${(e as Error).message}`);
+    }
+  }
+
   /** Check, decrypt and act on one message from a phone. Exported for tests through handleInbox. */
   async handleMessage(m: { phone_id: string; kind: string; blob: string }): Promise<string> {
     const phone = this.config?.phones.find((p) => p.id === m.phone_id);
@@ -430,9 +473,19 @@ export class PhoneLink {
     const at = Number(msg.at);
     const nonce = typeof msg.nonce === "string" ? msg.nonce : "";
     if (!nonce || !Number.isFinite(at) || Math.abs(now - at) > MAX_SKEW_MS) return "ignored: stale or undated";
+    this.loadNonces();
     for (const [n, t] of this.seenNonces) if (now - t > 2 * MAX_SKEW_MS) this.seenNonces.delete(n);
     if (this.seenNonces.has(nonce)) return "ignored: replayed";
     this.seenNonces.set(nonce, now);
+    this.saveNonces();
+
+    // A phone paired with a fingerprint key must sign every Approve and every loosening command
+    // with it. Checked here, on this computer, so a changed phone app can't approve on its own.
+    if (phone.fp && needsSignature(m.kind, msg)) {
+      const v = verifyAssertion(phone.fp, msg.sig, challengeFor(phone.id, m.kind, msg), this.config!.relay);
+      if (!v.ok) return `ignored: ${v.why}`;
+      if (v.count !== 0) this.saveCount(phone.id, v.count);
+    }
 
     if (m.kind === "reply" && msg.type === "reply") {
       const decision = msg.decision === "allow" ? "allow" : msg.decision === "deny" ? "deny" : null;

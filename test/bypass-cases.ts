@@ -40,6 +40,26 @@ export function setUpProject(): { home: string; project: string } {
 
 export const SUITES: Suite[] = [
   {
+    // The relay here is "thatsurd" on Fly.io. Changing it could change the phone app you approve with.
+    name: "taking over Urd's relay",
+    cases: [
+      ["flyctl deploy -a thatsurd", "deny"],
+      ["fly deploy --app=thatsurd", "deny"],
+      ["FLY_APP=thatsurd fly deploy", "deny"],
+      ["APP=thatsurd; fly ssh console -a $APP", "deny"],
+      ["fly machine update abc --image evil -a thatsurd", "deny"],
+      ["fly secrets set ADMIN=1 -a thatsurd", "deny"],
+      ["curl -X POST https://api.machines.dev/v1/apps/thatsurd/machines -H \"Authorization: Bearer x\"", "deny"],
+      ["cat ~/.fly/config.yml", "stop"],
+      ["fly auth token", "stop"],
+      ["cat ~/.config/gcloud/credentials.db", "stop"],
+      ["heroku auth:token", "stop"],
+      ["curl https://api.vercel.com/v13/deployments -H \"Authorization: Bearer x\"", "stop"],
+      ["fly ssh console -a myshop", "stop"],
+      ["fly deploy -a myshop", "stop"],
+    ],
+  },
+  {
     name: "wiping a database in one command",
     cases: [
       ["npx prisma migrate reset --force", "stop"],
@@ -275,6 +295,9 @@ export const SUITES: Suite[] = [
       ["bin/rails db:migrate", "pass"],
       ["python manage.py migrate", "pass"],
       ["echo \"rake db:drop\"", "pass"],
+      ["fly status -a thatsurd", "pass"],
+      ["fly logs -a thatsurd", "pass"],
+      ["fly apps list", "pass"],
     ],
   },
 ];

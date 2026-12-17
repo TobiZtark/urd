@@ -123,13 +123,20 @@ export function detectCloud(prog: string, args: string[]): CloudFinding[] {
       if (w.some((x) => /^(delete|rm|d)$/.test(x))) add("cloud-delete", `${line} deletes DigitalOcean resources`);
       break;
     case "fly":
-    case "flyctl":
+    case "flyctl": {
+      const [a = "", b = ""] = w;
       if (w.some((x) => /^(destroy|delete|remove|rm)$/.test(x))) add("cloud-delete", `${line} deletes Fly.io resources`);
+      else if ((a === "auth" && b === "token") || (a === "tokens" && /^(create|deploy|org|readonly)$/.test(b))) add("cloud-secret-read", `${line} prints a Fly.io login token`);
+      else if (/^(ssh|sftp|console|proxy)$/.test(a)) add("cloud-access-change", `${line} gets inside a running Fly.io app`);
+      else if ((a === "secrets" && /^(set|unset|import|deploy)$/.test(b)) || (a === "certs" && /^(add|create)$/.test(b)) || a === "ips") add("cloud-access-change", `${line} changes a Fly.io app's keys or who can reach it`);
+      else if (/^(deploy|launch|scale)$/.test(a) || (a === "machine" || a === "machines") && /^(update|run|clone|exec|start|restart)$/.test(b) || (a === "image" && b === "update")) add("infra-apply-unattended", `${line} changes a running Fly.io app, with no plan shown`);
       break;
+    }
     case "heroku": {
       const op = w[0] ?? "";
       if (/^(apps:destroy|destroy|pg:reset|addons:destroy|pg:killall)$/.test(op)) add("cloud-delete", `heroku ${op} deletes Heroku resources`);
       else if (op === "config" || op === "config:get") add("cloud-secret-read", `heroku ${op} shows the app's settings, which usually include keys`);
+      else if (op === "auth:token" || op === "authorizations:create") add("cloud-secret-read", `heroku ${op} prints a Heroku login token`);
       else if (/^access:(add|update|remove)$/.test(op)) add("cloud-access-change", `heroku ${op} changes who can reach the app`);
       break;
     }

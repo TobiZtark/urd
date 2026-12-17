@@ -96,14 +96,17 @@ async function pair(code) {
   error("");
   $("btn-pair").disabled = true;
   try {
+    // First, while the tap still counts: a key held by this phone's fingerprint or face reader.
+    // Every Approve will be signed with it, and your computer checks the signature.
+    const fp = await makeSigningKey();
     const kp = await uc.generateKeyPair(false);
     const myPub = await uc.exportPublic(kp.publicKey);
     const name = /iPhone|iPad/.test(navigator.userAgent) ? "iPhone" : /Android/.test(navigator.userAgent) ? "Android phone" : "Phone";
-    const r = await api(`/v1/pair/${code}`, { method: "POST", body: JSON.stringify({ pubkey: myPub, name }) });
+    const r = await api(`/v1/pair/${code}`, { method: "POST", body: JSON.stringify({ pubkey: myPub, name, ...(fp ? { fp } : {}) }) });
     await set("privateKey", kp.privateKey);
-    state = { phoneId: r.phoneId, phoneToken: r.phoneToken, deviceId: r.deviceId, devicePubkey: r.devicePubkey, myPub, confirmed: false, lastId: 0 };
+    state = { phoneId: r.phoneId, phoneToken: r.phoneToken, deviceId: r.deviceId, devicePubkey: r.devicePubkey, myPub, confirmed: false, lastId: 0, signKey: fp ? fp.id : null };
     await set("state", state);
-    $("verify-code").textContent = await uc.verificationCode(myPub, r.devicePubkey);
+    $("verify-code").textContent = await uc.verificationCode(myPub, r.devicePubkey, fp ? fp.key : "");
     history.replaceState(null, "", "/");
     show("verify");
   } catch (e) {
@@ -509,8 +512,34 @@ function closeSheet() {
 }
 
 // --- Actions ---
+// Approve, and anything that loosens Urd, is signed with this phone's fingerprint key (when it
+// has one). Your computer checks the signature, so nothing can approve without your fingerprint.
+const SIGNED_COMMANDS = new Set(["resume", "unstop", "trust-site", "mute", "watch-remove"]);
+function signedText(kind, msg) {
+  const f = (k) => (msg[k] === undefined || msg[k] === null ? "" : String(msg[k]));
+  return ["urd-sign-v1", state.phoneId, kind, f("nonce"), f("type"), f("id"), f("decision"), f("trust"), f("minutes"), msg.always === true ? "1" : "", f("grantId"), f("host")].join("|");
+}
 async function reply(kind, obj) {
-  const blob = await uc.seal(key, kind, { ...obj, nonce: crypto.randomUUID(), at: Date.now() });
+  const msg = { ...obj, nonce: crypto.randomUUID(), at: Date.now() };
+  const needs = kind === "reply" ? msg.decision === "allow" : kind === "command" && SIGNED_COMMANDS.has(msg.type);
+  if (needs && state.signKey) {
+    let a;
+    try {
+      a = await navigator.credentials.get({
+        publicKey: {
+          challenge: new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(signedText(kind, msg)))),
+          allowCredentials: [{ type: "public-key", id: uc.unb64u(state.signKey) }],
+          userVerification: "required",
+          rpId: location.hostname,
+          timeout: 60000,
+        },
+      });
+    } catch {
+      throw new Error("Your fingerprint or face wasn't confirmed, so nothing was approved.");
+    }
+    msg.sig = { a: b64(a.response.authenticatorData), c: b64(a.response.clientDataJSON), s: b64(a.response.signature) };
+  }
+  const blob = await uc.seal(key, kind, msg);
   await api("/v1/phone/replies", { method: "POST", body: JSON.stringify({ kind, blob }) });
 }
 
@@ -594,6 +623,13 @@ function b64(buf) {
 }
 async function setupFingerprint() {
   const box = $("set-fp");
+  if (state.signKey) {
+    // Made at pairing, and part of the code you compared: it can't be turned off from here.
+    box.checked = true;
+    box.disabled = true;
+    $("fp-note").textContent = "On since pairing: every Approve is signed with your fingerprint or face, and your computer checks the signature. Approve buttons on notifications are hidden.";
+    return;
+  }
   box.checked = !!state.fpCred;
   const supported = !!window.PublicKeyCredential && (await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable?.().catch(() => false));
   if (!supported) {
@@ -631,7 +667,33 @@ async function setupFingerprint() {
     }
   };
 }
+/** Make the fingerprint key used to sign approvals. Null where the browser can't. */
+async function makeSigningKey() {
+  if (!window.PublicKeyCredential || !navigator.credentials?.create) return null;
+  try {
+    const cred = await navigator.credentials.create({
+      publicKey: {
+        challenge: crypto.getRandomValues(new Uint8Array(32)),
+        rp: { name: "Urd", id: location.hostname },
+        user: { id: crypto.getRandomValues(new Uint8Array(16)), name: "urd-approvals", displayName: "Urd approvals" },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+        authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required", residentKey: "discouraged" },
+        attestation: "none",
+        timeout: 60000,
+      },
+    });
+    const spki = cred.response.getPublicKey?.();
+    const alg = cred.response.getPublicKeyAlgorithm?.();
+    if (!spki || (alg !== -7 && alg !== -257)) return null;
+    return { id: b64(cred.rawId), key: b64(spki), alg };
+  } catch {
+    return null;
+  }
+}
+
 async function confirmIdentity() {
+  // A phone with a signing key proves it on every Approve, in reply(): no second prompt.
+  if (state.signKey) return true;
   if (!state.fpCred) return true;
   try {
     await navigator.credentials.get({

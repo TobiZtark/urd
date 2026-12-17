@@ -18,6 +18,7 @@ import { lockFiles, lockStatus, secretsIn, unlockFiles } from "./lock.js";
 import { controlTokenPath, snapshotSummary, startDaemon, VERSION } from "./server.js";
 import { APPROVAL_WAIT_MAX, APPROVAL_WAIT_MIN, loadE2EKey, readRelayConfig, relayConfigPath, e2eKeyPath, relayFetch, writeRelayConfig } from "./phoneLink.js";
 import { verificationCode } from "./urd-crypto.js";
+import { parseFingerprintKey } from "./webauthn.js";
 import { projectFacts } from "./publishCheck.js";
 import { agentLabel } from "./explain.js";
 import { CHECK_TIME_LIMIT_MS } from "./limits.js";
@@ -775,7 +776,7 @@ async function main(argv: string[]): Promise<number> {
       if (sh) console.log(`Shadow mode: on until ${new Date(sh.until).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}, ${sh.quiet} action${sh.quiet === 1 ? "" : "s"} let through so far (urd shadow)`);
       console.log(`Mode: ${st.mode}${st.mode === "auto" ? ` (away after ${st.idleMinutes} min without a prompt)` : ""}; approvals now go to ${st.away && st.phones.length ? "your phone" : "the terminal"}`);
       if (st.phones.length === 0) console.log("Phone: none paired (sudo urd pair --relay URL)");
-      for (const p of st.phones) console.log(`Phone: ${p.name}, paired ${p.paired}, via ${st.relay}`);
+      for (const p of st.phones) console.log(`Phone: ${p.name}, paired ${p.paired}, via ${st.relay}${(p as { signed?: boolean }).signed ? ", answers fingerprint-signed" : ""}`);
       return 0;
     }
 
@@ -1262,6 +1263,11 @@ async function doctor(args: string[]): Promise<number> {
     }
     if (st.frozen) warn("All agents are stopped (frozen). Resume with: sudo urd resume");
     if (st.phones?.length) ok(`${st.phones.length} phone(s) paired through ${st.relay}; Urd waits ${st.approvalWaitSeconds ?? 120}s for an answer`);
+    for (const p of (st.phones ?? []) as Array<{ name: string; signed?: boolean }>) {
+      if (p.signed) ok(`${p.name}: every Approve is signed with its fingerprint key, and checked here`);
+      else warn(`${p.name}: its answers aren't fingerprint-signed, so a changed relay could answer for it. Pair it again (sudo urd pair) to turn that on`);
+    }
+    if ((st.phones ?? []).length === 1) warn("Only one phone is paired. If you lose it, you can still use sudo urd resume, but pairing a second device keeps approvals working");
     for (const p of st.phonePush ?? []) {
       if (p.push) ok(`${p.name} can get notifications (test with: urd notify --test)`);
       else bad(`${p.name} can't get notifications, so approvals won't make it buzz. Open the Urd page on it and tap "Turn on notifications"`);
@@ -1404,7 +1410,7 @@ async function pairCommand(args: string[]): Promise<number> {
   console.log(`  ${url}\n`);
   console.log("Waiting for your phone (the code works for 10 minutes)...");
 
-  type Joined = { phoneId: string; phonePubkey: string; phoneName: string };
+  type Joined = { phoneId: string; phonePubkey: string; phoneName: string; phoneFp?: unknown };
   const waitForPhone = async (): Promise<Joined | null> => {
     const deadline = Date.now() + 10 * 60_000 + 5000;
     while (Date.now() < deadline) {
@@ -1421,7 +1427,8 @@ async function pairCommand(args: string[]): Promise<number> {
     return 1;
   }
 
-  const code = await verificationCode(key.pub, joined.phonePubkey);
+  const fp = parseFingerprintKey(joined.phoneFp);
+  const code = await verificationCode(key.pub, joined.phonePubkey, fp?.key ?? "");
   console.log(`\nA phone joined ("${joined.phoneName}"). Your phone should show this code:\n\n      ${code}\n`);
   const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
   const answer = (await rl.question("Does your phone show the same code? [y/N] ")).trim().toLowerCase();
@@ -1433,11 +1440,14 @@ async function pairCommand(args: string[]): Promise<number> {
   const fresh = readRelayConfig(dir) ?? cfg;
   fresh.phones = [
     ...fresh.phones.filter((x) => x.id !== joined.phoneId),
-    { id: joined.phoneId, pubkey: joined.phonePubkey, name: joined.phoneName || "Phone", paired: new Date().toISOString() },
+    { id: joined.phoneId, pubkey: joined.phonePubkey, name: joined.phoneName || "Phone", paired: new Date().toISOString(), ...(fp ? { fp } : {}) },
   ];
   writeRelayConfig(dir, fresh);
   handOver(dir, [relayConfigPath(dir)]);
   console.log(`Paired. On your phone, tap "They match", then turn on notifications.`);
+  console.log(fp
+    ? "Every Approve from this phone needs your fingerprint or face, and Urd checks the signature here."
+    : "This phone's browser couldn't make a fingerprint key, so its answers aren't fingerprint-signed.");
   console.log("Approvals go to your phone when you're away (see: urd status).");
   return 0;
 }

@@ -32,6 +32,8 @@ export interface Policy {
   secretPaths: string[];
   notSecretPaths: string[];
   protectedBranches: string[];
+  /** Set by the daemon: the Fly.io app running Urd's relay. Changing it from an agent is tampering. */
+  urdRelayApp?: string | null;
   detectorTiers: Record<string, Tier>;
   rules: CustomRule[];
   /** A company policy merged in: its secrets can't be unlocked by this machine's "not secret" list. */
@@ -65,6 +67,34 @@ function asRegExp(v: unknown, where: string, anchored: boolean): RegExp | undefi
     throw new PolicyError(`${where} is not a valid regular expression: ${(e as Error).message}`);
   }
 }
+
+/**
+ * Where hosting and cloud tools keep their login: always secret, whatever the policy file says
+ * (it can still list one under notSecrets). With one of these, an agent could redeploy Urd's own
+ * relay and change the phone app it serves, so reading them asks, and anything sent out
+ * afterwards asks too.
+ */
+export const HOSTING_LOGINS = [
+  "~/.fly/**",
+  "~/.config/gcloud/**",
+  "~/.azure/**",
+  "~/.config/heroku/**",
+  "~/.local/share/com.vercel.cli/**",
+  "~/Library/Application Support/com.vercel.cli/**",
+  "~/.netlify/**",
+  "~/.config/netlify/**",
+  "~/Library/Preferences/netlify/**",
+  "~/.wrangler/**",
+  "~/.config/.wrangler/**",
+  "~/Library/Preferences/.wrangler/**",
+  "~/.railway/**",
+  "~/.config/doctl/**",
+  "~/Library/Application Support/doctl/**",
+  "~/.pulumi/credentials.json",
+  "~/.terraform.d/credentials.tfrc.json",
+  "~/.supabase/access-token",
+  "~/.config/configstore/firebase-tools.json",
+];
 
 export function parsePolicy(text: string, source = "policy"): Policy {
   let doc: unknown;
@@ -132,7 +162,7 @@ export function parsePolicy(text: string, source = "policy"): Policy {
   const policy: Policy = {
     snapshots,
     protectedPaths: asStringList(paths.protected, `${source}: paths.protected`),
-    secretPaths: asStringList(paths.secrets, `${source}: paths.secrets`),
+    secretPaths: [...new Set([...asStringList(paths.secrets, `${source}: paths.secrets`), ...HOSTING_LOGINS])],
     notSecretPaths: asStringList(paths.notSecrets, `${source}: paths.notSecrets`),
     protectedBranches: asStringList(branches.protected, `${source}: branches.protected`),
     detectorTiers,
@@ -200,6 +230,7 @@ export function evaluate(call: ToolCall, policy: Policy, cwdOverride?: string): 
     protectedPaths: policy.protectedPaths,
     secretPaths: policy.secretPaths,
     protectedBranches: policy.protectedBranches,
+    urdRelayApp: policy.urdRelayApp ?? null,
     scripts: call.urd_scripts ?? undefined,
     files: call.urd_files ?? undefined,
     nearbySecrets: call.urd_nearby_secrets ?? undefined,

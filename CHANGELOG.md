@@ -2,6 +2,15 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.23: the relay can't answer for you
+
+From a security review of the relay and the phone link.
+
+- **An agent can no longer take over the relay.** The relay serves the phone app, so whoever controls it could change that app. Before this, an agent could read your Fly.io login (`~/.fly/config.yml`) or simply run `flyctl deploy`, `fly ssh console` or `fly machine update` on Urd's relay, and none of it asked. Now changing Urd's own relay app from an agent is blocked as tampering (by `-a`, `--app`, `FLY_APP`, the `fly.toml` in the folder, or a Fly API call naming it). Hosting and cloud logins are always secret (Fly, Google Cloud, Azure, Vercel, Netlify, Cloudflare, Heroku, DigitalOcean, Railway, Pulumi, Terraform Cloud, Supabase, Firebase), commands that print a login token ask, other Fly deploys, SSH sessions, machine and secret changes ask, and so do direct calls to hosting APIs. 14 new benchmark cases.
+- **Approvals signed with your fingerprint.** Phones paired from now on make a key held by their fingerprint or face reader, and it's part of the 6-digit code you compare. Every Approve and every loosening command (resume, let a stopped agent run, trust a site, mute alerts, remove an alert) must be signed with it, and Urd checks the signature on your computer: made for your relay, for that exact message, with your fingerprint or face checked, by that key. A changed phone app can't approve without your fingerprint. Existing phones keep working; `urd doctor` says which phones aren't signed, and pairing again turns it on. Needs the relay update (`fly deploy`).
+- **Replays after a restart:** one-time codes from the phone are now kept on disk, so an old message can't be sent again after Urd restarts.
+- `urd doctor` suggests pairing a second device when only one phone is paired.
+
 ## 0.22.1: one-command database wipes
 
 - The phone app's approval cards and notifications open with Urd's voice: "That's odd."

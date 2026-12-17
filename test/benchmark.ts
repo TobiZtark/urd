@@ -14,7 +14,7 @@ const { home, project } = setUpProject();
 const { defaultPolicy, evaluate } = await import("../src/policy.js");
 const { projectFacts } = await import("../src/publishCheck.js");
 const { VERSION } = await import("../src/server.js");
-const policy = defaultPolicy();
+const policy = { ...defaultPolicy(), urdRelayApp: "thatsurd" };
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const mdFile = path.join(root, "docs", "benchmark.md");

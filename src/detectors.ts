@@ -26,6 +26,8 @@ export interface DetectorContext {
   protectedPaths: string[];
   secretPaths: string[];
   protectedBranches: string[];
+  /** The Fly.io app that runs Urd's relay, if a phone is paired through one. */
+  urdRelayApp?: string | null;
   /** The project's package.json scripts, so `npm run x` can be checked by what x runs. */
   scripts?: Record<string, string>;
   /** For a write to package.json: the scripts the file has now (null: couldn't be read). */
@@ -142,10 +144,70 @@ const FILE_READ_TOOLS = new Set(["Read", "Grep", "Glob", "LS"]);
 // Entry points
 // ---------------------------------------------------------------------------
 
+// ---- Urd's own relay. The daemon puts its Fly.io app name in the policy (urdRelayApp), so
+// changing that app from an agent is tampering with Urd: a changed relay could serve a changed
+// phone app.
+
+/** The Fly.io app behind a relay address, or null. */
+export function relayAppOf(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host.endsWith(".fly.dev") ? host.slice(0, -".fly.dev".length) : null;
+  } catch {
+    return null;
+  }
+}
+
+const CLOUD_API = /\b(api\.machines\.dev|api\.fly\.io|api\.vercel\.com|api\.netlify\.com|api\.heroku\.com|api\.cloudflare\.com|api\.digitalocean\.com|management\.azure\.com|api\.render\.com|backboard\.railway\.app)\b/i;
+
+function cmdCwd(ctx: DetectorContext): string {
+  return ctx.cwd;
+}
+
+/** The Fly.io app a fly command acts on: -a/--app, else the fly.toml in the folder it runs in. */
+function flyApp(args: string[], cwd: string): string | null {
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i]!;
+    if (a === "-a" || a === "--app") return (args[i + 1] ?? "").toLowerCase();
+    if (a.startsWith("--app=")) return a.slice(6).toLowerCase();
+  }
+  let config = "fly.toml";
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "-c" || args[i] === "--config") config = args[i + 1] ?? config;
+    else if (args[i]!.startsWith("--config=")) config = args[i]!.slice(9);
+  }
+  try {
+    const text = fs.readFileSync(path.resolve(cwd, config), "utf8").slice(0, 20_000);
+    const m = /^\s*app\s*=\s*["']([^"']+)["']/m.exec(text);
+    return m ? m[1]!.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** fly commands that only look. */
+function flyReadOnly(args: string[]): boolean {
+  const w: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    if (/^(-a|--app|-c|--config|-r|--region)$/.test(args[i]!)) { i++; continue; }
+    if (!args[i]!.startsWith("-")) w.push(args[i]!);
+  }
+  const [a = "", b = ""] = w;
+  return /^(status|logs|version|help|doctor|platform|docs)$/.test(a) || (a === "apps" && b === "list") || (a === "secrets" && b === "list") || (a === "machine" && /^(list|status)$/.test(b)) || (a === "auth" && b === "whoami");
+}
+
 export function detectShell(command: string, ctx: DetectorContext): Finding[] {
   const analysis = analyzeShell(command);
   const findings: Finding[] = [];
   const add = (detector: string, detail: string, file?: string) => findings.push({ detector, detail, path: file });
+
+  // Hosting APIs, called directly: with a login token they can change running apps, Urd's relay included.
+  const api = CLOUD_API.exec(command);
+  if (api) {
+    if (ctx.urdRelayApp && new RegExp(`\\b${ctx.urdRelayApp.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(command)) add("tamper-urd", `Calls ${api[0]} about Urd's own relay (${ctx.urdRelayApp}). That could change the phone app you approve with.`);
+    else add("cloud-access-change", `Calls ${api[0]} directly, which can change running apps and who can reach them`);
+  }
 
   if (analysis.tooDeep) add("unanalyzable", "Commands are nested too deeply to check");
   if (analysis.malformed) add("unanalyzable", "The command has unclosed quotes or brackets");
@@ -637,6 +699,11 @@ function detectCommand(cmd: SimpleCommand, ctx: DetectorContext, add: (d: string
   }
 
   if (CLOUD_PROGRAMS.has(prog)) for (const f of detectCloud(prog, args)) add(f.detector, f.detail);
+  if (prog === "fly" || prog === "flyctl") {
+    const app = flyApp(args, cmdCwd(ctx));
+    const named = ctx.urdRelayApp && (app === ctx.urdRelayApp || new RegExp(`(^|[^a-z0-9-])${ctx.urdRelayApp.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}([^a-z0-9-]|$)`, "i").test([...args, ...(cmd.assigns ?? []).map((x) => `${x.name}=${x.values.join(" ")}`), ...[...vars].map(([k, v]) => `${k}=${v.values.join(" ")}`)].join(" ")));
+    if (named && !flyReadOnly(args)) add("tamper-urd", `Changes Urd's own relay (${ctx.urdRelayApp} on Fly.io). That could change the phone app you approve with. To update the relay, run fly deploy yourself in a terminal.`);
+  }
 
   switch (prog) {
     case "rm":

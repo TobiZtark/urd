@@ -734,3 +734,13 @@ test("the phone can end a trusted session and shadow mode", async () => {
   for (let i = 0; i < 60 && ((await request(ep, "GET", "/status")).json as any).shadow; i++) await new Promise((r) => setTimeout(r, 50));
   assert.equal(((await request(ep, "GET", "/status")).json as any).shadow, null);
 });
+
+test("the relay passes the phone's fingerprint key to the computer at pairing", async () => {
+  const p = await relayFetch(RELAY, String(reg.deviceToken), "POST", "/v1/device/pairings", {});
+  const kp = await uc.generateKeyPair(false);
+  const fp = { id: "cred", key: "MFkw", alg: -7 };
+  const joined = await phoneApi(null, "POST", `/v1/pair/${p.code}`, { pubkey: await uc.exportPublic(kp.publicKey), name: "With a reader", fp });
+  assert.equal(joined.status, 200);
+  const st = await relayFetch(RELAY, String(reg.deviceToken), "GET", `/v1/device/pairings/${p.code}`);
+  assert.deepEqual(st.phoneFp, fp);
+});

@@ -72,10 +72,12 @@ sudo urd resume             # let them run again (needs your password, so an age
 ```
 
 - **End-to-end encrypted.** Your computer and phone agree on a key (ECDH P-256, AES-GCM). The relay in between only ever forwards ciphertext; it can't read a request or forge an answer. The 6-digit code you compare when pairing catches a relay that tries to swap keys.
-- **Replays and forgeries are ignored.** Every answer carries a one-time nonce and a timestamp, and only answers to a request that is still waiting count. Messages from phones you didn't confirm, or that were altered on the way, are dropped and logged.
+- **Replays and forgeries are ignored.** Every answer carries a one-time nonce and a timestamp, and only answers to a request that is still waiting count. Nonces already used are kept on disk, so a restart doesn't reopen the window. Messages from phones you didn't confirm, or that were altered on the way, are dropped and logged.
 - **No answer means no.** If your phone doesn't answer within 2 minutes (change it with `sudo urd approval-wait <seconds>`), or the relay can't be reached, the call is denied and the agent is told why. Urd never approves on its own: an approval always comes from you.
 - **Stopping agents sticks.** A freeze survives restarts, denies anything still waiting, and blocks new prompts until you resume from your phone or with `sudo urd resume`.
 - **Only you can pair.** Pairing and resuming need root, and Urd blocks agents that try to run them.
+- **Approvals are signed with your fingerprint.** When you pair, the phone makes a key held by its fingerprint or face reader, and it's part of the 6-digit code you compare. Every Approve, and every command that loosens Urd (letting agents run again, muting alerts, trusting a site), is signed with it, and Urd checks the signature on your computer. So even a changed phone app can't approve without your fingerprint. Phones paired before 0.23 don't have the key: `urd doctor` says so, and `sudo urd pair` again turns it on.
+- **The relay is out of agents' reach.** Changing Urd's own relay on Fly.io from an agent (deploying, SSH, machine changes, its API) is blocked as tampering, and reading a hosting login like `~/.fly` asks first. Update the relay yourself, in a terminal.
 - **Your typed prompts are never recorded.** Urd only notes *that* you typed, to know you're at the computer.
 - **Truncation is caught.** The latest fingerprint of your record is copied to the relay, so `urd verify` notices if the newest entries were deleted.
 

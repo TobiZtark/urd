@@ -84,7 +84,7 @@ async function showWaiting() {
           requireInteraction: true,
           data: { id: a.id },
           // With the fingerprint check on, approving needs the app.
-          actions: s.state.fpCred ? [{ action: "deny", title: "Deny" }] : [{ action: "deny", title: "Deny" }, { action: "approve", title: "Approve" }],
+          actions: s.state.fpCred || s.state.signKey ? [{ action: "deny", title: "Deny" }] : [{ action: "deny", title: "Deny" }, { action: "approve", title: "Approve" }],
         });
         shown++;
       }

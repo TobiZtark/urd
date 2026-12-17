@@ -87,10 +87,13 @@ export async function open(key, kind, blob) {
   return JSON.parse(dec.decode(pt));
 }
 
-/** The 6-digit code both screens show during pairing. */
-export async function verificationCode(pubA, pubB) {
+/**
+ * The 6-digit code both screens show during pairing. It covers both keys and, when the phone
+ * made one, its fingerprint key, so the relay can't swap any of them unnoticed.
+ */
+export async function verificationCode(pubA, pubB, fingerprintKey = "") {
   const [x, y] = [pubA, pubB].sort();
-  const h = new Uint8Array(await subtle.digest("SHA-256", enc.encode(x + "." + y)));
+  const h = new Uint8Array(await subtle.digest("SHA-256", enc.encode(x + "." + y + (fingerprintKey ? "." + fingerprintKey : ""))));
   const n = ((h[0] << 24) >>> 0) + (h[1] << 16) + (h[2] << 8) + h[3];
   const code = String(n % 1000000).padStart(6, "0");
   return code.slice(0, 3) + " " + code.slice(3);

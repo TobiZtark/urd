@@ -8,7 +8,7 @@ const { project } = setUpProject();
 
 const { defaultPolicy, evaluate } = await import("../src/policy.js");
 const { projectFacts } = await import("../src/publishCheck.js");
-const policy = defaultPolicy();
+const policy = { ...defaultPolicy(), urdRelayApp: "thatsurd" };
 
 function check(command: string) {
   const call = { tool_name: "Bash", tool_input: { command }, cwd: project, ...projectFacts(command, project) };
