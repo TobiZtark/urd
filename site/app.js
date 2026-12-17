@@ -325,6 +325,76 @@
     pulse: (r) => (r < 0.55 ? [52, 201, 142] : [143, 176, 255]), dim: () => loom.open,
   });
 
+  // ---------------------------------------------------------------- Agents that start agents
+  // A family of agents grows; past 5 in 10 minutes Urd says so; one stop covers all of them,
+  // including one started after the stop. The names and steps are made up; the behaviour is Urd's.
+  const famTree = $("fam-tree");
+  if (famTree) {
+    const FAMILY = [
+      { id: "r", parent: null, name: "Claude Code in shop", acts: ["splitting the release into tasks", "waiting for its helpers"] },
+      { id: "a", parent: "r", name: "Codex", acts: ["npm run build", "npx tsc --noEmit"] },
+      { id: "b", parent: "r", name: "Claude Code", acts: ["npm test", "npm test -- bookings"] },
+      { id: "c", parent: "b", name: "Claude Code", acts: ["npx eslint --fix src", "git diff --stat"] },
+      { id: "d", parent: "r", name: "Codex", acts: ["git log --oneline -5", "npm run lint"] },
+      { id: "e", parent: "r", name: "Claude Code", acts: ["npx prisma generate", "npm run typecheck"] },
+      { id: "f", parent: "r", name: "Codex", acts: ["npm run docs", "git status"] },
+    ];
+    const LATE = { id: "g", parent: "d", name: "Claude Code", acts: ["git push origin release"] };
+    const els = new Map();
+    let timers = [];
+    let stopped = false;
+    const later = (ms, fn) => timers.push(setTimeout(fn, still() ? 0 : ms));
+    const add = (n) => {
+      const li = document.createElement("li"); li.className = "fam-node";
+      const row = document.createElement("div"); row.className = "fam-row";
+      const dot = document.createElement("span"); dot.className = "fam-dot";
+      const name = document.createElement("span"); name.className = "fam-name"; name.textContent = n.name;
+      const act = document.createElement("span"); act.className = "fam-act"; act.textContent = n.acts[0];
+      row.append(dot, name, act); li.append(row);
+      const parent = n.parent ? els.get(n.parent) : null;
+      if (parent) {
+        let ul = parent.li.querySelector(":scope > ul");
+        if (!ul) { ul = document.createElement("ul"); parent.li.append(ul); }
+        ul.append(li);
+      } else famTree.append(li);
+      const e = { li, act, n, i: 0 };
+      els.set(n.id, e);
+      return e;
+    };
+    const tick = setInterval(() => {
+      if (stopped || still()) return;
+      for (const e of els.values()) if (e.n.acts.length > 1 && Math.random() < 0.35) e.act.textContent = e.n.acts[++e.i % e.n.acts.length];
+    }, 1400);
+    const play = () => {
+      timers.forEach(clearTimeout); timers = []; stopped = false;
+      els.clear(); famTree.replaceChildren();
+      $("fam-alert").hidden = $("fam-after").hidden = $("fam-replay").hidden = true;
+      FAMILY.forEach((n, i) => later(i * 900, () => add(n)));
+      later(FAMILY.length * 900 + 500, () => { $("fam-alert").hidden = false; });
+    };
+    $("fam-stop").addEventListener("click", () => {
+      stopped = true;
+      $("fam-alert").hidden = true;
+      for (const e of els.values()) { e.li.classList.add("stopped"); e.act.textContent = "stopped"; }
+      const after = $("fam-after");
+      after.textContent = `Stopped: Claude Code in shop and the ${els.size - 1} agents under it. Your other agents carry on.`;
+      after.hidden = false;
+      later(1600, () => {
+        const e = add(LATE);
+        e.li.classList.add("stopped", "late");
+        e.act.textContent = `stopped at its first action: ${LATE.acts[0]}`;
+        after.textContent += " An agent started in this family after the stop was stopped at its first action.";
+        $("fam-replay").hidden = false;
+      });
+    });
+    $("fam-replay").addEventListener("click", play);
+    let famStarted = false;
+    const start = () => { if (!famStarted) { famStarted = true; play(); } };
+    if (window.IntersectionObserver) new IntersectionObserver((es) => { if (es[0].isIntersecting) start(); }, { threshold: 0.35 }).observe($("fam"));
+    else start();
+    void tick;
+  }
+
   // ---------------------------------------------------------------- Try to break it
   let bench = null;
   try { bench = JSON.parse($("bench-data").textContent); } catch {}

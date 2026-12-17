@@ -193,7 +193,34 @@
     </div>
     <div class="wrap threads-foot">
       <ol class="log" id="log" aria-label="Latest entries in the record"></ol>
-      <p>Every action is written to a signed record, each entry tied to the one before. Change an old entry, and everything after it stops checking out: <code>urd verify</code> catches it.</p>
+      <p>Every action is written to a signed record, each entry tied to the one before. Change an old entry, and everything after it stops checking out: <code>urd verify</code> catches it. Urd checks the whole record every day and keeps the last 7 good copies, so a damaged record can be brought back.</p>
+    </div>
+  </div>
+</section>
+
+<!-- ============ Families ============ -->
+<section class="band white" id="families">
+  <div class="wrap two">
+    <div>
+      <h2>Agents start agents. Urd follows the family.</h2>
+      <p class="lede">One agent hands work to five more, and each of those can start its own. Urd sees who started whom, so one stop covers all of them.</p>
+      <div class="points">
+        <p><strong>Who started whom.</strong> Read from your computer's list of running programs, never from what an agent says about itself. <code>urd tree</code> shows it.</p>
+        <p><strong>Stop the whole family.</strong> From your phone or with one command: an agent and every agent it started, including ones it starts afterwards. Other work carries on.</p>
+        <p><strong>Secrets follow the family.</strong> If one agent reads your passwords file and another in the family then sends something out, Urd asks you first.</p>
+        <p><strong>Approve a plan once.</strong> Away from your desk, your phone shows Claude Code's plan. Approve it, and let that session work on it for up to an hour. Passwords and keys, sending data out and a new plan still ask.</p>
+      </div>
+    </div>
+    <div class="fam" id="fam">
+      <div class="fam-head"><span class="fam-cmd">$ urd tree</span><span class="fam-note">Sped up</span></div>
+      <ul class="fam-tree" id="fam-tree" aria-label="Agents and the agents they started"></ul>
+      <div class="fam-alert" id="fam-alert" role="alert" hidden>
+        <div class="odd">That's odd.</div>
+        <p>Claude Code in shop has started 5 agents in the last 10 minutes.</p>
+        <button type="button" class="pbtn stopf" id="fam-stop">Stop it and every agent it started</button>
+      </div>
+      <p class="fam-after" id="fam-after" aria-live="polite" hidden></p>
+      <button type="button" class="fam-replay" id="fam-replay" hidden>Play it again</button>
     </div>
   </div>
 </section>
