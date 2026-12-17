@@ -60,7 +60,7 @@ Starting shadow mode needs root, like trusting a session: an agent running `urd 
 
 ## Your phone
 
-Pair your phone once, and when you step away, Urd sends high-risk calls to your phone instead of waiting in a terminal nobody is watching. You get a notification, see exactly what the agent wants to run, and tap **Approve** or **Deny**. A big red button stops every agent at once.
+Pair your phone once, and when you step away, Urd sends high-risk calls to your phone instead of waiting in a terminal nobody is watching. You get a notification, see exactly what the agent wants to run, and tap **Approve** or **Deny**; on a phone paired since 0.23, Approve asks for your fingerprint or face (so the notification itself only offers Deny, and Approve opens the app). A big red button stops every agent at once.
 
 ```
 sudo urd pair --relay https://your-relay.fly.dev   # scan the QR code, check both screens show the same 6 digits
@@ -71,7 +71,7 @@ urd freeze                  # stop all agents now (anyone can)
 sudo urd resume             # let them run again (needs your password, so an agent can't)
 ```
 
-- **End-to-end encrypted.** Your computer and phone agree on a key (ECDH P-256, AES-GCM). The relay in between only ever forwards ciphertext; it can't read a request or forge an answer. The 6-digit code you compare when pairing catches a relay that tries to swap keys.
+- **End-to-end encrypted.** Your computer and phone agree on a key (ECDH P-256, AES-GCM). The relay in between only ever forwards ciphertext; it can't read a request or forge an answer. The 6-digit code you compare when pairing catches a relay that tries to swap keys. Before pairing, if your phone can, it makes a fingerprint key (below), and that key is part of the code too.
 - **Replays and forgeries are ignored.** Every answer carries a one-time nonce and a timestamp, and only answers to a request that is still waiting count. Nonces already used are kept on disk, so a restart doesn't reopen the window. Messages from phones you didn't confirm, or that were altered on the way, are dropped and logged.
 - **No answer means no.** If your phone doesn't answer within 2 minutes (change it with `sudo urd approval-wait <seconds>`), or the relay can't be reached, the call is denied and the agent is told why. Urd never approves on its own: an approval always comes from you.
 - **Stopping agents sticks.** A freeze survives restarts, denies anything still waiting, and blocks new prompts until you resume from your phone or with `sudo urd resume`.
@@ -143,7 +143,7 @@ This:
 
 ### What the installer changes
 
-Every file and setting, so you can check before running it with sudo (the scripts are about 230 lines on macOS and 120 on Linux, and print each step):
+Every file and setting, so you can check before running it with sudo (the scripts are about 240 lines on macOS and 140 on Linux, and print each step):
 
 | | macOS | Linux |
 | --- | --- | --- |
@@ -151,9 +151,9 @@ Every file and setting, so you can check before running it with sudo (the script
 | Program and its own Node.js | `/usr/local/lib/urd` | `/opt/urd` |
 | `urd` command | `/usr/local/bin/urd` (a link) | `/usr/local/bin/urd` (a link) |
 | Policy | `/usr/local/etc/urd/policy.yaml` | `/etc/urd/policy.yaml` |
-| Record, snapshots index, keys | `/usr/local/var/urd` | `/var/lib/urd` |
+| Record, its daily copies (`backups/`), snapshots index, keys | `/usr/local/var/urd` | `/var/lib/urd` |
 | Socket and logs | `/usr/local/var/run/urd`, `/usr/local/var/log/urd` | `/run/urd`, and logs in the journal (`journalctl -u urd`) |
-| Background service | `/Library/LaunchDaemons/dev.urd.daemon.plist` | `/etc/systemd/system/urd.service` |
+| Background service (restarted if it stops) | `/Library/LaunchDaemons/dev.urd.daemon.plist` | `/etc/systemd/system/urd.service` |
 | Claude Code hook | `/Library/Application Support/ClaudeCode/managed-settings.d/` | `/etc/claude-code/managed-settings.d/` |
 | Cursor hook | `/Library/Application Support/Cursor/hooks.json` | `/etc/cursor/hooks.json` |
 | Antigravity hook | `~/.gemini/config/hooks.json` | `~/.gemini/config/hooks.json` |
@@ -201,10 +201,27 @@ Urd is built to fail closed:
 - If the record can't be written, the call is not allowed.
 - Malformed calls, unknown detectors and unanalyzable commands are treated as risky, never as safe.
 - Requests from web browsers to the daemon are refused.
+- If the daemon crashes, the service manager starts it again, and the hooks block until it's back. The error is saved and sent to your phone once Urd is running again. If it doesn't come back within 3 minutes, the relay tells your phone it crashed; if it keeps crashing, you get one alert an hour, not one per restart.
+
+## Keeping the record and keys safe
+
+Once a day Urd checks its record end to end (every entry's fingerprint, the chain, the signatures) on a copy, and keeps the last 7 good copies beside it. If the check finds the record itself damaged, your phone is told.
+
+```
+sudo urd restore-record            # list the copies
+sudo urd restore-record latest     # bring the newest back (or name one)
+sudo urd rotate-keys --record      # a new key for signing the record
+sudo urd rotate-keys --phone       # a new phone-link key; unpairs your phones, pair again after
+```
+
+- **Restoring** stops Urd for a few seconds (agents are blocked meanwhile), sets the current record aside instead of deleting it, and brings back the copy. The restore is written into the record and sent to your phone. `urd verify` then shows the gap against the last fingerprint on your relay, which is what it should do: entries after the copy aren't in the restored record (they're in the set-aside file).
+- **The copies are on the same disk**, owned by Urd's user like the record. They cover a damaged record, not a lost disk; copy `backups/` elsewhere if you want that too.
+- **A new record key** doesn't break the record: entries already written keep their signatures, the old public key is kept only for them, and it signs the new key, so a company's control centre carries on the same record.
+- All of these need root, and Urd blocks agents that try to run them.
 
 ## What's tested
 
-- `npm test` runs on every change, on macOS and Linux: the policy and its detectors, the bypass suite (every scripted way around Urd we know of, published with its results as the [bypass benchmark](benchmark.md)), the red-team suite (`test/redteam.test.ts`), fail-closed drills (daemon killed, hung or restarted; relay down), the record (tampering, forged signatures, a cut-short record), undo, pairing and phone approvals (replays, forgeries, unconfirmed phones), every agent's hooks, the MCP proxy, search, the dashboard's access rules, trusted sessions, diffs, shadow mode and joining a company.
+- `npm test` runs on every change, on macOS and Linux: the policy and its detectors, the bypass suite (every scripted way around Urd we know of, published with its results as the [bypass benchmark](benchmark.md)), the red-team suite (`test/redteam.test.ts`), fail-closed drills (daemon killed, hung or restarted; relay down), the record (tampering, forged signatures, a cut-short record), undo, pairing and phone approvals (replays, forgeries, unconfirmed phones), every agent's hooks, the MCP proxy, search, the dashboard's access rules, trusted sessions, diffs, shadow mode, joining a company, fingerprint-signed approvals (a simulated fingerprint reader: wrong site, no fingerprint check, moved or replayed signatures), crash and crash-loop alerts, record copies and restoring them, and replacing keys.
 - The bypass benchmark is checked on every change: CI fails if any case fails or if [benchmark.md](benchmark.md) doesn't match the code.
 - The phone app, driven in headless Chromium against a local relay: pairing, matching codes, approving, and stopping all agents.
 - The separate-user setup on Linux, with a `urd` user running the daemon and a `dev` user attacking it: editing the record, stopping the daemon, rewriting the policy, replacing the program, faking the socket and overwriting the managed hook all failed.
@@ -220,7 +237,8 @@ Urd is a guardrail that reads every command before it runs, not a sandbox. It ca
 - **Scripts can do anything.** `make clean` or `npm run reset` can delete files, and Urd only sees the command, not the script. Low-risk commands aren't snapshotted, so add a rule raising such scripts to medium if they matter to you.
 - **Snapshots live in your home folder** (`~/.urd/snapshots`), because only you can read your files. Agents are blocked from touching that folder by policy, and tampering is detected by fingerprint, but a determined program running as you could delete snapshots.
 - **Truncation without a relay.** Without a paired phone, deleting the newest entries isn't detectable on the machine alone. With one, the relay's copy of the latest fingerprint catches it (within about 2 seconds of the last entry).
-- **Your phone is the key.** Anyone holding your unlocked phone can approve. Unpair a lost phone with `sudo urd unpair --all`.
+- **Your phone is the key.** On a phone paired since 0.23 that has a fingerprint or face reader, Approve needs your fingerprint or face; otherwise anyone holding it unlocked can approve unless you turned on the fingerprint check in the app. Unpair a lost phone with `sudo urd unpair --all`.
+- **A taken-over relay could mislead you.** The relay serves the phone app. Agents are blocked from changing it, but if someone else took it over, a changed app couldn't approve without your fingerprint, though it could show you one request while asking your fingerprint for another.
 - **The relay sees metadata.** It can't read messages, but it knows when your computer asks for approval and when your phone answers.
 - **Root beats everything.** If an agent gets your password or root, it can change anything, Urd included.
 - **Any program running as you can talk to Urd's socket**, because Claude Code's and Cursor's hooks run as you and need it. Everything that loosens protection (resuming, keeping approvals in the terminal, replacing a decoy, pairing) needs sudo or your phone, so that's what such a program can't do. What it can do: stop agents or deny what's waiting (only stricter), start an undo, and send made-up hook events. On an installed Urd, the operating system says which process sent each call: entries from a program that isn't an agent's hook are marked in the record and raise an alert, and can't make Urd think you're at your desk. What's still possible: a program started by an agent that runs Urd's own hook program with made-up input is recorded as that agent (running `urd hook` from a shell command is blocked, but a program built to do it can). `urd verify` proves entries weren't changed after they were written, not that an agent's reports are true.

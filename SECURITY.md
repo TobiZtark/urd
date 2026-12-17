@@ -16,7 +16,7 @@ Please report security problems privately, not in a public issue: email **tobist
 | Claude Code's and Cursor's hook settings | root (managed settings) | No. |
 | Antigravity's hook settings | you (`~/.gemini/config/hooks.json`) | Blocked by policy for every agent Urd checks; Antigravity's own sandbox also keeps its agent out of that folder. |
 | The relay | your own server | Only sees encrypted messages and fingerprints. Changing it from an agent (Fly.io deploys, SSH, machine changes, its API) is blocked as tampering, and hosting logins like `~/.fly` are secrets. |
-| Your phone | you | Holds the key that approves; pairing needs root and a matching code. Phones paired since 0.23 sign every Approve with a fingerprint key, checked on the computer. |
+| Your phone | you | Holds the key that approves; pairing needs root and a matching code. Phones paired since 0.23 (with a fingerprint or face reader) sign every Approve with a fingerprint key, checked on the computer. |
 
 Agents run as you. Everything that loosens protection (letting stopped agents run, keeping approvals off your phone, pairing a phone, replacing a decoy, unlocking files) needs either root on the computer or your phone.
 
@@ -51,7 +51,7 @@ So never run agents with `sudo`, and don't give your user passwordless sudo.
 
 **Shadow mode, while it's on.** It lets everyday risky actions through without asking (`rm -rf` inside a project, `git clean`, `find -delete`, writing outside the project), so an agent misled during those hours can delete files you didn't want deleted. They're recorded and snapshotted, so `urd undo` brings them back. It never quietens what's critical, what can't be approved for good (secrets, sending data out, publishing, root, agent settings, cloud keys) or what can't be undone from your computer (force pushes, pushes to protected branches, dropping tables, wiping databases, cloud deletes). Starting it needs root, it ends on its own, and stopping agents ends it.
 
-**Your phone.** On a phone paired since 0.23, Approve needs your fingerprint or face. On one paired earlier, anyone holding it unlocked can approve unless you turned on the fingerprint check in the app. Remove a lost phone with `sudo urd unpair --all`.
+**Your phone.** On a phone paired since 0.23 that has a fingerprint or face reader, Approve needs your fingerprint or face. Otherwise anyone holding it unlocked can approve unless you turned on the fingerprint check in the app. Remove a lost phone with `sudo urd unpair --all`.
 
 **A changed phone app that fools you.** If someone took over your relay, the phone app they serve could show you one request while asking your fingerprint for another waiting request. It can't approve without your fingerprint, but it could mislead you into giving it. Keeping the relay out of agents' reach is the first defence; turn on two-factor sign-in for your Fly.io account too.
 

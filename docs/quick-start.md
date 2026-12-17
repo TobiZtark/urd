@@ -68,7 +68,7 @@ Approvals, alerts and the stop button on your phone need a small relay server th
 sudo urd pair --relay https://your-relay.fly.dev
 ```
 
-Scan the QR code, check both screens show the same code, and turn on notifications. On iPhone, add the page to your Home Screen first.
+Scan the QR code, confirm with your fingerprint or face if your phone asks (that key signs your approvals from then on), check both screens show the same code, and turn on notifications. On iPhone, add the page to your Home Screen first.
 
 From then on:
 
@@ -101,5 +101,6 @@ urd run codex
 - **Undo an agent's change:** `urd log` to find the entry, then `urd undo <entry>`. Or use **Roll back this session** in the dashboard.
 - **Stop everything now:** `urd freeze`, or **Stop all agents** on your phone. Letting agents run again needs your phone or `sudo urd resume`.
 - **Check the record hasn't been tampered with:** `urd verify`.
+- **The record is damaged:** `sudo urd restore-record` lists Urd's daily checked copies, and `sudo urd restore-record latest` brings the newest back.
 
 Next: [writing your own rules](policy.md), and [what Urd can and can't protect against](../SECURITY.md).

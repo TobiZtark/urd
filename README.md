@@ -21,13 +21,13 @@ It runs on your machine, approvals can come from your phone, and if Urd can't ch
 | `rm -rf build`, `git push --force`, read `.env`, `DROP TABLE`, `aws s3 rm --recursive` | Asks you first, in plain words: what it does, why that matters, whether it can be undone |
 | `rm -rf ~`, change Urd or the agent's own settings, wipe a disk | Blocks it |
 
-- **Approve from your phone.** When you're away, requests go to your phone, end-to-end encrypted. See the exact command and the file changes, then Approve or Deny. One button stops every agent.
+- **Approve from your phone.** When you're away, requests go to your phone, end-to-end encrypted. See the exact command and the file changes, then Approve (with your fingerprint or face, checked on your computer) or Deny. One button stops every agent.
 - **Fewer prompts, same safety.** Approve a kind of action for 10 minutes, or trust one agent session for a while. Secrets, sending data out, publishing and admin access always ask.
 - **Undo.** Urd saves a copy before changes, so `urd undo` puts files back, or rolls back everything one agent session did.
 - **Shadow mode, for a quiet start.** For the first 48 hours Urd lets everyday actions through and records them, then suggests a policy that fits how you work, so the questions that remain are worth reading. Dangerous actions are still blocked, and secrets, sending data out and pushes to protected branches still ask.
 - **Decoy credentials.** `urd bait add` plants a fake `.env` no real task needs. An agent that touches it is blocked and your phone is alerted: usually a sign of instructions hidden in a file or web page.
 - **Thinks like an attacker.** Once a session reads a secret, anything that could carry it out asks first. Commands hidden in quotes, escapes, variables, base64, `bash -c`, scripts or package.json scripts are read the way the shell would run them.
-- **A record you can trust.** Every action is in a hash-chained, signed record. Search it, export it, and `urd verify` shows whether anything was changed or removed.
+- **A record you can trust.** Every action is in a hash-chained, signed record. Search it, export it, and `urd verify` shows whether anything was changed or removed. Urd checks it daily and keeps checked copies, so a damaged record can be brought back.
 - **Hard to switch off.** Urd runs as its own system user, with root-owned hooks and policy, so an agent running as you can't turn it off.
 - **Agents without hooks** (Codex, Aider, Gemini CLI…) run through `urd run`, with the operating system's sandbox around them.
 
@@ -77,7 +77,7 @@ sudo urd pair --relay URL    Pair your phone
 
 ## Status
 
-Version 0.22, in beta. Used daily with Claude Code, Cursor and Antigravity on macOS, and tested on Linux. Found a way around Urd? Please report it privately; see [SECURITY.md](SECURITY.md).
+Version 0.24, in beta. Used daily with Claude Code, Cursor and Antigravity on macOS, and tested on Linux. Found a way around Urd? Please report it privately; see [SECURITY.md](SECURITY.md).
 
 ## License
 
