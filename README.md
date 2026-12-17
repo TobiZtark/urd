@@ -21,7 +21,7 @@ It runs on your machine, approvals can come from your phone, and if Urd can't ch
 | `rm -rf build`, `git push --force`, read `.env`, `DROP TABLE`, `aws s3 rm --recursive` | Asks you first, in plain words: what it does, why that matters, whether it can be undone |
 | `rm -rf ~`, change Urd or the agent's own settings, wipe a disk | Blocks it |
 
-- **Approve from your phone.** When you're away, requests go to your phone, end-to-end encrypted. See the exact command and the file changes, then Approve (with your fingerprint or face, checked on your computer) or Deny. One button stops every agent.
+- **Approve from your phone.** When you're away, requests go to your phone, end-to-end encrypted. See the exact command and the file changes, then Approve (with your fingerprint or face, checked on your computer) or Deny. Approve an agent's plan once and let it work on it for a while. One button stops every agent.
 - **Fewer prompts, same safety.** Approve a kind of action for 10 minutes, or trust one agent session for a while. Secrets, sending data out, publishing and admin access always ask.
 - **Undo.** Urd saves a copy before changes, so `urd undo` puts files back, or rolls back everything one agent session did.
 - **Shadow mode, for a quiet start.** For the first 48 hours Urd lets everyday actions through and records them, then suggests a policy that fits how you work, so the questions that remain are worth reading. Dangerous actions are still blocked, and secrets, sending data out and pushes to protected branches still ask.

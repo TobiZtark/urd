@@ -111,6 +111,7 @@ const WHY: Record<string, string> = {
   "protected-path-write": "It's on your list of files agents shouldn't change.",
   "network-upload": "Your files would leave this computer.",
   "after-secret-outbound": "Whatever was read could go out with it.",
+  "plan-approval": "Read the plan first: approving it lets the agent start work on it.",
   "pipe-to-shell": "Nobody sees what the script does before it runs.",
   "startup-file-write": "What's in it runs by itself later, even after the agent has finished.",
   "agent-config-write": "It could change what agents are allowed to do.",
@@ -244,6 +245,8 @@ function sentence(ruleId: string, reason: string, call: ToolCall): string {
       return "Change your live servers or cloud setup without showing what will change";
     case "secret-dump":
       return "List every environment variable, which can include your keys";
+    case "plan-approval":
+      return "Start working on the plan it made";
     case "after-secret-outbound":
       return `Send something out of this computer after reading ${/agent read (.+?) \(#/.exec(reason)?.[1] ?? "a password or key"}`;
     case "suspicious-code":

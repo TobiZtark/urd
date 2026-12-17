@@ -280,7 +280,7 @@ function render() {
   const trusts = (st.trusts || []).filter((x) => x.until > now);
   $("sec-trusts").hidden = !trusts.length;
   $("trusts").replaceChildren(...trusts.map((x) =>
-    row("✓", "ok", `${agentName(x.agent)} in ${x.project}`, `Trusted until ${clock(x.until)}. ${x.used} of ${x.limit} actions approved so far.`, [button("End now", "", () => command({ type: "end-trust", id: x.id }, "Ended. A list of what it approved is on its way."))])));
+    row("✓", "ok", `${agentName(x.agent)} in ${x.project}`, `${x.plan ? `Working on its plan (#${x.plan}). ` : ""}Trusted until ${clock(x.until)}. ${x.used} of ${x.limit} actions approved so far.`, [button("End now", "", () => command({ type: "end-trust", id: x.id }, "Ended. A list of what it approved is on its way."))])));
 
   // Shadow mode: everyday actions let through and recorded while Urd learns how you work.
   const sh = st.shadow && st.shadow.until > now ? st.shadow : null;
@@ -391,6 +391,9 @@ function approvalCard(a, now) {
   const caution = [a.burst ? `This is request ${a.burst} from this session in 10 minutes.` : "", a.night ? "It's late: take a second look." : ""].filter(Boolean).join(" ");
   if (caution) parts.push(el("div", "caution", caution));
 
+  // A plan waiting for a go-ahead: the plan itself.
+  if (a.plan) parts.push(el("div", "plan", a.plan));
+
   // The file change itself, when it's one.
   if (a.diff) {
     const box = diffBox(a.diff);
@@ -426,7 +429,10 @@ function approvalCard(a, now) {
   // Root access is approved one action at a time: with root, an agent could switch Urd off.
   const single = (a.rules || []).some((r) => ["admin-rights", "sudo-password", "tamper-urd", "bait-touched"].includes(r));
   if (single) also.append(el("p", "s", "Administrator access is approved one action at a time."));
-  else {
+  else if (a.plan) {
+    // Approve the plan once, and let the session work on it for a while.
+    if (a.canTrust) also.append(button("Approve, and let it work on this plan…", "text", () => openTrustSheet(a)));
+  } else {
     also.append(button("Approve, and the same kind for 10 minutes", "text", () => answer(a, "allow", { minutes: 10 })));
     // Sending data out or touching secrets is never approved for good.
     if (a.noStanding) also.append(el("p", "s", "This kind of action can't be always allowed."));
@@ -462,10 +468,12 @@ function diffBox(d) {
 
 // --- Trust sheet: stop asking about this session for a while ---
 function openTrustSheet(a) {
-  $("sheet-title").textContent = `Trust ${agentName(a.agent)} in ${a.project || "this project"}`;
+  $("sheet-title").textContent = a.plan ? `Let ${agentName(a.agent)} work on its plan` : `Trust ${agentName(a.agent)} in ${a.project || "this project"}`;
   const intro = el("div", "sheet-intro");
   intro.append(
-    el("p", "", "This request is approved, and so is everything this session asks for until the time is up, up to 40 actions."),
+    el("p", "", a.plan
+      ? "The plan is approved, and so is what this session asks for while it works on it, until the time is up, up to 40 actions. A new plan asks you again."
+      : "This request is approved, and so is everything this session asks for until the time is up, up to 40 actions."),
     el("p", "small muted", "These still ask every time: passwords and keys, sending data out, publishing, administrator access and changes to Urd. Everything is recorded, and you get a list of what was approved when it ends."),
   );
   const opts = [intro];

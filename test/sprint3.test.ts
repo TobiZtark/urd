@@ -749,3 +749,31 @@ test("the relay passes the phone's fingerprint key to the computer at pairing", 
   const st = await relayFetch(RELAY, String(reg.deviceToken), "GET", `/v1/device/pairings/${p.code}`);
   assert.deepEqual(st.phoneFp, fp);
 });
+
+test("a plan, while you're away: the phone shows it, and approving it can let the session work on it", async () => {
+  await nextMessages(phone);
+  const plan = "1. Add the bookings migration\n2. Delete the old build folder\n3. Run the tests";
+  const exit = (text: string) =>
+    request(ep, "POST", "/hook/claude-code", JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "ExitPlanMode", tool_input: { plan: text }, cwd: path.join(home, "proj"), session_id: "planner" }), 20_000).then((r) => r.json as Record<string, any>);
+  const first = exit(plan);
+  const a = await waitForApproval(phone);
+  assert.equal(a.plan, plan);
+  assert.match(a.explain, /Start working on the plan it made/);
+  assert.equal(a.canTrust, true);
+  await sealedReply(phone, "reply", { type: "reply", id: a.id, decision: "allow", trust: 30 });
+  assert.equal(decisionOf(await first), "allow");
+  const st = (await request(ep, "GET", "/status")).json as { trusts: Array<{ id: string; session: string; plan?: number }> };
+  const t = st.trusts.find((x) => x.session === "planner")!;
+  assert.ok(t.plan, "the trust remembers the plan it came from");
+  // Working on it: a risky step goes through without a question.
+  const step = await request(ep, "POST", "/hook/claude-code", JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "rm -rf build" }, cwd: path.join(home, "proj"), session_id: "planner" }), 20_000);
+  assert.equal(decisionOf(step.json as Record<string, any>), "allow");
+  // A new plan asks again, even inside the trust.
+  const second = exit("1. Rewrite everything");
+  const b = await waitForApproval(phone);
+  assert.equal(b.plan, "1. Rewrite everything");
+  // A plan can't be approved "for 10 minutes": that answer counts for this plan only.
+  await sealedReply(phone, "reply", { type: "reply", id: b.id, decision: "deny" });
+  assert.equal(decisionOf(await second), "deny");
+  await request(ep, "POST", "/trust/end", JSON.stringify({ id: t.id }));
+});

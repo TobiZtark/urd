@@ -82,6 +82,8 @@ export interface ApprovalRequest {
   diff?: { file: string; kind: string; added: number; removed: number; lines: string[]; more: number; hidden?: string; note?: string; summary: string } | null;
   /** The session can be trusted for a while from this request. */
   canTrust?: boolean;
+  /** For a plan waiting for your go-ahead: the plan, as the agent wrote it. */
+  plan?: string;
 }
 
 /** A sealed command from a trusted phone, already checked for freshness and replays. */

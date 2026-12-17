@@ -43,7 +43,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.25.0";
+export const VERSION = "0.26.0";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -564,17 +564,19 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     return ended.length;
   };
   /** Start trusting a session. Loosening, so only from your phone (with your fingerprint) or sudo. */
-  const startTrust = (t: { agent: string; session: string; cwd: string | null; minutes: number }, by: string): Trust | null => {
+  const startTrust = (t: { agent: string; session: string; cwd: string | null; minutes: number; plan?: number }, by: string): Trust | null => {
     if (state.frozen || !TRUST_MINUTES.includes(t.minutes)) return null;
-    const trust = approvals.addTrust({ id: crypto.randomUUID().slice(0, 8), agent: t.agent, session: t.session, cwd: t.cwd, project: projectOf(t.cwd), until: Date.now() + t.minutes * 60_000, by });
+    const trust = approvals.addTrust({ id: crypto.randomUUID().slice(0, 8), agent: t.agent, session: t.session, cwd: t.cwd, project: projectOf(t.cwd), until: Date.now() + t.minutes * 60_000, by, ...(t.plan ? { plan: t.plan } : {}) });
     const until = new Date(trust.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     const e = ledger.appendEvent({
       agent: "user",
       tool: "Approval",
-      input: { trust: trust.id, agent: t.agent, session: t.session, cwd: t.cwd, until: trust.until, limit: trust.limit, by },
+      input: { trust: trust.id, agent: t.agent, session: t.session, cwd: t.cwd, until: trust.until, limit: trust.limit, by, ...(t.plan ? { plan: t.plan } : {}) },
       tier: "medium",
       decision: "recorded",
-      summary: `${by} trusted this ${agentLabel(t.agent)} session in ${trust.project} until ${until} (up to ${trust.limit} actions). Secrets, sending data out, publishing and admin access still ask.`,
+      summary: t.plan
+        ? `${by} approved the plan in #${t.plan} and let this ${agentLabel(t.agent)} session in ${trust.project} work on it until ${until} (up to ${trust.limit} actions). Secrets, sending data out, publishing, admin access and a new plan still ask.`
+        : `${by} trusted this ${agentLabel(t.agent)} session in ${trust.project} until ${until} (up to ${trust.limit} actions). Secrets, sending data out, publishing and admin access still ask.`,
       session_id: t.session,
       cwd: t.cwd,
     });
@@ -902,6 +904,18 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         }
       }
     }
+    // A plan waiting for your go-ahead while you're away: your phone shows the plan, and approving
+    // it can let the session work on it for a while (a trust, with the usual limits).
+    const planText = agent === "claude-code" && call.tool_name === "ExitPlanMode" && typeof call.tool_input.plan === "string" ? call.tool_input.plan : null;
+    if (planText !== null && isAway()) {
+      const reason = "Start working on the plan it made";
+      verdict.matches.push({ ruleId: "plan-approval", tier: "high", reason });
+      if (tierRank(verdict.tier) < tierRank("high")) {
+        verdict.tier = "high";
+        verdict.decision = "ask";
+        verdict.summary = reason;
+      }
+    }
     const out = taint ? sendsOut(call) : null;
     if (taint && out) {
       const tier = atLeast(policy.detectorTiers["after-secret-outbound"] ?? "high", "high");
@@ -1153,6 +1167,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
                 undo: plain?.undo ?? null,
                 diff: change,
                 canTrust: !!call.session_id && !oneAtATime(verdict),
+                ...(planText !== null ? { plan: redactSecrets(planText.length > 8000 ? planText.slice(0, 8000) + "\n…" : planText) } : {}),
               },
               { timeoutMs: left, signal: opts.signal, cancel: cancel.signal },
             );
@@ -1175,7 +1190,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         ledger.appendEvent({ agent: "user", tool: "Approval", input: { allowance: a.id, rules: a.rules, cwd: a.cwd, agent }, tier: "medium", decision: "recorded", summary: `Standing approval added from your phone: ${a.explain} (${agent} in ${a.project})` });
         link.notifyStatus(state.frozen, statusExtra());
       }
-      if (answer === "allow" && asked.minutes && !state.frozen && !oneAtATime(verdict)) {
+      if (answer === "allow" && asked.minutes && !state.frozen && !oneAtATime(verdict) && planText === null) {
         approvals.addGrant({
           id: crypto.randomUUID().slice(0, 8),
           of: entry.seq,
@@ -1189,7 +1204,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         link.notifyStatus(state.frozen, statusExtra());
       }
       if (answer === "allow" && asked.trust && call.session_id && !oneAtATime(verdict)) {
-        startTrust({ agent, session: call.session_id, cwd: call.cwd ?? null, minutes: asked.trust }, "Your phone");
+        startTrust({ agent, session: call.session_id, cwd: call.cwd ?? null, minutes: asked.trust, ...(planText !== null ? { plan: entry.seq } : {}) }, "Your phone");
       }
       const frozenMeanwhile = state.frozen;
       const final = frozenMeanwhile ? "deny" : answer;

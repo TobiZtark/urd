@@ -2,6 +2,12 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.26: approve a plan once
+
+- **Plans on your phone.** When Claude Code finishes planning while you're away, your phone shows the plan itself. **Approve** starts it; **Approve, and let it work on this plan…** also trusts the session for 15, 30 or 60 minutes (up to 40 actions), so its steps don't each ask. It's a trusted session with the usual limits: passwords and keys, sending data out, publishing, administrator access and changes to Urd still ask every time, and so does a new plan. The record links the trust to the plan it came from, and the phone shows "Working on its plan".
+- A plan can't be approved "for 10 minutes" or "always": each plan is its own question.
+- At your computer nothing changes: Claude Code asks you about the plan, as it always has.
+
 ## 0.25: agents that start agents
 
 - **Which agent started which.** Every hook call is traced to its agent process, and a new session whose agent runs under another session's agent is recorded as its child. Only the operating system's process table counts, never an agent's word. `urd tree` shows the families of the last day; the record notes each "started by"; the dashboard shows it under each session.

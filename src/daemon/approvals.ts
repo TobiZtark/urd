@@ -43,6 +43,8 @@ export const NO_STANDING = new Set([
   "secret-access", "keychain-read", "secret-dump", "after-secret-outbound", "network-upload", "package-publish",
   "publish-unchecked", "publish-secrets", "suspicious-code", "startup-file-write", "pipe-to-shell", "agent-config-write",
   "cloud-secret-read", "cloud-access-change",
+  // A new plan always needs you: a trust from an earlier plan never approves the next one.
+  "plan-approval",
 ]);
 export const noStanding = (verdict: Verdict): boolean => oneAtATime(verdict) || verdict.matches.some((m) => NO_STANDING.has(m.ruleId));
 
@@ -70,6 +72,8 @@ export interface Trust {
   by: string;
   limit: number;
   used: Array<{ seq: number; explain: string }>;
+  /** Started by approving the plan in this entry. */
+  plan?: number;
 }
 
 export const TRUST_LIMIT = 40;
@@ -176,7 +180,7 @@ export class Approvals {
   }
 
   trustList() {
-    return this.trusts.filter((t) => t.until > Date.now()).map((t) => ({ id: t.id, agent: t.agent, session: t.session, project: t.project, until: t.until, used: t.used.length, limit: t.limit, by: t.by }));
+    return this.trusts.filter((t) => t.until > Date.now()).map((t) => ({ id: t.id, agent: t.agent, session: t.session, project: t.project, until: t.until, used: t.used.length, limit: t.limit, by: t.by, ...(t.plan ? { plan: t.plan } : {}) }));
   }
 
   private save(): void {
