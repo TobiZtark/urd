@@ -2,6 +2,11 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.26.1: requests follow you back to the computer
+
+- **Fixed:** switching requests to your computer didn't move a request already waiting on your phone; it stayed there until you answered it or it ran out. Now, when you switch to "My computer" (on the phone, the dashboard or `sudo urd here`), or come back to the computer in Automatic, what's waiting on the phone is asked on the computer instead, and the phone drops the card ("Moved to your computer").
+- Some requests can't be asked on the computer: Claude Code in auto, bypass or don't-ask mode (it can skip its own questions), some of Cursor's, agents started with `urd run`, and MCP tools. They still go to your phone when it's set to "My computer", and now the card says why ("Sent here: ..."), as does the phone's "My computer" help text.
+
 ## 0.26: approve a plan once
 
 - **Plans on your phone.** When Claude Code finishes planning while you're away, your phone shows the plan itself. **Approve** starts it; **Approve, and let it work on this plan…** also trusts the session for 15, 30 or 60 minutes (up to 40 actions), so its steps don't each ask. It's a trusted session with the usual limits: passwords and keys, sending data out, publishing, administrator access and changes to Urd still ask every time, and so does a new plan. The record links the trust to the plan it came from, and the phone shows "Working on its plan".

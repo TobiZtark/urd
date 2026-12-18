@@ -43,7 +43,7 @@ export const APPROVAL_WAIT_MAX = 165;
  * "relay-down": the relay couldn't be reached while asking, so the phone may never have
  * seen the request. "unreachable": no paired phone could be sent it for another reason.
  */
-export type PhoneAnswer = "allow" | "deny" | "timeout" | "unreachable" | "relay-down" | "abandoned";
+export type PhoneAnswer = "allow" | "deny" | "timeout" | "unreachable" | "relay-down" | "abandoned" | "moved";
 
 /** Whether the relay answered the last time Urd tried it. */
 export interface RelayHealth {
@@ -82,6 +82,8 @@ export interface ApprovalRequest {
   diff?: { file: string; kind: string; added: number; removed: number; lines: string[]; more: number; hidden?: string; note?: string; summary: string } | null;
   /** The session can be trusted for a while from this request. */
   canTrust?: boolean;
+  /** Why this came to the phone although requests are set to go to your computer. */
+  phoneBecause?: string;
   /** For a plan waiting for your go-ahead: the plan, as the agent wrote it. */
   plan?: string;
 }
@@ -340,7 +342,7 @@ export class PhoneLink {
   /** Ask the phone. Resolves with its answer, or "timeout" / "unreachable" / "relay-down". */
   async requestApproval(
     r: ApprovalRequest,
-    o: { timeoutMs?: number; signal?: AbortSignal; cancel?: AbortSignal } = {},
+    o: { timeoutMs?: number; signal?: AbortSignal; cancel?: AbortSignal; move?: AbortSignal } = {},
   ): Promise<{ answer: PhoneAnswer; minutes?: number; always?: boolean; trust?: number }> {
     await this.refresh();
     if (!this.paired()) return { answer: "unreachable" };
@@ -356,6 +358,7 @@ export class PhoneLink {
         clearTimeout(timer);
         o.signal?.removeEventListener("abort", onAbort);
         o.cancel?.removeEventListener("abort", onCancel);
+        o.move?.removeEventListener("abort", onMove);
         this.waiting.delete(id);
         resolve(a);
       };
@@ -366,6 +369,9 @@ export class PhoneLink {
       const onCancel = () => finish("deny");
       o.signal?.addEventListener("abort", onAbort);
       o.cancel?.addEventListener("abort", onCancel);
+      // You switched requests to your computer: it's asked there instead.
+      const onMove = () => finish("moved");
+      o.move?.addEventListener("abort", onMove);
       this.waiting.set(id, (a, m, al, tr) => {
         minutes = m;
         always = !!al;

@@ -43,7 +43,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.26.0";
+export const VERSION = "0.26.1";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -482,7 +482,11 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   /** Requests waiting on your phone right now, for the dashboard. */
   /** When a desktop notifier last asked for notices: tells urd doctor whether notifications can show. */
   let lastNotifierPoll: number | null = null;
-  const waitingNow = new Map<number, { seq: number; explain: string; agent: string; project: string; tier: string; expires: number; session?: string; cwd: string | null; cancel: AbortController }>();
+  const waitingNow = new Map<number, { seq: number; explain: string; agent: string; project: string; tier: string; expires: number; session?: string; cwd: string | null; cancel: AbortController; move: AbortController | null }>();
+  /** You switched requests to your computer: what's waiting on the phone and can be asked on the computer moves there. */
+  const moveWaitingHere = () => {
+    for (const w of waitingNow.values()) w.move?.abort();
+  };
 
   /** Recent decisions that needed a person, in plain words, for the phone's home screen. Memory only. */
   const decisions: Array<{ seq: number; at: number; explain: string; outcome: string; agent: string; project: string }> = [];
@@ -644,6 +648,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       }
       else if (c.type === "mode" && MODES.includes(c.mode as Mode)) {
         setState({ mode: c.mode as Mode });
+        if (!isAway()) moveWaitingHere();
         const e = ledger.appendEvent({ agent: "user", tool: "Mode", input: { mode: c.mode, by: c.phoneName }, tier: "low", decision: "recorded", summary: `Mode set to ${c.mode} from phone "${c.phoneName}"` });
         log(`#${e.seq} ${e.summary}`);
         link.notifyStatus(state.frozen, statusExtra());
@@ -839,7 +844,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   const handlePreToolUse = async (
     call: HookInput,
     agent = "claude-code",
-    opts: { phoneEvenIfHere?: boolean; deadlineMs?: number; signal?: AbortSignal; caller?: Promise<Caller | null> } = {},
+    opts: { phoneEvenIfHere?: boolean; phoneBecause?: string; deadlineMs?: number; signal?: AbortSignal; caller?: Promise<Caller | null> } = {},
   ): Promise<Record<string, unknown> | null> => {
     const started = Date.now();
     // Answer before the agent stops waiting. An agent that gives up on its hook runs the
@@ -1139,10 +1144,13 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     }
 
     // You're away and a phone is paired: ask the phone instead of the terminal.
-    if (!viaCompany && !grant && !standing && !trust && !shadowed && verdict.decision === "ask" && (isAway() || opts.phoneEvenIfHere) && (await link.refresh())) {
+    const awayNow = isAway();
+    phone: if (!viaCompany && !grant && !standing && !trust && !shadowed && verdict.decision === "ask" && (awayNow || opts.phoneEvenIfHere) && (await link.refresh())) {
       const left = deadlineMs - (Date.now() - started) - 3000;
       const cancel = new AbortController();
-      waitingNow.set(entry.seq, { seq: entry.seq, explain: explainCall(call, verdict), agent, project: projectOf(call.cwd), tier: verdict.tier, expires: Date.now() + Math.min(left, link.approvalWaitMs()), session: call.session_id, cwd: call.cwd ?? null, cancel });
+      // Asked on the phone only because you're away: it can move back to the computer if you switch.
+      const move = opts.phoneEvenIfHere ? null : new AbortController();
+      waitingNow.set(entry.seq, { seq: entry.seq, explain: explainCall(call, verdict), agent, project: projectOf(call.cwd), tier: verdict.tier, expires: Date.now() + Math.min(left, link.approvalWaitMs()), session: call.session_id, cwd: call.cwd ?? null, cancel, move });
       if (left >= 5000) notices.add({ kind: "approval", where: "phone", seq: entry.seq, agent, project: projectOf(call.cwd), text: explainCall(call, verdict) });
       const asked =
         left < 5000
@@ -1167,11 +1175,19 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
                 undo: plain?.undo ?? null,
                 diff: change,
                 canTrust: !!call.session_id && !oneAtATime(verdict),
+                ...(!awayNow && opts.phoneBecause ? { phoneBecause: opts.phoneBecause } : {}),
                 ...(planText !== null ? { plan: redactSecrets(planText.length > 8000 ? planText.slice(0, 8000) + "\n…" : planText) } : {}),
               },
-              { timeoutMs: left, signal: opts.signal, cancel: cancel.signal },
+              { timeoutMs: left, signal: opts.signal, cancel: cancel.signal, ...(move ? { move: move.signal } : {}) },
             );
       const answer = asked.answer;
+      if (answer === "moved") {
+        // You switched requests to your computer while this waited: ask there, as if you'd been here.
+        waitingNow.delete(entry.seq);
+        const m = ledger.appendEvent({ agent: "user", tool: "Approval", input: { of: entry.seq, answer: "moved" }, tier: "low", decision: "recorded", summary: `#${entry.seq} moved from your phone to your computer (requests were switched to your computer)`, session_id: call.session_id ?? null, cwd: call.cwd ?? null });
+        log(`#${m.seq} ${m.summary}`);
+        break phone;
+      }
       decidedBy = "phone";
       if (answer !== "allow" && answer !== "deny") problem = answer;
       waitingNow.delete(entry.seq);
@@ -1313,7 +1329,11 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   const handleUserPromptSubmit = (call: HookInput, caller: Caller | null = null): Record<string, unknown> => {
     // Only a real hook says you're here: anything else could be an agent pretending, to keep
     // approvals off your phone.
-    if (caller?.check !== "other") lastPresence = Date.now();
+    if (caller?.check !== "other") {
+      lastPresence = Date.now();
+      // Automatic: you're back at the computer, so what's waiting on the phone is asked here.
+      if (state.mode === "auto") moveWaitingHere();
+    }
     else log(`ignored a "you're here" signal from a program that isn't one of Urd's hooks: pid ${caller.pid}`);
     if (state.frozen) return { decision: "block", reason: FROZEN_REASON };
     const x = stopFor("claude-code", call.session_id, call.cwd);
@@ -1630,7 +1650,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         const server = String(b.server ?? "unknown").replace(/[^\w-]/g, "_");
         const tool = String(b.tool ?? "unknown");
         const call = { hook_event_name: "PreToolUse", tool_name: `mcp__${server}__${tool}`, tool_input: b.arguments ?? {}, cwd: b.cwd } as HookInput;
-        const r = await handlePreToolUse(call, `mcp:${server}`, { phoneEvenIfHere: true, deadlineMs: deadlineOf(b, url), signal: gone.signal, caller: callerP });
+        const r = await handlePreToolUse(call, `mcp:${server}`, { phoneEvenIfHere: true, phoneBecause: "MCP tools can't ask you on your computer.", deadlineMs: deadlineOf(b, url), signal: gone.signal, caller: callerP });
         anchorSoon();
         if (!r) return send(res, 400, { error: "invalid call" });
         const out = r.hookSpecificOutput as { permissionDecision?: string; permissionDecisionReason?: string } | undefined;
@@ -1652,7 +1672,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         if (b.urd_scripts !== undefined) call.urd_scripts = b.urd_scripts;
         if (b.urd_files) call.urd_files = b.urd_files;
         if (b.urd_nearby_secrets) call.urd_nearby_secrets = b.urd_nearby_secrets;
-        const r = await handlePreToolUse(call, agent, { phoneEvenIfHere: true, deadlineMs: deadlineOf(b, url), signal: gone.signal, caller: callerP });
+        const r = await handlePreToolUse(call, agent, { phoneEvenIfHere: true, phoneBecause: "Agents started with urd run can't ask you on your computer.", deadlineMs: deadlineOf(b, url), signal: gone.signal, caller: callerP });
         anchorSoon();
         if (!r) return send(res, 400, { error: "invalid call" });
         const out = r.hookSpecificOutput as { permissionDecision?: string; permissionDecisionReason?: string } | undefined;
@@ -1738,7 +1758,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           // Cursor can't ask about reads and edits; with a paired phone, ask there instead of refusing.
           const phoneEvenIfHere = event === "beforeReadFile" || event === "preToolUse";
           (call as HookInput).session_id = input.conversation_id;
-          const r = await handlePreToolUse(call as HookInput, "cursor", { phoneEvenIfHere, deadlineMs: deadlineOf(input, url), signal: gone.signal, caller: callerP });
+          const r = await handlePreToolUse(call as HookInput, "cursor", { phoneEvenIfHere, phoneBecause: "Cursor can't ask you about this on your computer.", deadlineMs: deadlineOf(input, url), signal: gone.signal, caller: callerP });
           if (!r) return send(res, 400, { error: "missing tool_name or tool_input" });
           return send(res, 200, cursorResponse(event, r));
         }
@@ -1748,7 +1768,10 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           return send(res, 200, (handlePostToolUse({ ...input, tool_name: tool === "Shell" ? "Bash" : tool, tool_input: {}, session_id: input.conversation_id } as HookInput, "cursor", caller), {}));
         }
         if (event === "beforeSubmitPrompt") {
-          if ((await callerP)?.check !== "other") lastPresence = Date.now();
+          if ((await callerP)?.check !== "other") {
+            lastPresence = Date.now();
+            if (state.mode === "auto") moveWaitingHere();
+          }
           const x = state.frozen ? null : stopFor("cursor", input.conversation_id, input.workspace_roots?.[0]);
           return send(res, 200, state.frozen ? { continue: false, user_message: FROZEN_REASON } : x ? { continue: false, user_message: stoppedReason(x) } : { continue: true });
         }
@@ -1778,7 +1801,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         if (event === "PreToolUse") {
           // In modes where Claude Code may decide prompts without you, a request goes to your phone.
           const unattended = UNATTENDED_MODES.has(String((call as { permission_mode?: unknown }).permission_mode ?? ""));
-          const response = await handlePreToolUse(call, "claude-code", { phoneEvenIfHere: unattended, deadlineMs: deadlineOf(call, url), signal: gone.signal, caller: callerP });
+          const pm = String((call as { permission_mode?: unknown }).permission_mode ?? "");
+          const response = await handlePreToolUse(call, "claude-code", { phoneEvenIfHere: unattended, phoneBecause: `Claude Code is in ${pm} mode, which can skip the questions on your computer.`, deadlineMs: deadlineOf(call, url), signal: gone.signal, caller: callerP });
           // Fail closed: an error status makes Claude Code block the call.
           if (!response) return send(res, 400, { error: "missing tool_name or tool_input" });
           return send(res, 200, response);
@@ -1827,6 +1851,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         const trusted = tokenOk(body.token);
         if (body.mode !== "away" && !trusted) return send(res, 403, { error: `switching to "${body.mode}" needs the control token: run sudo urd ${body.mode}, or change it from your phone` });
         setState({ mode: body.mode as Mode });
+        if (!isAway()) moveWaitingHere();
         link.notifyStatus(state.frozen, statusExtra());
         const e = ledger.appendEvent({ agent: trusted ? "user" : "local", tool: "Mode", input: { mode: body.mode }, tier: "low", decision: "recorded", summary: `Mode set to ${body.mode}${trusted ? " (with sudo)" : " by a program on this computer"}` });
         log(`#${e.seq} ${e.summary}`);

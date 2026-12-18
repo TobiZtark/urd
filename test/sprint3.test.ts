@@ -777,3 +777,26 @@ test("a plan, while you're away: the phone shows it, and approving it can let th
   assert.equal(decisionOf(await second), "deny");
   await request(ep, "POST", "/trust/end", JSON.stringify({ id: t.id }));
 });
+
+test("switching requests to your computer moves what's waiting on the phone there; what can't be asked there says why", async () => {
+  await nextMessages(phone);
+  const waiting = hook("git push --force origin feature");
+  const a = await waitForApproval(phone);
+  await sealedReply(phone, "command", { type: "mode", mode: "here" });
+  const r = await waiting;
+  assert.equal(decisionOf(r), "ask", "asked on the computer instead");
+  let resolved: Record<string, any> | undefined;
+  for (let i = 0; i < 50 && !resolved; i++) {
+    resolved = (await nextMessages(phone)).find((m) => m.type === "resolved" && m.id === a.id);
+    if (!resolved) await new Promise((x) => setTimeout(x, 100));
+  }
+  assert.equal(resolved?.result, "moved", "the phone drops the card");
+  // At the computer, but Claude Code is in a mode that skips its own questions: the phone, with the reason.
+  const bypass = request(ep, "POST", "/hook/claude-code", JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "git push --force origin feature" }, cwd: path.join(home, "proj"), session_id: "s", permission_mode: "bypassPermissions" }), 20_000);
+  const b = await waitForApproval(phone);
+  assert.match(b.phoneBecause, /Claude Code is in bypassPermissions mode, which can skip the questions on your computer/);
+  await sealedReply(phone, "reply", { type: "reply", id: b.id, decision: "deny" });
+  assert.equal(decisionOf((await bypass).json as Record<string, any>), "deny");
+  await sealedReply(phone, "command", { type: "mode", mode: "away" });
+  for (let i = 0; i < 50 && ((await request(ep, "GET", "/status")).json as any).mode !== "away"; i++) await new Promise((x) => setTimeout(x, 50));
+});

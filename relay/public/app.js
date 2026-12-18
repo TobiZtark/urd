@@ -164,6 +164,7 @@ function handle(msg) {
   if (msg.type === "approval") {
     if (!answered.has(msg.id)) approvals.set(msg.id, msg);
   } else if (msg.type === "resolved") {
+    if (msg.result === "moved" && approvals.has(msg.id)) note("Moved to your computer: it's asked there now.");
     approvals.delete(msg.id);
   } else if (msg.type === "alert") {
     state.alerts = [{ text: msg.text, at: msg.at, kind: msg.kind, agent: msg.agent, cwd: msg.cwd, session: msg.session, host: msg.host }, ...(state.alerts || [])].slice(0, 10);
@@ -238,7 +239,7 @@ function render() {
     b.setAttribute("aria-checked", String(b.dataset.mode === mode));
   }
   $("mode-help").textContent =
-    mode === "here" ? "Requests appear on your computer's screen."
+    mode === "here" ? "Requests appear on your computer's screen. A few can't be asked there (Claude Code in auto or bypass mode, some of Cursor's, urd run agents, MCP tools): those still come here, and say why."
     : mode === "away" ? "Requests come to this phone. If you don't answer in time, the answer is no."
     : `Requests come to this phone once you haven't used your computer for a while. Right now they go to ${st.away ? "this phone" : "your computer"}.`;
 
@@ -386,6 +387,8 @@ function approvalCard(a, now) {
   const what = el("div", "what", plain(a.explain || a.summary));
   const parts = [odd, who, what];
   if (a.why) parts.push(el("p", "why", a.why));
+  // Requests are set to go to the computer, but this one can't be asked there.
+  if (a.phoneBecause) parts.push(el("p", "because", `Sent here: ${a.phoneBecause}`));
   if (a.undo) parts.push(el("p", "undo", a.undo));
   // A long run of requests, or a late hour, is when a yes is least considered: say so.
   const caution = [a.burst ? `This is request ${a.burst} from this session in 10 minutes.` : "", a.night ? "It's late: take a second look." : ""].filter(Boolean).join(" ");
