@@ -245,7 +245,16 @@ function render() {
 
   // Needs you now
   $("sec-waiting").hidden = approvals.size === 0;
-  $("approvals").replaceChildren(...[...approvals.values()].map((a) => approvalCard(a, now)));
+  // Cards are built once and kept: only their countdowns change each second, so what you opened stays open.
+  for (const id of cards.keys()) if (!approvals.has(id)) cards.delete(id);
+  const shown = [...approvals.values()].map((a) => {
+    let c = cards.get(a.id);
+    if (!c) cards.set(a.id, (c = approvalCard(a)));
+    c.tick(now);
+    return c.card;
+  });
+  const box = $("approvals");
+  if (shown.length !== box.children.length || shown.some((c, i) => box.children[i] !== c)) box.replaceChildren(...shown);
 
   // Worth a look
   const alerts = state.alerts || [];
@@ -378,25 +387,28 @@ async function command(obj, done) {
   setTimeout(poll, 800);
 }
 
-function approvalCard(a, now) {
-  const card = el("div", `card ${a.tier}`);
-  // Urd's voice: something an agent wants to do needs a person.
-  const odd = el("div", "odd", "That's odd.");
-  const who = el("div", "who", `${agentName(a.agent || a.tool)} in ${a.project || "a project"}`);
-  // What it does, why that matters, and whether it can be undone: in plain words.
-  const what = el("div", "what", plain(a.explain || a.summary));
-  const parts = [odd, who, what];
-  if (a.why) parts.push(el("p", "why", a.why));
-  // Requests are set to go to the computer, but this one can't be asked there.
-  if (a.phoneBecause) parts.push(el("p", "because", `Sent here: ${a.phoneBecause}`));
-  if (a.undo) parts.push(el("p", "undo", a.undo));
-  // A long run of requests, or a late hour, is when a yes is least considered: say so.
-  const caution = [a.burst ? `This is request ${a.burst} from this session in 10 minutes.` : "", a.night ? "It's late: take a second look." : ""].filter(Boolean).join(" ");
-  if (caution) parts.push(el("div", "caution", caution));
+const cards = new Map();
 
+/** A request waiting for you: what the agent wants to do, the exact command, why Urd asked, and your answer. */
+function approvalCard(a) {
+  const card = el("div", `card ${a.tier}`);
+  const parts = [el("div", "odd", "That's odd.")];
+  parts.push(el("div", "who", `${agentName(a.agent || a.tool)} in ${a.project || "a project"} wants to:`));
+  // In plain words first, then exactly what it runs: always shown, since that's what you approve.
+  parts.push(el("div", "what", plain(a.explain || a.summary)));
+  if (a.what) {
+    const cmd = el("div", "cmd clamp", a.what);
+    parts.push(cmd);
+    if (a.what.split("\n").length > 4 || a.what.length > 220) {
+      const more = button("Show all of it", "text small-btn", () => {
+        cmd.classList.toggle("clamp");
+        more.textContent = cmd.classList.contains("clamp") ? "Show all of it" : "Show less";
+      });
+      parts.push(more);
+    }
+  }
   // A plan waiting for a go-ahead: the plan itself.
   if (a.plan) parts.push(el("div", "plan", a.plan));
-
   // The file change itself, when it's one.
   if (a.diff) {
     const box = diffBox(a.diff);
@@ -407,25 +419,28 @@ function approvalCard(a, now) {
     });
     parts.push(t, box);
   }
-  // The exact command and Urd's own reason, for anyone who wants them.
-  const details = el("div", "details");
-  details.hidden = true;
-  details.append(el("div", "label", "Exactly what it runs"), el("div", "cmd", a.what));
-  if (a.summary && a.summary !== a.explain) details.append(el("div", "label", "What Urd found"), el("p", "small", a.summary));
-  const toggle = button("Show the details", "text", () => {
-    details.hidden = !details.hidden;
-    toggle.textContent = details.hidden ? "Show the details" : "Hide the details";
-  });
-  parts.push(toggle, details);
+  // Why Urd stopped it: the risk in plain words, then what exactly it found.
+  const why = el("div", "reasons");
+  const fact = (label, text, cls = "") => {
+    const r = el("div", "reason " + cls);
+    r.append(el("div", "label", label), el("p", "", text));
+    why.append(r);
+  };
+  fact("Why Urd asked", a.why || "Urd asks a person before agents do this.");
+  if (a.summary && a.summary !== a.explain) fact("What Urd found", a.summary, "found");
+  fact("If you approve", a.plan ? "It starts working on the plan." : a.undo || "It runs now. Urd can't undo this for you.", a.undo ? "undo" : "");
+  parts.push(why);
+  // Requests are set to go to the computer, but this one can't be asked there.
+  if (a.phoneBecause) parts.push(el("p", "because", `Sent here: ${a.phoneBecause}`));
+  // A long run of requests, or a late hour, is when a yes is least considered: say so.
+  const caution = [a.burst ? `This is request ${a.burst} from this session in 10 minutes.` : "", a.night ? "It's late: take a second look." : ""].filter(Boolean).join(" ");
+  if (caution) parts.push(el("div", "caution", caution));
 
   const total = Math.max(1, a.expires - (a.sentAt || a.expires - 120000));
-  const left = Math.max(0, a.expires - now);
   const timer = el("div", "timer");
   const bar = el("div");
-  bar.style.width = `${Math.min(100, (left / total) * 100)}%`;
   timer.append(bar);
-  const secs = Math.round(left / 1000);
-  const tl = el("div", "timeleft", `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")} left. If you don't answer, the answer is no.`);
+  const tl = el("div", "timeleft");
   const answerRow = el("div", "answer");
   answerRow.append(button("Deny", "", () => answer(a, "deny")), button("Approve", "go", () => answer(a, "allow")));
   const also = el("div", "also");
@@ -444,7 +459,13 @@ function approvalCard(a, now) {
   }
   const stopper = button(`Stop ${agentName(a.agent)}…`, "text danger-text stopper", () => openStopSheet({ agent: a.agent, session: a.session, cwd: a.cwd }));
   card.append(...parts, timer, tl, answerRow, also, stopper);
-  return card;
+  const tick = (now) => {
+    const left = Math.max(0, a.expires - now);
+    bar.style.width = `${Math.min(100, (left / total) * 100)}%`;
+    const secs = Math.round(left / 1000);
+    tl.textContent = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")} left. If you don't answer, the answer is no.`;
+  };
+  return { card, tick };
 }
 
 /** A file change: a short summary, then the changed lines, added in green and removed in red. */

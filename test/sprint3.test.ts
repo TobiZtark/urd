@@ -626,7 +626,7 @@ test("the phone's request says what, why it matters and whether it can be undone
   await nextMessages(phone);
   const pending = hook("git push --force origin feature");
   const a = await waitForApproval(phone);
-  assert.match(a.explain, /Replace the shared copy of a branch/);
+  assert.match(a.explain, /Replace the shared copy of (a branch|the branch \S+)/);
   assert.match(a.why, /Changes other people sent to that branch can be lost/);
   assert.equal(a.canTrust, true);
   await sealedReply(phone, "reply", { type: "reply", id: a.id, decision: "deny" });

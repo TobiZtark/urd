@@ -141,7 +141,9 @@ p { margin: 0; }
 .pcard .who { font-size: 14px; }
 .pcard .what { font-size: 18px; font-weight: 600; line-height: 1.3; }
 .pcard .why { font-size: 14px; margin-top: 8px; }
-.pcard .details { font-size: 14px; font-weight: 600; color: var(--app-thread); margin-top: 8px; }
+.pcard .pcmd { font: 400 12.5px/1.45 var(--mono); background: var(--app-bg); border-radius: 7px; padding: 8px 9px; margin-top: 8px; overflow-wrap: anywhere; color: var(--app-text); }
+.pcard .plabel { font-size: 12px; color: var(--app-muted); margin-top: 10px; }
+.pcard .plabel + .why { margin-top: 0; }
 .pcard .timer { margin-top: 12px; }
 .pcard .timer > div { transition: none; }
 .pcard .timeleft { font-size: 13px; }
@@ -164,7 +166,7 @@ p { margin: 0; }
 .loom-hint { position: absolute; left: 0; right: 0; bottom: 28px; text-align: center; font-size: 15px; color: #b9c4de; transition: opacity 400ms; }
 .loom.open .loom-hint { opacity: 0; }
 .ask.dark { top: auto; bottom: 20px; left: 50%; right: auto; transform: translateX(-50%); width: min(520px, calc(100% - 48px)); padding: 16px 18px; }
-.threads-foot { padding-top: 8px; padding-bottom: 88px; display: flex; flex-wrap: wrap; gap: 24px 64px; justify-content: space-between; }
+.threads-foot { padding-top: 8px; padding-bottom: 56px; display: flex; flex-wrap: wrap; gap: 24px 64px; justify-content: space-between; }
 .threads-foot > p { flex: 1 1 320px; color: #b9c4de; font-size: 16px; }
 .threads-foot code { color: #fff; }
 .log { flex: 1 1 520px; min-width: 0; min-height: 120px; list-style: none; margin: 0; padding: 0; display: grid; align-content: start; gap: 6px; font: 400 15px var(--mono); }
@@ -173,7 +175,12 @@ p { margin: 0; }
 .log .v { flex: none; font: 700 15px var(--body); }
 .log .c { color: #dfe6f6; overflow-wrap: anywhere; min-width: 0; }
 
-/* Families */
+/* Families, inside the swarm section */
+.threads .family { padding-bottom: 96px; padding-top: 48px; border-top: 1px solid rgba(185, 196, 222, .16); }
+.threads .family h3 { color: #fff; font-size: clamp(26px, 2.6vw, 36px); line-height: 1.15; letter-spacing: -0.01em; margin: 0; }
+.threads .family .points { color: #b9c4de; margin-top: 22px; }
+.threads .family .points strong, .threads .family code { color: #fff; }
+.threads .fam { box-shadow: none; border: 1px solid rgba(185, 196, 222, .18); }
 .fam { background: var(--app-bg); color: var(--app-text); border-radius: 18px; padding: 20px 22px 22px; box-shadow: 0 30px 60px -32px rgba(10, 26, 60, .45); min-height: 470px; display: flex; flex-direction: column; }
 .fam-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 14px; }
 .fam-cmd { font: 500 15px var(--mono); color: var(--app-muted); }

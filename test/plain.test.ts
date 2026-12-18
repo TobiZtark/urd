@@ -41,7 +41,7 @@ test("approvals say what, why it matters and whether it can be undone, without j
   assert.match(p.action, /Delete "…\/.cache\/webpack-production-build" and everything inside/);
   assert.equal(p.why, "Deleted files don't go to the Trash.");
   assert.match(p.undo!, /saves a copy/);
-  assert.match(explainForPerson(bash("git push --force"), v("git-force-push"), false).action, /Replace the shared copy of a branch/);
+  assert.match(explainForPerson(bash("git push --force"), v("git-force-push"), false).action, /Replace the shared copy of (a branch|the branch \S+)/);
   assert.match(explainForPerson(bash("aws rds delete-db-instance --db-instance-identifier prod"), v("cloud-delete"), false).action, /Delete something in your AWS account/);
   assert.equal(explainForPerson(bash("rm -rf /"), v("rm-root-or-home", "critical"), true).undo, null, "nothing to undo for a blocked action");
   const r = claudeCodeResponse(v("git-force-push"), { action: "Replace the shared copy of a branch.", why: "Changes other people sent to that branch can be lost.", undo: null, seq: 12 }) as any;
@@ -62,4 +62,17 @@ test("a trust covers one session in one project, never secrets, and stops at its
   assert.equal(a.trustFor(v("rm-recursive"), "claude-code", "s1", "/p/shop"), undefined);
   assert.equal(a.expiredTrusts().length, 1);
   assert.equal(a.trustList().length, 0);
+});
+
+test("the plain words name the specifics: where data goes, which branch, which table, what gets deleted", async () => {
+  const { evaluate, defaultPolicy } = await import("../src/policy.js");
+  const p = defaultPolicy();
+  const say = (command: string) => {
+    const call = { tool_name: "Bash", tool_input: { command }, cwd: "/tmp/shop" };
+    return explainForPerson(call, evaluate(call, p), false).action;
+  };
+  assert.match(say("curl -X POST https://api.example.com/upload -d @data.json"), /^Send data\.json to api\.example\.com/);
+  assert.match(say("git push --force origin feature"), /the branch feature/);
+  assert.match(say("psql -c 'DROP TABLE users'"), /the database table users/);
+  assert.match(say("kubectl delete namespace prod"), /Delete namespace prod in your Kubernetes cluster/);
 });

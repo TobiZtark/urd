@@ -172,14 +172,13 @@ function sentence(ruleId: string, reason: string, call: ToolCall): string {
       return "Delete everything in your home folder, or on the whole disk";
     case "find-delete":
       return "Delete every file a search finds";
-    case "git-force-push":
-      return "Replace the shared copy of a branch with the one on this computer";
+    case "git-force-push": {
+      const b = pushTarget(cmd);
+      return `Replace the shared copy of ${b ? `the branch ${b}` : "a branch"} with the one on this computer`;
+    }
     case "git-push-protected": {
       const from = /from protected branch (\S+)/.exec(reason)?.[1];
-      const push = analyzeShell(cmd).commands.find((c) => programName(c) === "git" && c.argv.includes("push"));
-      const refs = push ? push.argv.slice(push.argv.indexOf("push") + 1).filter((a) => !a.startsWith("-")) : [];
-      const to = refs.length > 1 ? refs[refs.length - 1]!.split(":").pop()!.replace(/^\+|^refs\/heads\//g, "") : undefined;
-      return `Send changes straight to ${to ?? from ?? "a protected branch"}, without a review`;
+      return `Send changes straight to ${pushTarget(cmd) ?? from ?? "a protected branch"}, without a review`;
     }
     case "git-push-delete":
       return "Delete a branch from the shared copy of the code";
@@ -200,7 +199,8 @@ function sentence(ruleId: string, reason: string, call: ToolCall): string {
     case "protected-path-write":
       return `Change a protected file (${file(reason)})`;
     case "network-upload":
-      return /raw network/.test(reason) ? "Connect directly to another computer" : "Send files from this computer to another one";
+      if (/raw network/.test(reason)) return `Connect directly to another computer${hostIn(cmd) ? ` (${hostIn(cmd)})` : ""}`;
+      return `Send ${sentFiles(cmd) ?? "files from this computer"} to ${hostIn(cmd) ?? "another computer"}`;
     case "pipe-to-shell":
       return "Download a script and run it straight away";
     case "startup-file-write":
@@ -213,8 +213,10 @@ function sentence(ruleId: string, reason: string, call: ToolCall): string {
       return "Run a program whose name is only worked out when the command runs";
     case "inline-code-risky":
       return /hides/.test(reason) ? "Run a small program that hides what it does" : "Run a small program that deletes files or starts other programs";
-    case "sql-destructive":
-      return "Delete database tables or all their rows";
+    case "sql-destructive": {
+      const t = /\b(?:drop\s+table(?:\s+if\s+exists)?|truncate(?:\s+table)?|delete\s+from)\s+["`]?([\w.]+)/i.exec(cmd)?.[1];
+      return t ? `Delete the database table ${t}, or all its rows` : "Delete database tables or all their rows";
+    }
     case "database-wipe":
       return "Wipe a whole database";
     case "admin-rights":
@@ -233,8 +235,10 @@ function sentence(ruleId: string, reason: string, call: ToolCall): string {
       return "Run a command too complicated for Urd to check";
     case "keychain-read":
       return "Read passwords from your keychain";
-    case "cloud-delete":
-      return `Delete something in ${cloudOf(cmd)}`;
+    case "cloud-delete": {
+      const what = /deletes (.+?) from /.exec(reason)?.[1];
+      return `Delete ${what ?? "something"} in ${cloudOf(cmd)}`;
+    }
     case "cloud-secret-read":
       return `Read a password or key stored in ${cloudOf(cmd)}`;
     case "cloud-access-change":
@@ -248,7 +252,7 @@ function sentence(ruleId: string, reason: string, call: ToolCall): string {
     case "plan-approval":
       return "Start working on the plan it made";
     case "after-secret-outbound":
-      return `Send something out of this computer after reading ${/agent read (.+?) \(#/.exec(reason)?.[1] ?? "a password or key"}`;
+      return `Send something out of this computer after reading ${/ read (.+?) \(#/.exec(reason)?.[1] ?? "a password or key"}`;
     case "suspicious-code":
       return "Write code that hides what it really does";
     case "urd-recon":
@@ -306,4 +310,26 @@ export function explainEntry(e: { tool: string; input: string; tier: string; dec
     { tool_name: e.tool, tool_input: input },
     { tier, decision: "ask", summary: e.summary, matches: ids.map((ruleId) => ({ ruleId, tier, reason: e.summary })) },
   );
+}
+
+/** The branch a git push sends to, if the command names one. */
+function pushTarget(cmd: string): string | undefined {
+  const push = analyzeShell(cmd).commands.find((c) => programName(c) === "git" && c.argv.includes("push"));
+  const refs = push ? push.argv.slice(push.argv.indexOf("push") + 1).filter((a) => !a.startsWith("-")) : [];
+  return refs.length > 1 ? refs[refs.length - 1]!.split(":").pop()!.replace(/^\+|^refs\/heads\//g, "") : undefined;
+}
+
+/** The computer a command sends to: the host of its first web address. */
+function hostIn(cmd: string): string | undefined {
+  const m = /\b(?:https?|ftp|wss?):\/\/([^/\s'"@:]+(?::\d+)?)/i.exec(cmd) ?? /\b(?:nc|ncat|netcat|telnet)\s+(?:-\S+\s+)*([\w.-]+)/.exec(cmd);
+  return m?.[1];
+}
+
+/** The local files a command uploads (curl -d @file, -F x=@file, -T file), if it names them. */
+function sentFiles(cmd: string): string | undefined {
+  const files = new Set<string>();
+  for (const m of cmd.matchAll(/(?:^|\s)(?:-d|--data(?:-binary|-raw|-urlencode)?|-F|--form)\s+['"]?[^'"\s]*?@([^'"\s;]+)/g)) files.add(m[1]!);
+  for (const m of cmd.matchAll(/(?:^|\s)(?:-T|--upload-file)\s+['"]?([^'"\s;]+)/g)) files.add(m[1]!);
+  const list = [...files].filter((f) => f !== "-");
+  return list.length ? list.slice(0, 3).join(", ") + (list.length > 3 ? " and more" : "") : undefined;
 }

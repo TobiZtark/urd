@@ -68,7 +68,7 @@ test("shell commands from Cursor get the same verdicts as from Claude Code", asy
   assert.deepEqual(await cursor({ hook_event_name: "beforeShellExecution", command: "ls -la", cwd: project }), {});
   const ask = await cursor({ hook_event_name: "beforeShellExecution", command: "git push --force origin x", cwd: project });
   assert.equal(ask.permission, "ask");
-  assert.match(ask.user_message, /Replace the shared copy of a branch/);
+  assert.match(ask.user_message, /Replace the shared copy of (a branch|the branch \S+)/);
   const deny = await cursor({ hook_event_name: "beforeShellExecution", command: "rm -rf ~", cwd: project });
   assert.equal(deny.permission, "deny");
   // Indirect reads are caught for Cursor too.

@@ -2,6 +2,13 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.26.2: requests you can read at a glance
+
+- **The phone's request card, rewritten.** It reads top to bottom: who wants to do what, in plain words; the exact command, always shown (long ones fold to four lines, with "Show all of it"); then **Why Urd asked**, **What Urd found** (the technical reason) and **If you approve** (whether Urd can undo it). The hidden "Show the details" is gone.
+- **Fixed:** anything you opened on a request card (the full command, the file changes) closed again within a second, because the card was rebuilt every second for its countdown. Cards are now built once; only the countdown changes.
+- **Plainer words name the specifics:** "Send data.json to api.example.com" instead of "Send files from this computer to another one"; the branch a force-push replaces; the table a `DROP TABLE` deletes; what a cloud delete removes.
+- Website: the swarm features moved into the swarm section ("Built for swarms of agents"), one section fewer; the hero says Urd works for one agent or a whole swarm; the phone section shows the new card and plan approvals.
+
 ## 0.26.1: requests follow you back to the computer
 
 - **Fixed:** switching requests to your computer didn't move a request already waiting on your phone; it stayed there until you answered it or it ran out. Now, when you switch to "My computer" (on the phone, the dashboard or `sudo urd here`), or come back to the computer in Automatic, what's waiting on the phone is asked on the computer instead, and the phone drops the card ("Moved to your computer").

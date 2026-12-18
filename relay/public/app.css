@@ -85,7 +85,7 @@ code { background: var(--raised); padding: 2px 6px; border-radius: 6px; font-siz
 /* A request */
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 18px; margin-bottom: 12px; }
 .card.high { border-color: #6b5530; }
-.card .who { font-size: 15px; color: var(--muted); }
+.card .who { font-size: 15px; color: var(--muted); margin-top: 2px; }
 .card .what { font-size: 21px; font-weight: 600; line-height: 1.3; margin: 6px 0 2px; }
 .cmd { font: 14px/1.45 ui-monospace, Menlo, monospace; background: var(--bg); border-radius: 8px; padding: 10px; word-break: break-all; white-space: pre-wrap; margin-top: 6px; max-height: 40vh; overflow: auto; }
 .card .why { margin-top: 8px; color: var(--text); }
@@ -156,3 +156,10 @@ code { background: var(--raised); padding: 2px 6px; border-radius: 6px; font-siz
 .card .odd { font-weight: 700; color: var(--wait); margin-bottom: 2px; }
 .card .plan { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow-y: auto; margin: 10px 0; padding: 12px; border-radius: 10px; background: rgba(255, 255, 255, .06); border: 1px solid var(--line, #2c3a5a); font-size: 15px; line-height: 1.5; }
 .card .because { font-size: 14px; color: var(--muted, #98a9b0); margin-top: 6px; }
+.card .cmd.clamp { display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; max-height: none; }
+.card .small-btn { font-size: 14px; padding: 4px 0; }
+.card .reasons { margin: 14px 0 4px; display: flex; flex-direction: column; gap: 10px; }
+.card .reason .label { font-size: 13px; margin: 0 0 1px; }
+.card .reason p { margin: 0; font-size: 16px; line-height: 1.45; }
+.card .reason.found p { font-size: 14px; color: var(--muted); }
+.card .reason.undo p { color: var(--fine); }

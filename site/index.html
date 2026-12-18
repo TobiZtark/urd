@@ -37,7 +37,7 @@
     <div class="wrap hero two">
       <div>
         <h1>AI agents make mistakes at machine speed. Urd stops them first.</h1>
-        <p class="lede">Urd sits between your AI agents and your computer. It blocks what's dangerous, asks you about what's risky, even on your phone, and can undo changes to your files.</p>
+        <p class="lede">Urd sits between your AI agents and your computer, whether you run one or a whole swarm. It blocks what's dangerous, asks you about what's risky, even on your phone, and can undo changes to your files.</p>
         <div class="actions">
           <a class="btn primary" href="#install">Install Urd, free</a>
           <a class="btn ghost" href="#teams">For your team</a>
@@ -126,6 +126,7 @@
       <div class="points">
         <p><strong>Private.</strong> End-to-end encrypted. Approving takes your fingerprint or face, and your computer checks it, so nothing else can approve for you.</p>
         <p><strong>Undo.</strong> <code>urd undo</code> puts files back. The dashboard rolls back everything one session did.</p>
+        <p><strong>Approve a plan once.</strong> Your phone shows Claude Code's plan. Approve it, and let that session work on it for up to an hour. Passwords and keys, sending data out and a new plan still ask.</p>
         <p><strong>A quiet start.</strong> In shadow mode, everyday actions go through and are recorded for the first 48 hours. Then Urd suggests which questions to keep.</p>
       </div>
     </div>
@@ -134,10 +135,13 @@
         <img src="urd-logo-dark.svg" alt="Urd" width="62" height="20" class="phone-logo">
         <div class="pcard">
           <div class="odd">That's odd.</div>
-          <div class="who">Cursor in shop</div>
-          <div class="what">Read a file with passwords or keys (.env). Send files from this computer to another one.</div>
-          <p class="why">The agent would see passwords or keys, and could send them somewhere. Your files would leave this computer.</p>
-          <div class="details">Show the details</div>
+          <div class="who">Cursor in shop wants to:</div>
+          <div class="what">Send data.json to api.example.com</div>
+          <div class="pcmd">curl -X POST https://api.example.com/upload -d @data.json</div>
+          <div class="plabel">Why Urd asked</div>
+          <p class="why">Your files would leave this computer.</p>
+          <div class="plabel">If you approve</div>
+          <p class="why">It runs now. Urd can't undo this for you.</p>
           <div class="timer"><div style="width:78%"></div></div>
           <div class="timeleft">1:34 left. If you don't answer, the answer is no.</div>
           <div class="answer">
@@ -157,8 +161,8 @@
   <div class="lift">
     <div class="wrap threads-head">
       <div>
-        <h2 id="threads-title">Every action leaves a thread.</h2>
-        <p class="lede">This is a swarm of agents at work. Point at it to follow each command to Urd: safe ones go straight through, dangerous ones are cut, and risky ones wait for your answer. On your phone, no answer within 2 minutes means no.</p>
+        <h2 id="threads-title">Built for swarms of agents.</h2>
+        <p class="lede">Every action leaves a thread. Point at the swarm to follow each command to Urd: safe ones go straight through, dangerous ones are cut, and risky ones wait for your answer. On your phone, no answer within 2 minutes means no.</p>
       </div>
       <ul class="legend">
         <li><span class="sw" style="background:#34c98e"></span>Went through</li>
@@ -195,23 +199,17 @@
       <ol class="log" id="log" aria-label="Latest entries in the record"></ol>
       <p>Every action is written to a signed record, each entry tied to the one before. Change an old entry, and everything after it stops checking out: <code>urd verify</code> catches it. Urd checks the whole record every day and keeps the last 7 good copies, so a damaged record can be brought back.</p>
     </div>
-  </div>
-</section>
-
-<!-- ============ Families ============ -->
-<section class="band white" id="families">
-  <div class="wrap two">
-    <div>
-      <h2>Agents start agents. Urd follows the family.</h2>
-      <p class="lede">One agent hands work to five more, and each of those can start its own. Urd sees who started whom, so one stop covers all of them.</p>
-      <div class="points">
-        <p><strong>Who started whom.</strong> Read from your computer's list of running programs, never from what an agent says about itself. <code>urd tree</code> shows it.</p>
-        <p><strong>Stop the whole family.</strong> From your phone or with one command: an agent and every agent it started, including ones it starts afterwards. Other work carries on.</p>
-        <p><strong>Secrets follow the family.</strong> If one agent reads your passwords file and another in the family then sends something out, Urd asks you first.</p>
-        <p><strong>Approve a plan once.</strong> Away from your desk, your phone shows Claude Code's plan. Approve it, and let that session work on it for up to an hour. Passwords and keys, sending data out and a new plan still ask.</p>
+    <div class="wrap two family">
+      <div>
+        <h3>Agents start agents. Urd follows the family.</h3>
+        <div class="points">
+          <p><strong>Who started whom.</strong> Read from your computer's list of running programs, never from what an agent says about itself. <code>urd tree</code> shows it.</p>
+          <p><strong>Stop the whole family.</strong> From your phone or with one command: an agent and every agent it started, including ones it starts afterwards. Other work carries on.</p>
+          <p><strong>Secrets follow the family.</strong> If one agent reads your passwords file and another in the family then sends something out, Urd asks you first.</p>
+          <p><strong>A heads-up on fan-outs.</strong> One agent starting 5 others in 10 minutes gets one alert, with a way to stop them all.</p>
+        </div>
       </div>
-    </div>
-    <div class="fam" id="fam">
+      <div class="fam" id="fam">
       <div class="fam-head"><span class="fam-cmd">$ urd tree</span><span class="fam-note">Sped up</span></div>
       <ul class="fam-tree" id="fam-tree" aria-label="Agents and the agents they started"></ul>
       <div class="fam-alert" id="fam-alert" role="alert" hidden>
@@ -221,6 +219,7 @@
       </div>
       <p class="fam-after" id="fam-after" aria-live="polite" hidden></p>
       <button type="button" class="fam-replay" id="fam-replay" hidden>Play it again</button>
+    </div>
     </div>
   </div>
 </section>

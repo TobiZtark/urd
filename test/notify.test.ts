@@ -92,7 +92,7 @@ test("the Mac notifier app's one-shot check prints new notices one per line, and
     const [title, who, text] = lines[1]!.split("\t");
     assert.equal(title, "Urd: an agent needs your approval");
     assert.equal(who, "Claude Code in shop-api");
-    assert.match(text!, /Replace the shared copy of a branch/);
+    assert.match(text!, /Replace the shared copy of (a branch|the branch \S+)/);
     const h = (await (await fetch(`http://127.0.0.1:${d.port}/health`)).json()) as { notifier: number };
     assert.ok(Date.now() - h.notifier < 30_000, "the daemon saw a notifier ask");
   } finally {
