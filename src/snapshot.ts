@@ -1,6 +1,8 @@
+import { spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { matchesAny, userHome } from "./paths.js";
 
 /**
@@ -108,6 +110,8 @@ export interface SnapshotRecord {
   skipped?: string;
   /** How many secrets files weren't copied. */
   leftOut?: number;
+  /** How long it took. */
+  ms?: number;
   /** Space this snapshot added, when files are shared with the one before. */
   added?: number;
 }
@@ -191,21 +195,13 @@ function newId(forSeq: number): string {
 /** Take the snapshot a request asks for. Never throws: failures come back as `skipped`. */
 export function takeSnapshot(req: SnapshotRequest): SnapshotRecord {
   const base = { for: req.for, kind: req.kind };
-  try {
-    prune(req.settings.keepDays);
-  } catch {
-    // pruning is best effort
-  }
+  const started = Date.now();
   try {
     const full = diskFull();
     if (full) throw new Error(full);
     const rec = req.kind === "file" ? fileSnapshot(req) : folderSnapshot(req);
-    try {
-      trimTo(req.settings.maxTotalBytes ?? DEFAULT_SNAPSHOT_SETTINGS.maxTotalBytes, rec.id);
-    } catch {
-      // the next snapshot tries again
-    }
-    return rec;
+    tidyLater(req.settings);
+    return { ...rec, ms: Date.now() - started };
   } catch (e) {
     return { ...base, id: null, root: req.target, files: 0, bytes: 0, manifestHash: null, skipped: (e as Error).message };
   }
@@ -230,22 +226,48 @@ function diskFull(): string | null {
   }
 }
 
+const TIDY_EVERY_MS = 10 * 60_000;
+
+/**
+ * Remove old snapshots in a process of its own. An agent is waiting on the hook that called this,
+ * and deleting hundreds of thousands of files can take minutes on a slow disk: long enough for
+ * Claude Code to give up on the hook and block everything.
+ */
+function tidyLater(s: SnapshotSettings): void {
+  try {
+    const mark = path.join(snapshotDir(), "..", "tidied");
+    let last = 0;
+    try {
+      last = fs.statSync(mark).mtimeMs;
+    } catch {
+      // never
+    }
+    if (Date.now() - last < TIDY_EVERY_MS) return;
+    fs.writeFileSync(mark, "", { mode: 0o600 });
+    const cli = path.join(path.dirname(fileURLToPath(import.meta.url)), "cli.js");
+    const child = spawn(process.execPath, ["--no-warnings", cli, "tidy-snapshots", String(s.keepDays), String(s.maxTotalBytes ?? DEFAULT_SNAPSHOT_SETTINGS.maxTotalBytes)], { detached: true, stdio: "ignore" });
+    child.on("error", () => {});
+    child.unref();
+  } catch {
+    // the next snapshot tries again
+  }
+}
+
+/** What the tidying process does. */
+export function tidySnapshots(keepDays: number, maxTotalBytes: number): number {
+  const names = fs.existsSync(snapshotDir()) ? fs.readdirSync(snapshotDir()).sort() : [];
+  return prune(keepDays) + trimTo(maxTotalBytes, names[names.length - 1] ?? null);
+}
+
 /** Beside each snapshot: the space it holds that no newer one shares. */
 const sizeFile = (dir: string) => path.join(dir, "size");
 function heldBytes(dir: string): number {
   try {
     return Number(fs.readFileSync(sizeFile(dir), "utf8")) || 0;
   } catch {
-    // from before 0.28: add its files up once
-    let n = 0;
-    try {
-      const m = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8")) as Manifest;
-      for (const e of m.entries) n += e.size ?? 0;
-      fs.writeFileSync(sizeFile(dir), String(n), { mode: 0o600 });
-    } catch {
-      // not a snapshot
-    }
-    return n;
+    // Taken before 0.28. Its files' sizes say little about the space it uses: on a Mac the copies
+    // take none until the originals change. It isn't counted, and goes when it's keepDays old.
+    return 0;
   }
 }
 
@@ -258,7 +280,8 @@ export function trimTo(max: number, keep: string | null): number {
   let removed = 0;
   for (let i = 0; i < names.length && total > max; i++) {
     const name = names[i]!;
-    if (name === keep) continue;
+    // One that holds nothing frees nothing: leave it, and what it can undo.
+    if (name === keep || !held.get(name)) continue;
     total -= removeSnapshot(name);
     removed++;
   }
@@ -270,6 +293,10 @@ function removeSnapshot(name: string): number {
   const dir = path.join(snapshotDir(), name);
   const held = heldBytes(dir);
   let passedOn = 0;
+  if (held === 0) {
+    fs.rmSync(dir, { recursive: true, force: true });
+    return 0;
+  }
   try {
     const m = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8")) as Manifest;
     for (const e of m.entries) {

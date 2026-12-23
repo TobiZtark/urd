@@ -45,6 +45,7 @@ import {
   linkedReason,
   touchedPaths,
   type SnapshotRecord,
+  tidySnapshots,
 } from "./snapshot.js";
 import readline from "node:readline/promises";
 
@@ -645,6 +646,11 @@ async function main(argv: string[]): Promise<number> {
       console.log("It's kept out of git. Don't open or use it yourself, or you'll set off the alarm. Everyday searches over hidden files can find it too.");
       return 0;
     }
+
+    // Started by a snapshot, in the background. Not for people.
+    case "tidy-snapshots":
+      tidySnapshots(Number(args[0]) || 14, Number(args[1]) || Infinity);
+      return 0;
 
     case "sandbox": {
       const want = args[0] ?? "status";

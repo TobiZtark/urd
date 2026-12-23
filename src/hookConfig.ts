@@ -82,7 +82,7 @@ export function commandHandler(command: string): HookHandler {
   const cmd = /--deadline\b/.test(command) ? command : `${command} --deadline ${HOOK_DEADLINE_S}`;
   // Without onFailure, Claude Code runs the call when the hook can't start, crashes, is killed or
   // times out: only exit code 2 blocks. Needs Claude Code 2.1.295 or later (urd doctor checks).
-  return { type: "command", command: cmd, timeout: HOOK_TIMEOUT_S, onFailure: "block", statusMessage: "Checking with Urd" };
+  return { type: "command", command: cmd, timeout: HOOK_TIMEOUT_S, onFailure: "block", statusMessage: "Checking with Urd (taking a while? it may be waiting for you on your phone)" };
 }
 
 function readSettings(file: string): Settings {

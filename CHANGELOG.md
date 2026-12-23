@@ -2,6 +2,12 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.28.1: snapshots no longer hold up the agent
+
+- **Fixed: a check could hang until Claude Code gave up and blocked the command.** 0.28 deleted old snapshots to stay under the new size limit while the agent waited, with no time limit. That now happens in the background.
+- **Fixed: undo copies removed for no reason.** Snapshots from before 0.28 were counted at their full size, though on a Mac they take almost no space, so 0.28 could delete them early. They're no longer counted and go after 14 days, as before.
+- The record says how long a snapshot took when it's more than 3 seconds, and Claude Code's status line says a check may be waiting for you on your phone.
+
 ## 0.28: closing the gaps
 
 The second part of the security review's list. **Run the install script again, then `fly deploy` your relay** so the phone app matches; either order works, and an older phone app keeps working until then.

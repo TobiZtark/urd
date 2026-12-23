@@ -192,3 +192,20 @@ test("the sandbox: root-owned settings, and leaving it is Urd's question", async
   assert.equal(evaluate({ tool_name: "Bash", tool_input: { command: "urd sandbox off" }, cwd: project }, defaultPolicy()).decision, "deny");
   assert.equal(turnSandboxOff(), true);
 });
+
+test("tidying up old snapshots never keeps an agent waiting, and older ones aren't thrown away early", () => {
+  const base = snapshotDir();
+  for (const x of fs.readdirSync(base)) fs.rmSync(path.join(base, x), { recursive: true, force: true });
+  // As Urd before 0.28 left them: no size kept, and full sizes listed.
+  for (let i = 0; i < 40; i++) {
+    const d = path.join(base, `2026-12-01T00-00-${String(i).padStart(2, "0")}-old`);
+    fs.mkdirSync(path.join(d, "data"), { recursive: true });
+    fs.writeFileSync(path.join(d, "manifest.json"), JSON.stringify({ version: 1, id: "x", for: i, kind: "folder", root: project, created: "", entries: [{ path: "a", type: "file", size: 1e9, mode: 420 }], absent: [] }));
+  }
+  fs.rmSync(path.join(base, "..", "tidied"), { force: true });
+  const r = snap({ maxTotalBytes: 1 });
+  assert.equal(r.skipped, undefined);
+  assert.equal(fs.readdirSync(base).length, 41, "nothing is removed while the agent waits");
+  assert.equal(trimTo(1000, r.id), 0, "and the older ones stay until they're 14 days old");
+  assert.equal(fs.readdirSync(base).length, 41);
+});

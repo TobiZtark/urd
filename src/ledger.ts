@@ -442,10 +442,12 @@ export class Ledger {
 
   /** Of these tool calls (by the agent's own ids), which has the record never seen? */
   unseen(ids: string[]): string[] {
-    const q = this.db.prepare("SELECT 1 FROM entries WHERE seq > ? AND json_extract(input, '$._tool_use_id') = ? LIMIT 1");
-    // Recent calls are near the end: a full scan per id would be slow on a long record.
+    if (!ids.length) return [];
+    // One pass over the recent entries, however many ids: a pass for each would hold every agent up.
     const from = Math.max(0, (this.last()?.seq ?? 0) - 50_000);
-    return ids.filter((id) => !q.get(from, id));
+    const want = new Set(ids);
+    for (const r of this.db.prepare("SELECT json_extract(input, '$._tool_use_id') AS id FROM entries WHERE seq > ?").iterate(from) as Iterable<{ id: string | null }>) if (r.id) want.delete(r.id);
+    return ids.filter((id) => want.has(id));
   }
 
   /** MCP tools the record shows as having run. */

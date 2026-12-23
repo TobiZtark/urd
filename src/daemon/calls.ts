@@ -69,7 +69,7 @@ export function snapshotSummary(r: SnapshotRecord): string {
     ? r.files === 0
       ? `Noted that ${file} didn't exist yet`
       : `Saved ${file} (${size})`
-    : `Saved ${r.files} files (${size}) from ${r.root}${r.leftOut ? `, leaving out ${r.leftOut} secrets file${r.leftOut === 1 ? "" : "s"}` : ""}`;
+    : `Saved ${r.files} files (${size}) from ${r.root}${r.leftOut ? `, leaving out ${r.leftOut} secrets file${r.leftOut === 1 ? "" : "s"}` : ""}${(r.ms ?? 0) > 3000 ? `, in ${Math.round(r.ms! / 1000)} seconds` : ""}`;
 }
 
 export const noCopyReason = (why: string) =>
