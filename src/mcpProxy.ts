@@ -15,6 +15,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { request, type Endpoint } from "./client.js";
+import { userNodeOptions } from "./paths.js";
 
 interface JsonRpc {
   jsonrpc?: string;
@@ -55,6 +56,14 @@ function lines(onLine: (line: string) => void): (chunk: Buffer) => void {
   };
 }
 
+/** Your environment for the real server, with your own NODE_OPTIONS put back. */
+function serverEnv(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  if (userNodeOptions()) env.NODE_OPTIONS = userNodeOptions();
+  delete env.URD_NODE_OPTIONS;
+  return env;
+}
+
 export interface ProxyOptions {
   ep: Endpoint;
   server: string;
@@ -71,7 +80,7 @@ export function runMcpProxy(opts: ProxyOptions): Promise<number> {
   const stdout = opts.stdout ?? process.stdout;
   const log = opts.log ?? ((l: string) => process.stderr.write(`[urd mcp ${opts.server}] ${l}\n`));
   const cwd = opts.cwd ?? process.cwd();
-  const child = spawn(opts.command[0]!, opts.command.slice(1), { stdio: ["pipe", "pipe", "inherit"], cwd });
+  const child = spawn(opts.command[0]!, opts.command.slice(1), { stdio: ["pipe", "pipe", "inherit"], cwd, env: serverEnv() });
   const toClient = (msg: unknown) => stdout.write(JSON.stringify(msg) + "\n");
   const toServer = (text: string) => child.stdin.write(text + "\n");
 

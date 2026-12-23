@@ -66,6 +66,8 @@ export interface Manifest {
   entries: ManifestEntry[];
   /** Paths that did not exist when the snapshot was taken (a new file about to be written). */
   absent: string[];
+  /** The real place of root when the snapshot was taken, with any links resolved. */
+  realRoot?: string;
 }
 
 /** What goes into the record. */
@@ -88,8 +90,45 @@ export function snapshotDir(): string {
 
 const CLONE = fs.constants.COPYFILE_FICLONE;
 
+function realOrNull(p: string): string | null {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Is every folder between root and this file a real folder? If one is a link, putting the file
+ * back would write wherever the link points: outside the project, over someone's ~/.ssh.
+ */
+function throughLink(root: string, rel: string): boolean {
+  if (path.isAbsolute(rel) || rel.split("/").includes("..")) return true;
+  let d = root;
+  for (const part of path.dirname(rel).split("/")) {
+    if (part === "." || part === "") continue;
+    d = path.join(d, part);
+    try {
+      if (!fs.lstatSync(d).isDirectory()) return true;
+    } catch {
+      return false; // not there: it will be made
+    }
+  }
+  return false;
+}
+
 function sha256File(file: string): string {
-  return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+  // In pieces, so a large file doesn't have to fit in memory.
+  const h = crypto.createHash("sha256");
+  const fd = fs.openSync(file, "r");
+  try {
+    const buf = Buffer.allocUnsafe(1024 * 1024);
+    let n: number;
+    while ((n = fs.readSync(fd, buf, 0, buf.length, null)) > 0) h.update(buf.subarray(0, n));
+  } finally {
+    fs.closeSync(fd);
+  }
+  return h.digest("hex");
 }
 
 export function sha256(data: string | Buffer): string {
@@ -149,7 +188,7 @@ function fileSnapshot(req: SnapshotRequest): SnapshotRecord {
   const id = newId(req.for);
   const dir = path.join(snapshotDir(), id);
   fs.mkdirSync(path.join(dir, "data"), { recursive: true, mode: 0o700 });
-  const manifest: Manifest = { version: 1, id, for: req.for, kind: "file", root, created: new Date().toISOString(), entries: [], absent: [] };
+  const manifest: Manifest = { version: 1, id, for: req.for, kind: "file", root, realRoot: realOrNull(root) ?? undefined, created: new Date().toISOString(), entries: [], absent: [] };
   let bytes = 0;
   let st: fs.Stats | null = null;
   try {
@@ -162,7 +201,7 @@ function fileSnapshot(req: SnapshotRequest): SnapshotRecord {
   } else if (st.isFile()) {
     if (st.size > 200 * 1024 * 1024) throw new Error("file is over 200 MB, not saved");
     fs.copyFileSync(file, path.join(dir, "data", name), CLONE);
-    manifest.entries.push({ path: name, type: "file", size: st.size, mode: st.mode & 0o7777, sha256: sha256File(file) });
+    manifest.entries.push({ path: name, type: "file", size: st.size, mode: st.mode & 0o7777, sha256: sha256File(path.join(dir, "data", name)) });
     bytes = st.size;
   } else if (st.isSymbolicLink()) {
     manifest.entries.push({ path: name, type: "symlink", link: fs.readlinkSync(file) });
@@ -181,7 +220,7 @@ function folderSnapshot(req: SnapshotRequest): SnapshotRecord {
   const dir = path.join(snapshotDir(), id);
   const data = path.join(dir, "data");
   fs.mkdirSync(data, { recursive: true, mode: 0o700 });
-  const manifest: Manifest = { version: 1, id, for: req.for, kind: "folder", root, created: new Date().toISOString(), entries: [], absent: [] };
+  const manifest: Manifest = { version: 1, id, for: req.for, kind: "folder", root, realRoot: realOrNull(root) ?? undefined, created: new Date().toISOString(), entries: [], absent: [] };
   const exclude = new Set(req.settings.exclude);
   const started = Date.now();
   let bytes = 0;
@@ -217,7 +256,10 @@ function folderSnapshot(req: SnapshotRequest): SnapshotRecord {
         } catch {
           continue; // unreadable file: skip it
         }
-        manifest.entries.push({ path: relPath, type: "file", size: st.size, mode: st.mode & 0o7777 });
+        // The fingerprint is of the saved copy, and the manifest's own fingerprint is in Urd's signed
+        // record: a copy changed later, even to the same size, is noticed.
+        const saved = path.join(data, relPath);
+        manifest.entries.push({ path: relPath, type: "file", size: fs.statSync(saved).size, mode: st.mode & 0o7777, sha256: sha256File(saved) });
       } else if (st.isSymbolicLink()) {
         manifest.entries.push({ path: relPath, type: "symlink", link: fs.readlinkSync(src) });
       }
@@ -275,6 +317,10 @@ export interface RestorePlan {
   unchanged: number;
   /** Snapshot copies that no longer match their manifest. */
   damaged: string[];
+  /** Files whose folder is now a link leading elsewhere: never touched. */
+  linked: string[];
+  /** Saved without a fingerprint (by Urd before 0.27), so a changed copy can't be noticed. */
+  unchecked: string[];
 }
 
 function sameContent(a: string, b: string, expectedSize?: number): boolean {
@@ -290,10 +336,16 @@ function sameContent(a: string, b: string, expectedSize?: number): boolean {
 }
 
 export function planRestore(manifest: Manifest, dataDir: string, exclude: string[] = DEFAULT_SNAPSHOT_SETTINGS.exclude): RestorePlan {
-  const plan: RestorePlan = { root: manifest.root, restore: [], recreate: [], remove: [], newer: [], unchanged: 0, damaged: [] };
+  const plan: RestorePlan = { root: manifest.root, restore: [], recreate: [], remove: [], newer: [], unchanged: 0, damaged: [], linked: [], unchecked: [] };
   const known = new Set<string>();
+  // The project folder itself was replaced by a link, or moved behind one.
+  const rootMoved = manifest.realRoot !== undefined && (realOrNull(manifest.root) ?? manifest.realRoot) !== manifest.realRoot;
   for (const e of manifest.entries) {
     known.add(e.path);
+    if (rootMoved || throughLink(manifest.root, e.path)) {
+      plan.linked.push(e.path);
+      continue;
+    }
     const current = path.join(manifest.root, e.path);
     const saved = path.join(dataDir, e.path);
     if (e.type === "file") {
@@ -307,6 +359,7 @@ export function planRestore(manifest: Manifest, dataDir: string, exclude: string
         plan.damaged.push(e.path);
         continue;
       }
+      if (!e.sha256) plan.unchecked.push(e.path);
       if (!fs.existsSync(current)) plan.recreate.push(e.path);
       else if (sameContent(current, saved, e.size)) plan.unchanged++;
       else plan.restore.push(e.path);
@@ -323,6 +376,10 @@ export function planRestore(manifest: Manifest, dataDir: string, exclude: string
     }
   }
   for (const a of manifest.absent) {
+    if (rootMoved || throughLink(manifest.root, a)) {
+      plan.linked.push(a);
+      continue;
+    }
     if (fs.existsSync(path.join(manifest.root, a))) plan.remove.push(a);
   }
   if (manifest.kind === "folder") {
@@ -352,6 +409,16 @@ export function planRestore(manifest: Manifest, dataDir: string, exclude: string
   return plan;
 }
 
+export function linkedReason(plan: RestorePlan): string {
+  return `a folder in the project is now a link leading somewhere else (${plan.linked.slice(0, 3).join(", ")}${plan.linked.length > 3 ? ` and ${plan.linked.length - 3} more` : ""}), and undoing would write there. Nothing was restored; remove the link and try again`;
+}
+
+/** Leave some files as they are now (another agent changed them since). */
+export function without(plan: RestorePlan, keep: Set<string>): RestorePlan {
+  const f = (l: string[]) => l.filter((x) => !keep.has(x));
+  return { ...plan, restore: f(plan.restore), recreate: f(plan.recreate), remove: f(plan.remove), newer: f(plan.newer) };
+}
+
 /** The paths a restore will touch, for taking a backup before undoing. */
 export function touchedPaths(plan: RestorePlan, exact: boolean): string[] {
   return [...plan.restore, ...plan.recreate, ...plan.remove, ...(exact ? plan.newer : [])];
@@ -359,10 +426,13 @@ export function touchedPaths(plan: RestorePlan, exact: boolean): string[] {
 
 export function executeRestore(manifest: Manifest, dataDir: string, plan: RestorePlan, exact: boolean): void {
   if (plan.damaged.length > 0) throw new Error(`the snapshot is damaged (${plan.damaged.length} files don't match), so nothing was restored`);
+  if (plan.linked.length > 0) throw new Error(linkedReason(plan));
   const byPath = new Map(manifest.entries.map((e) => [e.path, e]));
   for (const rel of [...plan.restore, ...plan.recreate]) {
     const e = byPath.get(rel)!;
     const dest = path.join(manifest.root, rel);
+    // Looked at again right before writing: something may have changed since the plan.
+    if (throughLink(manifest.root, rel)) throw new Error(`${path.dirname(rel)} became a link to somewhere else, so the undo stopped there`);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     if (e.type === "symlink") {
       fs.rmSync(dest, { force: true });
@@ -378,10 +448,15 @@ export function executeRestore(manifest: Manifest, dataDir: string, plan: Restor
     }
     const tmp = `${dest}.urd-restore-${process.pid}`;
     fs.copyFileSync(path.join(dataDir, rel), tmp, CLONE);
+    if (e.sha256 && sha256File(tmp) !== e.sha256) {
+      fs.rmSync(tmp, { force: true });
+      throw new Error(`the saved copy of ${rel} was changed after it was taken, so the undo stopped there`);
+    }
     if (e.mode !== undefined) fs.chmodSync(tmp, e.mode);
     fs.renameSync(tmp, dest);
   }
   for (const rel of [...plan.remove, ...(exact ? plan.newer : [])]) {
+    if (throughLink(manifest.root, rel)) throw new Error(`${path.dirname(rel)} became a link to somewhere else, so the undo stopped there`);
     fs.rmSync(path.join(manifest.root, rel), { force: true });
   }
 }

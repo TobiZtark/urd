@@ -94,7 +94,13 @@ test("reads and edits Cursor can't ask about are denied with a reason, not waved
 });
 
 test("MCP calls, notes, and the record", async () => {
-  assert.deepEqual(await cursor({ hook_event_name: "beforeMCPExecution", mcp_server_name: "github", tool_name: "list_issues", tool_input: {} }), {});
+  // The first look-up on a server nobody has used asks; once it has run, the server's look-ups don't.
+  const list = { hook_event_name: "beforeMCPExecution", mcp_server_name: "github", tool_name: "list_issues", tool_input: {} };
+  assert.equal((await cursor(list)).permission, "ask");
+  assert.equal((await cursor(list)).permission, "ask");
+  await cursor({ hook_event_name: "postToolUse", tool_name: "MCP:list_issues", tool_input: {} });
+  assert.deepEqual(await cursor(list), {});
+  assert.deepEqual(await cursor({ ...list, tool_name: "get_issue" }), {});
   assert.deepEqual(await cursor({ hook_event_name: "postToolUse", tool_name: "Shell", tool_input: {}, tool_use_id: "t1" }), {});
   assert.deepEqual(await cursor({ hook_event_name: "sessionStart", session_id: "s" }), {});
   const log = (await request(ep, "GET", "/log?n=50")).json as { entries: Array<{ agent: string; tool: string }> };

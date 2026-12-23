@@ -23,7 +23,7 @@ export interface SandboxRules {
   home: string;
 }
 
-const URD_PATHS = ["/usr/local/var/urd/**", "/usr/local/etc/urd/**", "/usr/local/lib/urd/**", "/var/lib/urd/**", "/etc/urd/**", "/opt/urd/**"];
+const URD_PATHS = ["/Library/Urd/**", "/usr/local/var/urd/**", "/usr/local/etc/urd/**", "/usr/local/lib/urd/**", "/var/lib/urd/**", "/etc/urd/**", "/opt/urd/**"];
 const HOOK_FILES = ["~/.claude/settings.json", "~/.claude/settings.local.json", "~/.cursor/hooks.json", "~/.gemini/config/hooks.json"];
 
 export function sandboxRules(policy: { secretPaths: string[]; notSecretPaths: string[]; protectedPaths: string[] }, home: string): SandboxRules {

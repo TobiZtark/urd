@@ -28,7 +28,7 @@ export const SUGGEST_AT = 5;
 /** Can't be undone from this computer, or Urd can't tell what it does: these keep asking. */
 const HIGH_BLAST = new Set([
   "git-force-push", "git-push-protected", "git-push-delete", "sql-destructive", "database-wipe", "cloud-delete", "infra-apply-unattended",
-  "rm-root-or-home", "disk-destroy", "protected-path-write", "broad-kill", "urd-undo",
+  "rm-root-or-home", "disk-destroy", "protected-path-write", "broad-kill", "urd-undo", "home-folder-change",
   "unanalyzable", "dynamic-command", "unresolved-argument", "inline-code-risky",
 ]);
 

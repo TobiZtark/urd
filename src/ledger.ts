@@ -404,6 +404,60 @@ export class Ledger {
     return row ?? null;
   }
 
+  /**
+   * Files that other sessions edited after an entry, inside a folder: undoing that entry shouldn't
+   * throw their work away. Known from the copy Urd saves before each edit; changes made by shell
+   * commands can't be told apart.
+   */
+  laterEditsByOthers(seq: number, root: string): Array<{ file: string; agent: string; session: string | null; seq: number }> {
+    const me = this.get(seq);
+    if (!me) return [];
+    const rows = this.db
+      .prepare(
+        `SELECT s.input AS input, c.seq AS seq, c.agent AS agent, c.session_id AS session_id FROM entries s JOIN entries c ON c.seq = json_extract(s.input, '$.for')
+          WHERE s.seq > ? AND s.tool = 'Snapshot' AND json_extract(s.input, '$.kind') = 'file' AND c.seq > ? AND c.agent NOT IN ('user', 'urd', 'local')
+            AND NOT (c.agent = ? AND c.session_id IS ?)`,
+      )
+      .all(seq, seq, me.agent, me.session_id) as Array<{ input: string; seq: number; agent: string; session_id: string | null }>;
+    const out = new Map<string, { file: string; agent: string; session: string | null; seq: number }>();
+    for (const r of rows) {
+      const s = JSON.parse(r.input) as { root?: string; file?: string };
+      if (!s.root || !s.file) continue;
+      const rel = path.relative(root, path.join(s.root, s.file));
+      if (rel.startsWith("..") || path.isAbsolute(rel)) continue;
+      out.set(rel, { file: rel, agent: r.agent, session: r.session_id, seq: r.seq });
+    }
+    return [...out.values()];
+  }
+
+  /** Every entry of one session that has files saved for it, newest first. */
+  sessionSnapshotSeqs(agent: string, session: string | null, cwd: string | null): number[] {
+    return (this.db
+      .prepare(
+        `SELECT DISTINCT c.seq AS seq FROM entries s JOIN entries c ON c.seq = json_extract(s.input, '$.for')
+          WHERE s.tool = 'Snapshot' AND json_extract(s.input, '$.skipped') IS NULL AND c.agent = ? AND c.session_id IS ? AND c.cwd IS ? ORDER BY c.seq DESC`,
+      )
+      .all(agent, session, cwd) as Array<{ seq: number }>).map((r) => r.seq);
+  }
+
+  /** Of these tool calls (by the agent's own ids), which has the record never seen? */
+  unseen(ids: string[]): string[] {
+    const q = this.db.prepare("SELECT 1 FROM entries WHERE seq > ? AND json_extract(input, '$._tool_use_id') = ? LIMIT 1");
+    // Recent calls are near the end: a full scan per id would be slow on a long record.
+    const from = Math.max(0, (this.last()?.seq ?? 0) - 50_000);
+    return ids.filter((id) => !q.get(from, id));
+  }
+
+  /** MCP tools the record shows as having run. */
+  mcpToolsUsed(): string[] {
+    return (this.db.prepare("SELECT DISTINCT tool FROM entries WHERE tool LIKE 'mcp\\_\\_%' ESCAPE '\\' AND decision IN ('ran', 'pass')").all() as Array<{ tool: string }>).map((r) => r.tool);
+  }
+
+  /** When the record starts. */
+  firstTime(): string | null {
+    return (this.db.prepare("SELECT ts FROM entries ORDER BY seq LIMIT 1").get() as { ts: string } | undefined)?.ts ?? null;
+  }
+
   snapshots(limit = 20): LedgerEntry[] {
     const rows = this.db
       .prepare("SELECT * FROM entries WHERE tool = 'Snapshot' ORDER BY seq DESC LIMIT ?")

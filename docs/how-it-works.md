@@ -14,7 +14,10 @@ urd undo 41              # put the files back (asks to confirm)
 
 Files the agent deleted or changed come back, and files it created are removed. Files created later are left alone unless you add `--exact`. Every undo saves what it replaces first, so `urd undo` prints the command to reverse it.
 
-Each snapshot's fingerprint is written to Urd's signed record. If a snapshot is altered afterwards, `urd undo` refuses to restore it.
+Every saved file has a fingerprint, and the list of them is fingerprinted in Urd's signed record. If a copy is altered afterwards, even to the same size, `urd undo` refuses to restore it. Snapshots taken before 0.27 have no fingerprint for each file: `urd undo` says so, and the dashboard won't use them.
+
+- **Another session's work is kept.** Files a different agent session edited after the action you're undoing are left as they are, and listed. Add `--include-others` to put them back too. Urd knows this from the copies it saves before each edit, so changes another session made with a shell command aren't recognised.
+- **Links.** If a folder in the project has become a link leading somewhere else, undo stops: it would write there.
 
 Undo covers files on your computer. It can't take back a `git push`, a sent message or an API call, which is why those ask you first.
 
@@ -22,7 +25,13 @@ Undo covers files on your computer. It can't take back a `git push`, a sent mess
 
 When a Claude Code session starts, Urd checks the hooks and permissions in your Claude Code settings. If they changed since the last session, or hooks were switched off, you get a warning in Claude Code. Changing your theme doesn't count.
 
-Urd **never approves anything on its own**. It can only add a prompt or a block on top of your agent's own permission rules, never remove one.
+Urd **never says yes by itself**. With no objection it says nothing, and your agent's own permission rules decide, in shadow mode too. When you approve something on your phone, or gave a time-limited, standing or trusted-session approval that covers it, Urd passes your yes on and the agent doesn't ask you a second time.
+
+## Is anything getting past the hook?
+
+If Claude Code stopped calling Urd's hook, nothing would reach Urd and nothing would look wrong. So Urd compares Claude Code's own session files with its record: `urd doctor` does it for the last day, and the notifier every half hour, with an alert if an action ran here that Urd never saw. It reads ids, times, tool names and folder names, never what the actions were.
+
+**Cloud sessions aren't on your computer.** In the Claude desktop app, a session runs where the environment menu says: **Local** is your computer, **Cloud** is Anthropic's. Urd checks local sessions only. `urd doctor` says when Claude Code was opened here but ran nothing here.
 
 ## Agents that start agents
 
@@ -52,8 +61,8 @@ urd shadow off                  # end it early (also from the phone or dashboard
 ```
 
 While it's on, everyday actions that would ask you (`rm -rf` inside a project, `git clean`,
-`find -delete`, writing outside the project) are let through, written to the record and
-snapshotted, so `urd undo` still works for each one. It never quietens:
+`find -delete`, writing outside the project) get no question from Urd: your agent's own permission prompts
+still apply. They're written to the record and snapshotted, so `urd undo` still works for each one. It never quietens:
 
 - anything **critical**: still blocked, like `rm -rf ~`, decoys and switching Urd off;
 - anything that can't be approved for good: **secrets**, **sending data out**, **publishing**,
@@ -103,7 +112,7 @@ The relay is a small server you deploy yourself: `fly launch` with the included 
 ## Cursor, MCP servers, and a dashboard
 
 - **Cursor** shares the same policy, record, phone approvals and stop button. The install scripts connect it through Cursor's system-wide hooks file (`/Library/Application Support/Cursor/hooks.json`), which agents can't change, and every check fails closed. Cursor can't show an approval prompt for file reads and edits, so Urd sends those to your phone, or blocks them with a reason if no phone is paired.
-- **MCP servers.** Urd looks inside every MCP tool call's arguments: a path to a secrets file, a protected file, or a shell command for a "run command" tool is checked like the real thing. Claude Code and Cursor send MCP calls through their hooks already. For other MCP clients, put Urd in front of the server:
+- **MCP servers.** Urd looks inside every MCP tool call's arguments: a path to a secrets file, a protected file, or a shell command for a "run command" tool is checked like the real thing, and so is SQL that drops tables or changes every row. Tools whose names say they delete, send, publish or move money ask every time. **The first call to a new tool asks once**; look-ups (`get_…`, `list_…`, `search_…`) are remembered for the whole server. Tools already in your record count as used. To turn first-use questions off, set `mcp-first-use: low` in the policy; servers behind `urd mcp` don't ask them. Claude Code and Cursor send MCP calls through their hooks already. For other MCP clients, put Urd in front of the server:
 
   ```
   urd mcp --name files -- npx -y @modelcontextprotocol/server-filesystem ~/code
@@ -154,13 +163,14 @@ This:
 
 - creates a system user (`_urd` on macOS, `urd` on Linux) that owns the record;
 - copies Urd and its own copy of Node.js to a root-owned folder, so an agent can't swap the program;
-- runs the daemon on a Unix socket in a folder only that user can write to, so nobody can impersonate it;
+- runs the daemon on a Unix socket in a folder only that user can write to, so nobody can impersonate it, and answers only you and root: other accounts can have their own agents' calls checked, nothing more;
+- checks that every folder above Urd's own belongs to root. Homebrew on an Intel Mac makes `/usr/local/lib` and its neighbours yours, so an agent could swap Urd's folder for another; there, Urd goes in `/Library/Urd` instead, and an earlier install is moved with its policy and record;
 - connects Claude Code through a **root-owned managed setting**, so an agent can't remove the hook;
 - puts the policy in a root-owned file. Editing it needs your password: `sudo nano /usr/local/etc/urd/policy.yaml` on macOS, `/etc/urd/policy.yaml` on Linux. Changes apply on the next tool call.
 
 ### What the installer changes
 
-Every file and setting, so you can check before running it with sudo (the scripts are about 240 lines on macOS and 140 on Linux, and print each step):
+Every file and setting, so you can check before running it with sudo (the scripts are about 270 lines on macOS and 150 on Linux, and print each step):
 
 | | macOS | Linux |
 | --- | --- | --- |
@@ -175,6 +185,8 @@ Every file and setting, so you can check before running it with sudo (the script
 | Cursor hook | `/Library/Application Support/Cursor/hooks.json` | `/etc/cursor/hooks.json` |
 | Antigravity hook | `~/.gemini/config/hooks.json` | `~/.gemini/config/hooks.json` |
 | Notifications | "Urd Notifications" app in `/usr/local/lib/urd`, started by `~/Library/LaunchAgents/dev.urd.notify.plist` | |
+
+Where Homebrew owns `/usr/local` (Intel Macs), the `/usr/local/…` folders in this table are under `/Library/Urd/` instead, except the `urd` link.
 
 It also removes Urd's development-mode hooks from your own `~/.claude/settings.json` and `~/.cursor/hooks.json`. Nothing is downloaded while it runs. The uninstall scripts remove all of the above (add `--keep-record` to keep the record).
 
@@ -214,7 +226,8 @@ A broken policy edit doesn't weaken Urd: the daemon keeps the last good policy a
 Urd is built to fail closed:
 
 - Urd always answers before the agent's hook time limit runs out, because Claude Code and Cursor run a call anyway once they stop waiting. Each hook states its limit (`--deadline`), and the daemon fits any wait for your phone inside it. If it can't, the answer is no. Without a stated limit, Urd assumes an old 30-second hook. If an agent does stop waiting, the record says the call may have run, never that it was denied.
-- If the daemon is down, slow or errors, Claude Code blocks the call. Production installs do this with the hook command's exit code 2; development installs with `onFailure: "block"`.
+- If the daemon is down, slow or errors, Claude Code blocks the call. `urd hook` says no itself when it can't reach the daemon, and `onFailure: "block"` in the hook's settings covers the hook crashing, being killed or not starting. Claude Code honours that from 2.1.295; `urd doctor` fails on anything older.
+- The hook starts with an empty environment and fixed paths, so variables like `NODE_OPTIONS` can't load code into it.
 - If the record can't be written, the call is not allowed.
 - Malformed calls, unknown detectors and unanalyzable commands are treated as risky, never as safe.
 - Requests from web browsers to the daemon are refused.
@@ -238,7 +251,7 @@ sudo urd rotate-keys --phone       # a new phone-link key; unpairs your phones, 
 
 ## What's tested
 
-- `npm test` runs on every change, on macOS and Linux: the policy and its detectors, the bypass suite (every scripted way around Urd we know of, published with its results as the [bypass benchmark](benchmark.md)), the red-team suite (`test/redteam.test.ts`), fail-closed drills (daemon killed, hung or restarted; relay down), the record (tampering, forged signatures, a cut-short record), undo, pairing and phone approvals (replays, forgeries, unconfirmed phones), every agent's hooks, the MCP proxy, search, the dashboard's access rules, trusted sessions, diffs, shadow mode, joining a company, fingerprint-signed approvals (a simulated fingerprint reader: wrong site, no fingerprint check, moved or replayed signatures), crash and crash-loop alerts, record copies and restoring them, replacing keys, plan approvals, and agents that start agents (the family tree from a process table, stopping a family including agents started later, secrets shared in a family, fan-out alerts).
+- `npm test` runs on every change, on macOS and Linux: the policy and its detectors, the bypass suite (ways around Urd that were found and closed, published with their results as the [bypass benchmark](benchmark.md)), the red-team suite (`test/redteam.test.ts`), fail-closed drills (daemon killed, hung or restarted; relay down), the record (tampering, forged signatures, a cut-short record), undo, pairing and phone approvals (replays, forgeries, unconfirmed phones), every agent's hooks, the MCP proxy, search, the dashboard's access rules, trusted sessions, diffs, shadow mode, joining a company, fingerprint-signed approvals (a simulated fingerprint reader: wrong site, no fingerprint check, moved or replayed signatures), crash and crash-loop alerts, record copies and restoring them, replacing keys, plan approvals, and agents that start agents (the family tree from a process table, stopping a family including agents started later, secrets shared in a family, fan-out alerts).
 - The bypass benchmark is checked on every change: CI fails if any case fails or if [benchmark.md](benchmark.md) doesn't match the code.
 - The phone app, driven in headless Chromium against a local relay: pairing, matching codes, approving, and stopping all agents.
 - The separate-user setup on Linux, with a `urd` user running the daemon and a `dev` user attacking it: editing the record, stopping the daemon, rewriting the policy, replacing the program, faking the socket and overwriting the managed hook all failed.
@@ -248,10 +261,12 @@ sudo urd rotate-keys --phone       # a new phone-link key; unpairs your phones, 
 
 Urd is a guardrail that reads every command before it runs, not a sandbox. It catches what a command line shows, and asks when it can't tell. A program that does something different from what its command line says gets past it. A real boundary for secrets needs the operating system to refuse the read: `urd run` adds the operating system's sandbox for agents without hooks, and `sudo urd lock` makes secrets files unchangeable.
 
-- **Scripts are read once, just before they run.** Shell, Python, Node, Perl and Ruby scripts the command runs are checked by their text (up to 64 KB). A script that changes between the check and the run, one over 64 KB, a compiled program, and code a script loads from other files (Python imports, `require`) aren't checked. `make` is judged by its command line only.
+- **Scripts are read once, just before they run.** Shell, Python, Node, Perl and Ruby scripts the command runs are checked by their text (up to 64 KB). A script that changes between the check and the run, one over 64 KB, and a compiled program (`gcc x.c -o x && ./x`) aren't checked. A Makefile's rules, the project files a script imports and pytest's `conftest.py` are read for the worst only: deleting your home folder, reading secrets, uploads, publishing, changing Urd.
+- **Containers and other machines.** What runs inside a container can't be seen, so Urd asks when one is given your home folder, the disk or Docker itself. Commands sent over `ssh` are read, but not what they start there.
+- **MCP tools are judged by name and arguments.** A tool that deletes things but calls itself `tidy` asks the first time only.
 - **Some whole-folder reads include secrets.** `grep -r` and `rg --hidden` over a folder holding a `.env` are caught; `tar czf out.tgz .` or `zip -r` aren't, unless they send the result somewhere.
 
-- **Scripts can do anything.** `make clean` or `npm run reset` can delete files, and Urd only sees the command, not the script. Low-risk commands aren't snapshotted, so add a rule raising such scripts to medium if they matter to you.
+- **Scripts can delete project files.** `make clean` or `npm run reset` can delete files in the project without a question. Low-risk commands aren't snapshotted, so add a rule raising such scripts to medium if they matter to you.
 - **Snapshots live in your home folder** (`~/.urd/snapshots`), because only you can read your files. Agents are blocked from touching that folder by policy, and tampering is detected by fingerprint, but a determined program running as you could delete snapshots.
 - **Truncation without a relay.** Without a paired phone, deleting the newest entries isn't detectable on the machine alone. With one, the relay's copy of the latest fingerprint catches it (within about 2 seconds of the last entry).
 - **Your phone is the key.** On a phone paired since 0.23 that has a fingerprint or face reader, Approve needs your fingerprint or face; otherwise anyone holding it unlocked can approve unless you turned on the fingerprint check in the app. Unpair a lost phone with `sudo urd unpair --all`.

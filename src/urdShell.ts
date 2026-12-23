@@ -15,7 +15,7 @@ import { projectFacts } from "./publishCheck.js";
 import { takeSnapshot, type SnapshotRequest } from "./snapshot.js";
 import { agentOf, findUnconnected, listProcesses } from "./agents.js";
 import { loadPolicy } from "./policy.js";
-import { userHome } from "./paths.js";
+import { userHome, userNodeOptions } from "./paths.js";
 import { sandboxRules, testSandbox, wrapInSandbox } from "./sandbox.js";
 
 export const SHIM_NAMES = ["bash", "sh", "zsh"] as const;
@@ -395,11 +395,12 @@ export async function runMain(argv: string[], ep: Endpoint): Promise<number> {
     PATH: `${dir}${path.delimiter}${process.env.PATH ?? ""}`,
     SHELL: path.join(dir, (SHIM_NAMES as readonly string[]).includes(userShell) ? userShell : "bash"),
     URD_SHIMS: dir,
-    ...(electron ? {} : { NODE_OPTIONS: `${process.env.NODE_OPTIONS ? process.env.NODE_OPTIONS + " " : ""}--import ${JSON.stringify(pathToFileURL(path.join(dir, "node-preload.mjs")).href)}` }),
+    ...(electron ? {} : { NODE_OPTIONS: `${userNodeOptions() ? userNodeOptions() + " " : ""}--import ${JSON.stringify(pathToFileURL(path.join(dir, "node-preload.mjs")).href)}` }),
     PYTHONPATH: `${path.join(dir, "python")}${process.env.PYTHONPATH ? path.delimiter + process.env.PYTHONPATH : ""}`,
     URD_AGENT: agent,
     URD_SESSION: session,
   };
+  delete env.URD_NODE_OPTIONS;
   delete env.URD_SHELL_LAST;
   delete env.URD_SHELL_DEPTH;
   // The operating system's sandbox: the agent's own code can't read or change secrets files either.

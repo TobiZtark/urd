@@ -109,3 +109,8 @@ export function matchesAny(absPath: string, globs: string[], home: string): bool
     return globToRegExp(pattern).test(absPath);
   });
 }
+
+/** Your own NODE_OPTIONS, which the urd command keeps away from Urd itself and hands to what it starts. */
+export function userNodeOptions(): string {
+  return process.env.URD_NODE_OPTIONS ?? process.env.NODE_OPTIONS ?? "";
+}

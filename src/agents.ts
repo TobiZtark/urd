@@ -69,6 +69,7 @@ export interface Proc {
   pid: number;
   ppid: number;
   args: string;
+  uid?: number;
   /** The user the process runs as. */
   user?: string;
 }

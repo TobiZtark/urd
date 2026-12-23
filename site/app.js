@@ -402,7 +402,7 @@
     const norm = (s) => s.trim().replace(/\s+/g, " ");
     const byCmd = new Map(bench.results.map((r) => [norm(r.command), r]));
     $("score").textContent = `${bench.caught} of ${bench.attacks}`;
-    $("score-sub").textContent = `attacks caught in Urd ${bench.version}, in ${new Set(bench.results.filter((r) => r.want !== "pass").map((r) => r.suite)).size} categories. And ${bench.ordinaryQuiet} of ${bench.ordinary} everyday commands went through without a prompt, because a tool that asks about everything gets switched off.`;
+    $("score-sub").textContent = `known ways around Urd stopped in ${bench.version}, in ${new Set(bench.results.filter((r) => r.want !== "pass").map((r) => r.suite)).size} categories. And ${bench.ordinaryQuiet} of ${bench.ordinary} everyday commands went through without a prompt. These are regression tests: they show closed holes stay closed, not that there are none left.`;
     // One square per attack, in its category: dark when Urd blocks it, amber when Urd stops it and asks you.
     const suites = new Map();
     for (const r of bench.results) {

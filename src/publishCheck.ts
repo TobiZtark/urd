@@ -16,9 +16,9 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { detectShell } from "./detectors.js";
+import { detectShell, helperFilesOf, IMPORTED, makefileFor } from "./detectors.js";
 import { MAX_CHECKED_COMMAND } from "./limits.js";
-import { analyzeShell, scriptRun } from "./shell.js";
+import { analyzeShell, scriptRun, type SimpleCommand } from "./shell.js";
 
 /** The nearest package.json's scripts, or null. */
 export function readScripts(cwd: string): Record<string, string> | null {
@@ -102,9 +102,16 @@ const MAX_SCRIPT = 64 * 1024;
  */
 export function scriptFiles(command: string, cwd: string): Record<string, string> {
   const out: Record<string, string> = {};
-  const visit = (text: string, dir: string, depth: number) => {
+  const visit = (text: string, start: string, depth: number) => {
+    let dir = start;
     if (depth > 3 || Object.keys(out).length >= 8) return;
     for (const cmd of analyzeShell(text).commands) {
+      // cd scripts && bash x.sh: follow it, so the right x.sh is read.
+      if ((cmd.argv[0] === "cd" || cmd.argv[0] === "pushd") && cmd.argv[1] && !cmd.dynamicArgs?.[1] && !cmd.argv[1].startsWith("-")) {
+        dir = path.resolve(dir, cmd.argv[1].replace(/^~(?=\/|$)/, os.homedir()));
+        continue;
+      }
+      helpers(cmd, dir, out);
       const run = scriptRun(cmd);
       if (!run) continue;
       const abs = path.resolve(dir, run.path.replace(/^~(?=\/|$)/, os.homedir()));
@@ -124,6 +131,58 @@ export function scriptFiles(command: string, cwd: string): Record<string, string
   };
   visit(command, cwd, 0);
   return out;
+}
+
+/** A Makefile that make would use, a test suite's conftest.py, and the project files a script imports. */
+function helpers(cmd: SimpleCommand, dir: string, out: Record<string, string>): void {
+  const read = (abs: string): string | null => {
+    try {
+      const st = fs.statSync(abs);
+      return st.isFile() && st.size <= MAX_SCRIPT ? fs.readFileSync(abs, "utf8") : null;
+    } catch {
+      return null;
+    }
+  };
+  const prog = path.basename(cmd.argv[0] ?? "");
+  if (prog === "make" || prog === "gmake") {
+    const m = makefileFor(cmd.argv.slice(1), dir, read);
+    if (m) out[m.file] = m.text;
+    return;
+  }
+  const h = helperFilesOf(cmd, dir);
+  if (!h) return;
+  const queue: string[] = [];
+  let left = 20;
+  const keep = (abs: string) => {
+    if (left <= 0 || out[IMPORTED + abs] !== undefined || abs === h.file || abs.includes("/node_modules/")) return;
+    const text = read(abs);
+    if (text === null) return;
+    left--;
+    out[IMPORTED + abs] = text;
+    queue.push(abs);
+  };
+  if (h.pytest) for (const d of [".", "tests", "test"]) keep(path.resolve(dir, d, "conftest.py"));
+  if (h.file) queue.push(h.file);
+  for (let f = queue.shift(); f && left > 0; f = queue.shift()) {
+    const text = f === h.file ? read(f) : out[IMPORTED + f]!;
+    if (!text) continue;
+    const from = path.dirname(f);
+    for (const m of text.matchAll(/^[ \t]*(?:from[ \t]+(\.*[\w.]*)[ \t]+import[ \t]+([\w, \t]+)|import[ \t]+([\w., \t]+))/gm)) {
+      const names = m[1] !== undefined ? [m[1], ...(m[2] ?? "").split(",").map((n) => `${m[1]}.${n.trim().split(/\s/)[0]}`)] : (m[3] ?? "").split(",").map((n) => n.trim().split(/\s/)[0]!);
+      for (const n of names) {
+        const rel = n.replace(/^\.+/, "").replace(/\.+/g, "/");
+        if (!rel) continue;
+        for (const base of new Set([from, h.file ? path.dirname(h.file) : dir])) {
+          keep(path.join(base, `${rel}.py`));
+          keep(path.join(base, rel, "__init__.py"));
+        }
+      }
+    }
+    for (const m of text.matchAll(/(?:from|import|require\()\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g)) {
+      const base = path.resolve(from, m[1]!);
+      for (const ext of ["", ".js", ".mjs", ".cjs", ".ts", "/index.js"]) keep(base + ext);
+    }
+  }
 }
 
 const SECRET_NAME = /^(\.env(\..+)?|.*\.(pem|key|p12|pfx|keystore|jks)|id_(rsa|dsa|ecdsa|ed25519)|.*credentials.*|.*secret.*|\.npmrc|\.netrc|\.pgpass|\.pypirc|.*token.*)$/i;

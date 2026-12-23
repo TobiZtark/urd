@@ -57,8 +57,7 @@ test("while it's on, everyday actions go through and are recorded; the rest stil
   assert.equal(r.status, 200);
 
   const rm = await hook("rm -rf build");
-  assert.equal(decisionOf(rm), "allow");
-  assert.match(rm.hookSpecificOutput.permissionDecisionReason, /shadow mode/);
+  assert.equal(decisionOf(rm), "pass", "no opinion: the agent's own settings still decide");
   assert.equal(decisionOf(await hook("git push --force origin feature")), "ask", "force pushes still ask");
   assert.equal(decisionOf(await hook("cat .env")), "ask", "secrets still ask");
   assert.equal(decisionOf(await hook("rm -rf ~")), "deny", "critical is still blocked");

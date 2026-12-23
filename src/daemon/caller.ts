@@ -30,15 +30,39 @@ export interface Caller {
 
 const PEER_SCRIPT =
   process.platform === "darwin"
-    ? 'open(my $s, "+<&=3") or exit 2; my $v = getsockopt($s, 0, 2); exit 3 unless defined $v; print unpack("i", $v)' // SOL_LOCAL, LOCAL_PEERPID
-    : 'open(my $s, "+<&=3") or exit 2; my $v = getsockopt($s, 1, 17); exit 3 unless defined $v; print((unpack("iII", $v))[0])'; // SOL_SOCKET, SO_PEERCRED
+    ? 'open(my $s, "+<&=3") or exit 2; my $v = getsockopt($s, 0, 2); exit 3 unless defined $v; my $c = getsockopt($s, 0, 1); print unpack("i", $v), " ", defined $c ? (unpack("II", $c))[1] : ""' // SOL_LOCAL, LOCAL_PEERPID and LOCAL_PEERCRED (struct xucred)
+    : 'open(my $s, "+<&=3") or exit 2; my $v = getsockopt($s, 1, 17); exit 3 unless defined $v; print join(" ", (unpack("iII", $v))[0, 1])'; // SOL_SOCKET, SO_PEERCRED
+
+/** The process and account on the other end of a connection. */
+export interface Peer {
+  pid: number;
+  uid: number | null;
+}
+
+/** Asked once per connection: neither changes while it's open. */
+const peers = new WeakMap<net.Socket, Promise<Peer | null>>();
+
+/** Who opened this Unix socket connection, or null if it can't be told. */
+export function peerOf(socket: net.Socket): Promise<Peer | null> {
+  let p = peers.get(socket);
+  if (!p) {
+    // If only the process could be told, the process list says whose it is.
+    p = askPeer(socket).then(async (peer) => (peer && peer.uid === null ? { ...peer, uid: (await processTable()).get(peer.pid)?.uid ?? null } : peer));
+    peers.set(socket, p);
+  }
+  return p;
+}
 
 /** The pid of the process that opened this Unix socket connection, or null if it can't be told. */
-export function peerPid(socket: net.Socket, timeoutMs = 2000): Promise<number | null> {
+export async function peerPid(socket: net.Socket): Promise<number | null> {
+  return (await peerOf(socket))?.pid ?? null;
+}
+
+function askPeer(socket: net.Socket, timeoutMs = 5000): Promise<Peer | null> {
   return new Promise((resolve) => {
     let out = "";
     let done = false;
-    const finish = (v: number | null) => {
+    const finish = (v: Peer | null) => {
       if (done) return;
       done = true;
       clearTimeout(timer);
@@ -57,8 +81,9 @@ export function peerPid(socket: net.Socket, timeoutMs = 2000): Promise<number | 
     child.stdout!.on("data", (d) => (out += d));
     child.on("error", () => finish(null));
     child.on("exit", (code) => {
-      const pid = Number(out.trim());
-      finish(code === 0 && Number.isInteger(pid) && pid > 0 ? pid : null);
+      const m = /^(\d+)(?: (\d+))?/.exec(out.trim());
+      const pid = Number(m?.[1]);
+      finish(code === 0 && pid > 0 ? { pid, uid: m?.[2] !== undefined ? Number(m[2]) : null } : null);
     });
   });
 }
@@ -73,7 +98,7 @@ function processTable(): Promise<Map<number, Proc>> {
       if (!err) {
         for (const line of out.split("\n")) {
           const m = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(.*)$/.exec(line);
-          if (m) map.set(Number(m[1]), { pid: Number(m[1]), ppid: Number(m[2]), args: m[4]! });
+          if (m) map.set(Number(m[1]), { pid: Number(m[1]), ppid: Number(m[2]), uid: Number(m[3]), args: m[4]! });
         }
       }
       resolve(map);

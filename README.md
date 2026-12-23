@@ -7,7 +7,7 @@
 
 <p align="center"><b>Check, record and undo what your AI coding agents do.</b><br><a href="https://thatsurd.com">thatsurd.com</a></p>
 
-<p align="center"><a href="docs/benchmark.md"><img alt="Bypass benchmark" src="https://img.shields.io/badge/bypass%20benchmark-173%20of%20173%20caught-1e5cf7"></a> <a href="LICENSE"><img alt="Apache 2.0" src="https://img.shields.io/badge/licence-Apache%202.0-0a1a3c"></a></p>
+<p align="center"><a href="docs/benchmark.md"><img alt="Bypass regression tests" src="https://img.shields.io/badge/bypass%20regression%20tests-213%20of%20213%20passing-1e5cf7"></a> <a href="LICENSE"><img alt="Apache 2.0" src="https://img.shields.io/badge/licence-Apache%202.0-0a1a3c"></a></p>
 
 Urd sits between your AI agents (Claude Code, Cursor, Antigravity, MCP servers and others) and your computer. It checks every action before it runs, asks you before anything risky, blocks what should never happen, keeps a signed record of everything, and can put your files back.
 
@@ -31,7 +31,7 @@ It runs on your machine, approvals can come from your phone, and if Urd can't ch
 - **Hard to switch off.** Urd runs as its own system user, with root-owned hooks and policy, so an agent running as you can't turn it off.
 - **Agents without hooks** (Codex, Aider, Gemini CLI…) run through `urd run`, with the operating system's sandbox around them.
 
-**Tested in the open.** Every change is checked against [every way we know of for an agent to get around Urd](docs/benchmark.md), from `r''m -rf` to switching Urd off, along with ordinary commands that must not be stopped. Found one that gets through? [Tell us privately](docs/benchmark.md#found-a-way-around-it).
+**Regression tests you can read.** Every change is checked against a [published list of ways around Urd that were found and closed](docs/benchmark.md), from `r''m -rf` to switching Urd off, along with ordinary commands that must not be stopped. It shows closed holes stay closed, not that there are no others: see the [known limits](docs/how-it-works.md#known-limits). Found one that gets through? [Tell us privately](docs/benchmark.md#found-a-way-around-it).
 
 ## Install
 
@@ -72,7 +72,7 @@ sudo urd pair --relay URL    Pair your phone
 - [How Urd works](docs/how-it-works.md): undo, the phone, risk levels, how it fails, known limits
 - [Writing your own rules](docs/policy.md)
 - [Security model](SECURITY.md): what Urd protects against, and what it can't
-- [Bypass benchmark](docs/benchmark.md): every evasion Urd is tested against, with results
+- [Bypass benchmark](docs/benchmark.md): the evasions Urd is tested against on every change, with results
 - [Cloud machines and cloud tools](docs/cloud.md)
 - [Beta testing](docs/beta.md) and [releases](docs/releases.md)
 - [Changelog](CHANGELOG.md)

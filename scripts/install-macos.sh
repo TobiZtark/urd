@@ -35,12 +35,23 @@ if [[ ! -f "$SRC_DIR/dist/src/cli.js" ]]; then
   exit 1
 fi
 
-LIB=/usr/local/lib/urd
-ETC=/usr/local/etc/urd
-VAR=/usr/local/var/urd
-RUN=/usr/local/var/run/urd
+source "$SRC_DIR/scripts/install-paths.sh"
+# Urd's files go under /usr/local when only root can change it. Homebrew on an Intel Mac makes
+# /usr/local/lib and its neighbours yours, so an agent running as you could swap Urd's root-owned
+# folder for its own copy; there, Urd goes in /Library/Urd instead.
+PREFIX=/usr/local
+if ! WHY=$(unsafe_parent /usr/local/lib && unsafe_parent /usr/local/etc && unsafe_parent /usr/local/var); then
+  PREFIX=/Library/Urd
+  echo "$WHY can be changed by accounts other than root (Homebrew does this on Intel Macs), so Urd installs in $PREFIX instead."
+  mkdir -p "$PREFIX"; chown root:wheel "$PREFIX"; chmod 755 "$PREFIX"
+  if ! WHY=$(unsafe_parent "$PREFIX"); then echo "$WHY can be changed by accounts other than root too, so there's no safe place to install Urd. Fix its ownership first." >&2; exit 1; fi
+fi
+LIB=$PREFIX/lib/urd
+ETC=$PREFIX/etc/urd
+VAR=$PREFIX/var/urd
+RUN=$PREFIX/var/run/urd
 # Urd writes and rotates its own logs here (5 MB, 3 old copies): urd.log and urd-decisions.jsonl.
-LOGDIR=/usr/local/var/log/urd
+LOGDIR=$PREFIX/var/log/urd
 LOG=$LOGDIR/urd.log
 SOCK="$RUN/urd.sock"
 PLIST=/Library/LaunchDaemons/dev.urd.daemon.plist
@@ -70,14 +81,7 @@ rm -rf "$LIB"
 mkdir -p "$LIB/bin"
 cp -R "$SRC_DIR/dist" "$SRC_DIR/node_modules" "$SRC_DIR/dashboard" "$SRC_DIR/package.json" "$LIB/"
 cp "$(readlink -f "$NODE_BIN" 2>/dev/null || echo "$NODE_BIN")" "$LIB/node"
-cat > "$LIB/bin/urd" <<EOF
-#!/bin/sh
-: "\${URD_SOCKET:=$SOCK}"
-: "\${URD_POLICY:=$ETC/policy.yaml}"
-: "\${URD_HOME:=$VAR}"
-export URD_SOCKET URD_POLICY URD_HOME
-exec "$LIB/node" --no-warnings "$LIB/dist/src/cli.js" "\$@"
-EOF
+write_launcher "$SRC_DIR/scripts/launcher.sh" "$LIB/bin/urd" "$LIB" "$ETC" "$VAR" "$SOCK"
 chown -R root:wheel "$LIB"
 mkdir -p "$LIB/shims"
 "$LIB/node" --no-warnings "$LIB/dist/src/cli.js" install-shims "$LIB/shims" --command "/usr/bin/env URD_SOCKET=$SOCK URD_PORT= $LIB/bin/urd" >/dev/null
@@ -87,6 +91,16 @@ mkdir -p /usr/local/bin
 ln -sf "$LIB/bin/urd" /usr/local/bin/urd
 
 echo "3/6 Creating folders for the policy, the record and the socket"
+if [[ "$PREFIX" != /usr/local && -d /usr/local/var/urd && ! -e "$VAR" ]]; then
+  # An earlier Urd kept its files where an agent could swap them: move them, then remove the old copy.
+  echo "  Moving the policy and record from /usr/local. Look over the policy afterwards: sudo nano $ETC/policy.yaml"
+  launchctl bootout system "$PLIST" 2>/dev/null || true
+  for _ in $(seq 1 40); do launchctl print system/dev.urd.daemon >/dev/null 2>&1 || break; sleep 0.25; done
+  mkdir -p "$PREFIX/var" "$PREFIX/etc"
+  mv /usr/local/var/urd "$VAR"
+  [[ -d /usr/local/etc/urd ]] && mv /usr/local/etc/urd "$ETC"
+  rm -rf /usr/local/lib/urd /usr/local/var/run/urd
+fi
 mkdir -p "$ETC" "$VAR" "$RUN" "$LOGDIR"
 chown root:wheel "$ETC"; chmod 755 "$ETC"
 chown _urd:_urd "$VAR"; chmod 700 "$VAR"
@@ -129,6 +143,8 @@ cat > "$PLIST" <<EOF
     <string>daemon</string>
     <string>--socket</string>
     <string>$SOCK</string>
+    <string>--allow-uid</string>
+    <string>$(id -u "$TARGET_USER")</string>
     <string>--log-file</string>
     <string>$LOG</string>
   </array>
@@ -238,5 +254,9 @@ fi
 
 sudo -u "$TARGET_USER" URD_USER_HOME="$TARGET_HOME" "$LIB/bin/urd" doctor || true
 echo
+if WHY=$(unsafe_parent /usr/local/bin); then :; else
+  echo "Note: $WHY isn't owned by root, so another program could replace the urd command there."
+  echo "      For anything with sudo, use the full path: sudo $LIB/bin/urd ..."
+fi
 echo "Done: Urd $VERSION. Restart Claude Code and Cursor so they load the new hooks."
 echo "Edit the policy with: sudo nano $ETC/policy.yaml   (changes apply on the next tool call)"

@@ -45,6 +45,11 @@ ETC=/etc/urd
 VAR=/var/lib/urd
 SOCK=/run/urd/urd.sock
 
+source "$SRC_DIR/scripts/install-paths.sh"
+for d in /opt /etc /var/lib; do
+  WHY=$(unsafe_parent "$d") || { echo "$WHY can be changed by accounts other than root, so an agent could swap Urd's files there. Fix its ownership first (it should belong to root)." >&2; exit 1; }
+done
+
 echo "1/5 Creating the urd system user"
 id urd >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin urd
 
@@ -52,14 +57,7 @@ echo "2/5 Copying Urd and Node.js to $LIB"
 rm -rf "$LIB"; mkdir -p "$LIB/bin"
 cp -R "$SRC_DIR/dist" "$SRC_DIR/node_modules" "$SRC_DIR/dashboard" "$SRC_DIR/package.json" "$LIB/"
 cp "$(readlink -f "$NODE_BIN")" "$LIB/node"
-cat > "$LIB/bin/urd" <<EOF
-#!/bin/sh
-: "\${URD_SOCKET:=$SOCK}"
-: "\${URD_POLICY:=$ETC/policy.yaml}"
-: "\${URD_HOME:=$VAR}"
-export URD_SOCKET URD_POLICY URD_HOME
-exec "$LIB/node" --no-warnings "$LIB/dist/src/cli.js" "\$@"
-EOF
+write_launcher "$SRC_DIR/scripts/launcher.sh" "$LIB/bin/urd" "$LIB" "$ETC" "$VAR" "$SOCK"
 mkdir -p "$LIB/shims"; "$LIB/node" --no-warnings "$LIB/dist/src/cli.js" install-shims "$LIB/shims" --command "/usr/bin/env URD_SOCKET=$SOCK URD_PORT= $LIB/bin/urd" >/dev/null
 chown -R root:root "$LIB"; chmod -R go-w "$LIB"; chmod 755 "$LIB/bin/urd" "$LIB/node"
 ln -sf "$LIB/bin/urd" /usr/local/bin/urd
@@ -87,7 +85,7 @@ Group=urd
 Environment=URD_HOME=$VAR
 Environment=URD_POLICY=$ETC/policy.yaml
 Environment=URD_USER_HOME=$TARGET_HOME
-ExecStart=$LIB/node --no-warnings $LIB/dist/src/cli.js daemon --socket $SOCK
+ExecStart=$LIB/node --no-warnings $LIB/dist/src/cli.js daemon --socket $SOCK --allow-uid $(id -u "$TARGET_USER")
 StateDirectory=urd
 StateDirectoryMode=0700
 RuntimeDirectory=urd

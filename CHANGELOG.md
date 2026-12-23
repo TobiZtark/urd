@@ -2,6 +2,21 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.27: fixes from a security review
+
+An adversarial review of 0.26.2 found holes. This release closes the most serious ones, each with a test. **Run the install script again** after updating, so the hook, launcher and daemon settings change too.
+
+- **The hook fails closed when it crashes.** Claude Code only blocks on the hook's own "no"; a hook that crashed or couldn't start let the call run. The hook now says to block on any failure (Claude Code 2.1.295 or later; `urd doctor` fails on older versions).
+- **A clean start for the hook.** It ignores the environment it's started in, so `NODE_OPTIONS` and the like can't load code into it.
+- **Install location checked.** On Macs where Homebrew owns `/usr/local`, an agent could have swapped Urd's folder. The installer checks every parent folder, uses `/Library/Urd` there, and moves an existing install with its policy and record.
+- **Undo checks every file.** Folder snapshots now fingerprint each saved copy, undo refuses to write through links, and files another session edited since are left alone (`--include-others` to include them). **Rolling back a long session** no longer misses its oldest changes.
+- **Shadow mode gives no opinion** instead of "yes", so your agent's own permission settings still apply. Expect Claude Code's usual prompts for commands it doesn't already allow.
+- **Other accounts on the computer** can no longer read the record, see status or stop your agents through Urd's socket.
+- **MCP tools.** The first call to a tool no agent has used here asks once. Tools that delete, send, publish or move money ask every time, and destructive SQL is recognised. Tools already in your record aren't asked about as new.
+- **More commands understood:** Makefile rules, project files a script imports, `conftest.py`, `awk`'s `system()`, `ssh` and git aliases that run commands, containers given your files, moving whole folders, `rsync --delete`, tunnels, gists and making a repository public, new git remotes, `LD_PRELOAD` and `NODE_OPTIONS`, CI workflows, refunds through Stripe's CLI, and scripts run after a `cd`. Some of these ask where Urd was silent before.
+- **`urd doctor` notices silence.** It compares Claude Code's session files with the record and fails if an action never reached Urd. If Claude Code was opened here but everything ran in the cloud, it says that instead. The notifier checks too, and alerts.
+- **Plainer claims.** The bypass benchmark is described as what it is: regression tests for holes found and closed.
+
 ## 0.26.2: requests you can read at a glance
 
 - **The phone's request card, rewritten.** It reads top to bottom: who wants to do what, in plain words; the exact command, always shown (long ones fold to four lines, with "Show all of it"); then **Why Urd asked**, **What Urd found** (the technical reason) and **If you approve** (whether Urd can undo it). The hidden "Show the details" is gone.

@@ -1,6 +1,6 @@
 # Writing your own rules
 
-Urd's policy is one YAML file. On an installed Mac it's `/usr/local/etc/urd/policy.yaml` (Linux: `/etc/urd/policy.yaml`), owned by root so agents can't edit it. Change it with:
+Urd's policy is one YAML file. On an installed Mac it's `/usr/local/etc/urd/policy.yaml` (or `/Library/Urd/etc/urd/policy.yaml` where Homebrew owns `/usr/local`; Linux: `/etc/urd/policy.yaml`), owned by root so agents can't edit it. Change it with:
 
 ```sh
 sudo nano /usr/local/etc/urd/policy.yaml
@@ -22,7 +22,7 @@ urd check Write ./config/production.yml
 | `high` | You're asked first: in the agent, or on your phone when you're away. |
 | `critical` | Always blocked. |
 
-Urd never approves anything on its own: when it has no objection, your agent's own permission prompts still apply.
+When Urd has no objection it says nothing, and your agent's own permission prompts still apply. It answers yes for you only when the yes came from you: on your phone, or through a time-limited, standing or trusted-session approval you gave.
 
 A few checks can't be set lower than Urd ships them, whatever the file says: getting root (`sudo`, `su`) always asks, and handing sudo a password, stopping Urd, and using decoy credentials are always blocked. With root an agent could switch Urd off, so these hold even against an old or edited policy.
 

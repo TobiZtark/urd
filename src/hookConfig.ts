@@ -76,11 +76,13 @@ export function httpHandler(port: number): HookHandler {
 
 /**
  * A hook that runs `urd hook`, which talks to the daemon's Unix socket.
- * Exit code 2 blocks the call, so any failure fails closed, on any Claude Code version.
+ * Exit code 2 blocks the call when Urd can't be reached; onFailure blocks it when the hook itself fails.
  */
 export function commandHandler(command: string): HookHandler {
   const cmd = /--deadline\b/.test(command) ? command : `${command} --deadline ${HOOK_DEADLINE_S}`;
-  return { type: "command", command: cmd, timeout: HOOK_TIMEOUT_S, statusMessage: "Checking with Urd" };
+  // Without onFailure, Claude Code runs the call when the hook can't start, crashes, is killed or
+  // times out: only exit code 2 blocks. Needs Claude Code 2.1.295 or later (urd doctor checks).
+  return { type: "command", command: cmd, timeout: HOOK_TIMEOUT_S, onFailure: "block", statusMessage: "Checking with Urd" };
 }
 
 function readSettings(file: string): Settings {
@@ -194,8 +196,7 @@ export function hookStatus(file = claudeSettingsPath(), managedFile: string | nu
             current: everyEvent && Number(h.timeout ?? 0) >= HOOK_TIMEOUT_S && /deadline/.test(String(h.command ?? h.url ?? "")),
             timeout: Number(h.timeout ?? 0) || undefined,
             target: (h.url ?? h.command) as string,
-            // Command hooks fail closed through exit code 2.
-            failsClosed: h.type === "command" || h.onFailure === "block",
+            failsClosed: h.onFailure === "block",
           };
         }
       }

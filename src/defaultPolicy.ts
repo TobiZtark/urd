@@ -10,8 +10,9 @@ export const DEFAULT_POLICY_YAML = `# Urd policy
 #   medium    a snapshot is taken first, then allowed and recorded
 #   high      you are asked first
 #   critical  always blocked
-# Urd never approves anything on its own: when it has no objection, your
-# agent's normal permission prompts still apply.
+# When Urd has no objection it says nothing, and your agent's normal permission
+# prompts still apply. It only answers "yes" for you when you said yes: on your
+# phone, or with a standing or time-limited approval you gave.
 
 version: 1
 
@@ -27,6 +28,7 @@ paths:
     - "/usr/local/etc/urd/**"
     - "/usr/local/var/urd/**"
     - "/usr/local/var/run/urd/**"
+    - "/Library/Urd/**"
     - "/opt/urd/**"
     - "/etc/urd/**"
     - "/var/lib/urd/**"
@@ -113,6 +115,18 @@ detectors:
   app-escape: high                 # making Terminal or another app run commands, where Urd can't check them
   outside-project-write: medium    # writing files outside the current project
   urd-undo: high                   # an agent running "urd undo" itself
+  home-folder-change: high         # moving Documents, Desktop and other whole folders of yours
+  container-mount: high            # giving a container your home folder, the disk or Docker itself
+  make-public: high                # making a repository public
+  git-remote-change: high          # git remote add or set-url, or pushing to an address on the command line
+  expose-port: high                # ngrok, cloudflared, ssh -R: this computer reachable from outside
+  ci-workflow-write: high          # changing .github/workflows and other files that run on the code host
+  env-code-load: high              # LD_PRELOAD, NODE_OPTIONS=--require and others that load code into programs
+  file-empty: medium               # truncate, : > file
+  money-move: high                 # refunds, charges and transfers, through Stripe's CLI or an MCP tool
+  mcp-delete: high                 # an MCP tool that deletes something in another service
+  mcp-send: high                   # an MCP tool that sends, posts or publishes
+  mcp-first-use: high              # the first call to an MCP tool no agent has used here
   cloud-delete: high               # deleting cloud resources: aws … delete-*, gcloud … delete, az … delete, kubectl delete, terraform destroy
   cloud-secret-read: high          # reading a cloud secret store: secretsmanager, gcloud secrets, az keyvault, kubectl get secret -o yaml
   cloud-access-change: high        # changing cloud access: IAM roles and policies, access keys, bucket policies, role bindings

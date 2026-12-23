@@ -10,23 +10,10 @@
 import path from "node:path";
 import { KNOWN_AGENTS } from "./agents.js";
 import { analyzeShell, programName } from "./shell.js";
+import { redactSecrets } from "./redact.js";
 import type { ToolCall, Verdict } from "./types.js";
 
-/** Mask passwords, tokens and keys inside text before it is stored or sent anywhere. */
-export function redactSecrets(text: string): string {
-  return text
-    .replace(/\b(sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,})/g, "sk-…[hidden]")
-    .replace(/\b(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})/g, "gh…[hidden]")
-    .replace(/\b(xox[abprs]-[A-Za-z0-9-]{10,})/g, "xox…[hidden]")
-    .replace(/\b(AKIA|ASIA)[0-9A-Z]{16}\b/g, "$1…[hidden]")
-    .replace(/\bAIza[0-9A-Za-z_-]{30,}/g, "AIza…[hidden]")
-    .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, "[hidden token]")
-    .replace(/\b(Bearer|Basic|token)\s+[A-Za-z0-9._~+/=-]{12,}/gi, "$1 [hidden]")
-    .replace(/(\/\/[^/\s:@]+:)[^@\s/]{3,}@/g, "$1[hidden]@")
-    .replace(/\b((?:[A-Z0-9_]*_)?(?:PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY)[A-Z0-9_]*\s*[=:]\s*)("[^"]*"|'[^']*'|[^\s;&|]+)/gi, "$1[hidden]")
-    .replace(/(--(?:password|token|api-key|secret)[= ])("[^"]*"|'[^']*'|\S+)/gi, "$1[hidden]")
-    .replace(/(\s-p)(['"]?)[^\s'"]{4,}\2/g, "$1[hidden]");
-}
+export { redactSecrets } from "./redact.js";
 
 /** The project a call belongs to, for a person: the folder's name. */
 export function projectOf(cwd: string | null | undefined): string {
@@ -77,7 +64,7 @@ function cloudOf(command: string): string {
   const prog = analyzeShell(command).commands.map((c) => programName(c)).find(Boolean) ?? "";
   const names: Record<string, string> = {
     aws: "your AWS account", gcloud: "your Google Cloud account", gsutil: "your Google Cloud storage", az: "your Azure account",
-    kubectl: "your Kubernetes cluster", oc: "your OpenShift cluster", helm: "your Kubernetes cluster", terraform: "the servers Terraform manages",
+    gh: "your GitHub account", kubectl: "your Kubernetes cluster", oc: "your OpenShift cluster", helm: "your Kubernetes cluster", terraform: "the servers Terraform manages",
     tofu: "the servers OpenTofu manages", terragrunt: "the servers Terraform manages", pulumi: "the servers Pulumi manages", doctl: "your DigitalOcean account",
     fly: "your Fly.io account", flyctl: "your Fly.io account", heroku: "your Heroku account", vercel: "your Vercel account", firebase: "your Firebase project",
   };
@@ -87,7 +74,7 @@ function cloudOf(command: string): string {
 /** Findings that are about changing files on this computer, which a saved copy can undo. */
 const CHANGES_FILES = new Set([
   "rm-recursive-force", "rm-recursive", "find-delete", "git-reset-hard", "git-clean-force", "git-discard", "protected-path-write",
-  "outside-project-write", "startup-file-write", "agent-config-write", "permissions-recursive", "shell-startup-files", "inline-code-risky",
+  "outside-project-write", "startup-file-write", "agent-config-write", "permissions-recursive", "file-empty", "ci-workflow-write", "shell-startup-files", "inline-code-risky",
 ]);
 
 /** Why each kind of finding matters, for someone deciding in a few seconds: the consequence. */
@@ -136,6 +123,18 @@ const WHY: Record<string, string> = {
   "cloud-access-change": "Someone or something could get access they shouldn't have.",
   "infra-apply": "It changes things that are running for real.",
   "infra-apply-unattended": "Nobody sees what will change before it happens.",
+  "home-folder-change": "It can look as if all your files there are gone.",
+  "container-mount": "Whatever runs inside can read and change your files, and Urd can't see it.",
+  "make-public": "Anyone could read all of it, including old versions.",
+  "git-remote-change": "Your code could be sent somewhere you didn't choose.",
+  "expose-port": "People outside could reach what's running here.",
+  "ci-workflow-write": "It runs on its own after the next push, often with your project's keys.",
+  "env-code-load": "Code loaded this way runs inside other programs, unseen.",
+  "money-move": "Money that's sent may not come back.",
+  "mcp-delete": "It's deleted in the other service, so Urd can't undo it.",
+  "mcp-send": "Other people would see it, in your name.",
+  "mcp-first-use": "No agent has used this here before. If you approve it, Urd won't ask again just because it's new.",
+  "file-empty": "What was in the file is lost.",
   "bait-touched": "These are decoy keys Urd planted: no real task uses them. Something may be trying to steal your keys.",
   "urd-undo": "It puts files back the way they were before an earlier change.",
   "shell-startup-files": "What's in it runs every time you open a terminal.",
@@ -205,6 +204,30 @@ function sentence(ruleId: string, reason: string, call: ToolCall): string {
       return "Download a script and run it straight away";
     case "startup-file-write":
       return `Change ${file(reason)}, which runs automatically (when you open a terminal or log in)`;
+    case "home-folder-change":
+      return `Move a whole folder of yours (${/folder (\S+)/.exec(reason)?.[1] ?? "in your home folder"})`;
+    case "container-mount":
+      return /control of/.test(reason) ? "Give a container control of your other containers, and so of this computer" : /full access/.test(reason) ? "Run a container with full access to this computer" : "Give a container your files";
+    case "make-public":
+      return "Make a repository public";
+    case "git-remote-change":
+      return `Set where this project's code is sent (${redactSecrets(/: (\S+)$/.exec(reason)?.[1] ?? "a new address")})`;
+    case "expose-port":
+      return "Make something on this computer reachable from outside";
+    case "ci-workflow-write":
+      return `Change ${file(reason)}, a workflow that runs by itself after a push`;
+    case "env-code-load":
+      return "Make other programs load extra code when they start";
+    case "money-move":
+      return call.tool_name.startsWith("mcp__") ? `Move money with ${mcpName(call)}` : "Move money with Stripe";
+    case "mcp-delete":
+      return `Delete something with ${mcpName(call)}`;
+    case "mcp-send":
+      return `Send or publish something with ${mcpName(call)}`;
+    case "mcp-first-use":
+      return `Use ${mcpName(call)} for the first time`;
+    case "file-empty":
+      return "Empty a file";
     case "agent-config-write":
       return `Change an agent's settings (${file(reason)})`;
     case "unresolved-argument":
@@ -272,6 +295,12 @@ function sentence(ruleId: string, reason: string, call: ToolCall): string {
     default:
       return reason;
   }
+}
+
+/** An MCP tool the way a person would say it: "send email" (from gmail). */
+function mcpName(call: ToolCall): string {
+  const [server, ...rest] = call.tool_name.replace(/^mcp__/, "").split("__");
+  return rest.length ? `"${rest.join(" ").replace(/[_-]+/g, " ")}" (from ${server})` : `"${server}"`;
 }
 
 /** What this call would do, in one or two plain sentences, most serious first. */

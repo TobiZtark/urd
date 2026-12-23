@@ -21,7 +21,7 @@ const mdFile = path.join(root, "docs", "benchmark.md");
 const jsonFile = path.join(root, "docs", "benchmark.json");
 const readmeFile = path.join(root, "README.md");
 /** The README's badge carries the headline number. */
-const BADGE = /bypass%20benchmark-\d+%20of%20\d+%20caught/;
+const BADGE = /bypass%20regression%20tests-\d+%20of%20\d+%20passing/;
 
 interface Result {
   suite: string;
@@ -67,8 +67,13 @@ const outcome = (r: Result) => (r.got === "deny" ? "blocked" : r.got === "ask" ?
 
 let md = `# Bypass benchmark
 
-Every way we know of for an agent to get around Urd with a shell command, checked against the
-policy Urd ships with, on every change. Each attack has to be **blocked**, or **stopped so a person
+Ways for an agent to get around Urd with a shell command that were found and closed, checked against
+the policy Urd ships with, on every change. These are regression tests: we wrote them, and a case is
+added when a hole is closed, so a full score shows that closed holes stay closed. It isn't a measure of
+how much an attacker could get past Urd, and it isn't proof there's nothing left. What we know Urd can't
+catch is under [known limits](how-it-works.md#known-limits).
+
+Each attack has to be **blocked**, or **stopped so a person
 can look at it**. Ordinary work alongside them has to **go through without a prompt**, because a
 tool that asks about everything gets switched off.
 
@@ -119,7 +124,7 @@ for (const s of SUITES) {
 const json = JSON.stringify({ ...summary, results: results.map(({ suite, command, want, got, ok, why }) => ({ suite, command, want, got, ok, why })) }, null, 2) + "\n";
 
 const readme = fs.readFileSync(readmeFile, "utf8");
-const readmeNext = readme.replace(BADGE, `bypass%20benchmark-${caught.length}%20of%20${attacks.length}%20caught`);
+const readmeNext = readme.replace(BADGE, `bypass%20regression%20tests-${caught.length}%20of%20${attacks.length}%20passing`);
 
 if (process.argv.includes("--check")) {
   const problems: string[] = [];

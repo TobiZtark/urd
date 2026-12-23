@@ -68,7 +68,7 @@ export function startDashboard(ep: Endpoint, port = 0): Promise<RunningDashboard
         const p = await prepareUndo(ep, Number(url.searchParams.get("seq")));
         if (!p.ok) return send(200, { ok: false, message: p.message });
         const { plan } = p;
-        return send(200, { ok: true, tampered: p.tampered, created: p.created, root: plan.root, restore: plan.restore, recreate: plan.recreate, remove: plan.remove, newer: plan.newer, damaged: plan.damaged, unchanged: plan.unchanged });
+        return send(200, { ok: true, tampered: p.tampered, created: p.created, root: plan.root, restore: plan.restore, recreate: plan.recreate, remove: plan.remove, newer: plan.newer, damaged: plan.damaged, unchanged: plan.unchanged, linked: plan.linked, unchecked: plan.unchecked.length, kept: p.kept });
       }
 
       if (req.method === "GET" && rest.startsWith("/api/")) {

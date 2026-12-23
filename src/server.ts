@@ -34,16 +34,17 @@ import { diffForCall, diffSummary, type FileDiff } from "./diff.js";
 import { CompanyPolicyStore, verifyApprovalAnswer } from "./companyPolicy.js";
 import { LeftoverWatch } from "./daemon/leftovers.js";
 import { readsSecret, sendsOut, SessionTaint } from "./sessionRisk.js";
-import { whoIsCalling, type Caller } from "./daemon/caller.js";
+import { peerOf, whoIsCalling, type Caller } from "./daemon/caller.js";
 import { DecisionLog, type DecidedBy } from "./daemon/decisionLog.js";
 import { Shadow, shadowCovers, SHADOW_MAX_HOURS } from "./shadow.js";
+import { KnownTools } from "./daemon/knownTools.js";
 import { Approvals, noStanding, oneAtATime, type Allowance, TRUST_MINUTES, type Trust } from "./daemon/approvals.js";
 import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writeState, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.26.2";
+export const VERSION = "0.27.0";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -78,6 +79,11 @@ export interface DaemonOptions {
   checkLimitMs?: number;
   /** Where to write one line per decision (default: decisions.jsonl in the data folder). */
   decisionLogFile?: string;
+  /**
+   * Accounts that may read the record, see status and control Urd over the socket. root and Urd's
+   * own user always may. Any account's agents may still be checked. Unset: every local account.
+   */
+  allowUids?: number[];
   /** Who sent a hook call, in place of asking the operating system (tests). */
   callerOf?: (req: http.IncomingMessage) => Promise<Caller | null>;
 }
@@ -205,6 +211,9 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   };
 
   const approvals = new Approvals(dataDir, (why) => log(why));
+  /** When urd notify was last asked to compare Claude Code's session files with the record. First after 5 minutes. */
+  let lastSessionCheck = Date.now() - 25 * 60_000;
+  const known = new KnownTools(dataDir, () => ledger.mcpToolsUsed());
   const shadow = new Shadow(path.join(dataDir, "shadow.json"), (why) => log(why));
   const sessionTaint = new SessionTaint();
   // Which agent started which, from the process table (see daemon/lineage.ts).
@@ -921,6 +930,19 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         verdict.summary = reason;
       }
     }
+    // An MCP tool no agent has used here: you're asked once. What deletes, sends or moves money asks
+    // every time anyway, and a server run through `urd mcp` was put there by you.
+    const newTool = call.tool_name.startsWith("mcp__") && !agent.startsWith("mcp:") && !verdict.matches.some((m) => /^(mcp-|money-)/.test(m.ruleId)) && !known.isKnown(call);
+    if (newTool) {
+      const tier = policy.detectorTiers["mcp-first-use"] ?? "high";
+      const reason = `No agent has used ${call.tool_name.replace(/^mcp__/, "").replace(/__/g, ": ")} here before`;
+      verdict.matches.push({ ruleId: "mcp-first-use", tier, reason });
+      if (tierRank(tier) > tierRank(verdict.tier)) {
+        verdict.tier = tier;
+        verdict.decision = TIER_DECISION[tier];
+        verdict.summary = reason;
+      }
+    }
     const out = taint ? sendsOut(call) : null;
     if (taint && out) {
       const tier = atLeast(policy.detectorTiers["after-secret-outbound"] ?? "high", "high");
@@ -1056,7 +1078,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       });
       log(`#${g.seq} ${g.summary}`);
       noteDecision({ seq: entry.seq, at: Date.now(), explain, outcome: "let through (shadow mode)", agent, project: projectOf(call.cwd) });
-      response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: `Let through by Urd's shadow mode and recorded (Urd #${entry.seq}); it can be undone with urd undo` } };
+      // No opinion, not "yes": the agent's own permission settings still decide, as they would without Urd.
+      response = {};
     }
     shadow.note(verdict, verdict.decision === "deny" ? "blocked" : shadowed ? "quiet" : verdict.decision === "ask" && !standing && !grant && !trust ? "asked" : "pass", {
       seq: entry.seq,
@@ -1306,6 +1329,9 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       const secret = readsSecret(call, verdict);
       if (secret) sessionTaint.mark(agent, call, secret, entry.seq);
     }
+    // A yes on your phone makes a new tool known; a yes on screen shows when the tool runs.
+    if (newTool && told === "ask") known.asked(agent, call);
+    else if (newTool && told !== "deny") known.allowed(call);
     // The agent will ask you on screen: say so, in case you're in another window.
     if (told === "ask") notices.add({ kind: "approval", where: "agent", seq: entry.seq, agent, project: projectOf(call.cwd), text: explainCall(call, verdict) });
     decisionLog.write({
@@ -1343,6 +1369,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
 
   const handlePostToolUse = (call: HookInput, agent = "claude-code", caller: Caller | null = null): Record<string, unknown> => {
     const resp = call.tool_response as Record<string, unknown> | undefined;
+    if (caller?.check !== "other") known.ran(agent, call as ToolCall);
     const failed = !!resp && typeof resp === "object" && (resp.is_error === true || resp.success === false || typeof resp.error === "string");
     ledger.appendEvent({
       agent,
@@ -1390,6 +1417,13 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         return send(res, 403, { error: "unexpected host" });
       }
       const url = new URL(req.url ?? "/", "http://localhost");
+      // Other accounts on this computer may have their agents checked, and nothing else: the record,
+      // the decoys and the stop button belong to the person Urd was installed for.
+      if (opts.socket && opts.allowUids && !(req.method === "POST" && /^\/(hook|run)\/|^\/snapshot$/.test(url.pathname)) && url.pathname !== "/health") {
+        const uid = (await peerOf(req.socket))?.uid ?? null;
+        if (uid === null) return send(res, 403, { error: "Urd couldn't tell which account is asking; try again" });
+        if (uid !== 0 && uid !== process.getuid?.() && !opts.allowUids.includes(uid)) return send(res, 403, { error: "this Urd belongs to another account on this computer" });
+      }
       // For hook calls over the socket, start finding out who sent it while the call is read and checked.
       const callerP: Promise<Caller | null> =
         req.method === "POST" && url.pathname.startsWith("/hook/")
@@ -1497,7 +1531,9 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
             if (after === null) return send(res, 200, { notices: [], last: notices.last() });
             const wait = Math.min(Math.max(Number(url.searchParams.get("wait") ?? 25) || 0, 0), 30) * 1000;
             const list = await notices.after(Number(after) || 0, wait, gone.signal);
-            return send(res, 200, { notices: list, last: notices.last() });
+            const checkSessions = Date.now() - lastSessionCheck > 30 * 60_000;
+            if (checkSessions) lastSessionCheck = Date.now();
+            return send(res, 200, { notices: list, last: notices.last(), ...(checkSessions ? { checkSessions } : {}) });
           }
           case "/trusts":
             return send(res, 200, { trusts: approvals.trustList() });
@@ -1527,6 +1563,10 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
             const e = ledger.findSnapshot(Number(url.searchParams.get("for")));
             return e ? send(res, 200, { entry: e }) : send(res, 404, { error: "no snapshot for that entry" });
           }
+          case "/undo-others":
+            return send(res, 200, { others: ledger.laterEditsByOthers(Number(url.searchParams.get("for")), url.searchParams.get("root") ?? "/") });
+          case "/session-snapshots":
+            return send(res, 200, { seqs: ledger.sessionSnapshotSeqs(url.searchParams.get("agent") ?? "", url.searchParams.get("session") || null, url.searchParams.get("cwd") || null) });
           case "/snapshots": {
             const n = Number(url.searchParams.get("n") ?? 20);
             return send(res, 200, { entries: ledger.snapshots(Number.isFinite(n) ? Math.min(Math.max(n, 1), 500) : 20) });
@@ -1932,6 +1972,21 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         const t = startTrust({ agent: who.agent, session: who.session, cwd: who.cwd, minutes }, "You (sudo urd trust)");
         return t ? send(res, 200, { trust: approvals.trustList().find((x) => x.id === t.id), candidate: who }) : send(res, 400, { error: "Couldn't start it" });
       }
+      // `urd doctor` and `urd notify` compare Claude Code's own session files with the record: which
+      // of these calls did Urd never see? Asked with ids only, never what the calls were.
+      if (req.method === "POST" && url.pathname === "/unseen") {
+        const b = JSON.parse(await readBody(req)) as { calls?: Array<{ id?: unknown; at?: unknown; tool?: unknown; project?: unknown }>; alert?: boolean };
+        const since = ledger.firstTime();
+        const calls = (b.calls ?? []).slice(0, 5000).filter((c) => typeof c.id === "string" && typeof c.at === "string" && since !== null && c.at > since) as Array<{ id: string; at: string; tool?: string; project?: string }>;
+        const missing = new Set(ledger.unseen(calls.map((c) => c.id)));
+        const unseen = calls.filter((c) => missing.has(c.id));
+        if (b.alert && unseen.length && Date.now() - (warnedAt.get("unseen") ?? 0) > 6 * 3_600_000) {
+          warnedAt.set("unseen", Date.now());
+          raise({ kind: "unseen", agent: "claude-code", project: "", text: `Claude Code ran ${unseen.length} action${unseen.length === 1 ? "" : "s"} on this computer that never reached Urd, the latest at ${new Date(unseen[unseen.length - 1]!.at).toLocaleString()}. Its hooks may be off or failing. Run urd doctor.` });
+        }
+        return send(res, 200, { checked: calls.length, unseen });
+      }
+
       // Shadow mode quietens questions, so starting it needs root (sudo urd shadow on). Ending it doesn't.
       if (req.method === "POST" && url.pathname === "/shadow/start") {
         const b = JSON.parse(await readBody(req)) as { token?: string; hours?: unknown };
@@ -2027,8 +2082,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       const addr = server.address();
       const port = typeof addr === "object" && addr ? addr.port : opts.port;
       if (opts.socket) {
-        // Any local user may ask Urd for a verdict; only Urd's own user can
-        // create files in the socket's folder, so nobody can impersonate it.
+        // Any local user may ask Urd for a verdict (everything else checks the account, above); only
+        // Urd's own user can create files in the socket's folder, so nobody can impersonate it.
         fs.chmodSync(opts.socket, 0o666);
         log(`listening on ${opts.socket} (policy: ${policyNow().source}, key ${ledger.keyId() ?? "none"})`);
       } else {

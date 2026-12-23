@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { DEFAULT_POLICY_YAML } from "./defaultPolicy.js";
-import { detectFileTool, detectMcpTool, detectShell, type DetectorContext, type Finding } from "./detectors.js";
+import { dataInUrl, detectFileTool, detectMcpTool, detectShell, type DetectorContext, type Finding } from "./detectors.js";
 import { matchesAny, policyPath, resolveFrom, urdHome, userHome } from "./paths.js";
 import { TIER_DECISION, TIER_ORDER, tierRank, type RuleMatch, type Tier, type ToolCall, type Verdict } from "./types.js";
 import { DEFAULT_SNAPSHOT_SETTINGS, type SnapshotSettings } from "./snapshot.js";
@@ -171,7 +171,7 @@ export function parsePolicy(text: string, source = "policy"): Policy {
   };
   // Urd's own files are always protected, whatever the file says.
   // Always protected, whatever an older policy file lists: Urd itself and the hook files that connect agents to it.
-  policy.protectedPaths.push(path.join(urdHome(), "**"), policyPath(), "~/.gemini/config/hooks.json", "~/.cursor/hooks.json", "~/.claude/settings.json");
+  policy.protectedPaths.push(path.join(urdHome(), "**"), "/Library/Urd/**", policyPath(), "~/.gemini/config/hooks.json", "~/.cursor/hooks.json", "~/.claude/settings.json");
   return policy;
 }
 
@@ -256,6 +256,10 @@ export function evaluate(call: ToolCall, policy: Policy, cwdOverride?: string): 
     findings = detectFileTool(tool, input, ctx);
   } else if (tool.startsWith("mcp__")) {
     findings = detectMcpTool(tool, input, ctx);
+  }
+  if (/^(WebFetch|web_fetch|browse|read_url_content)$/i.test(tool) && typeof input.url === "string") {
+    const sent = dataInUrl(input.url);
+    if (sent) findings.push({ detector: "network-upload", detail: `Opens a web address that carries ${sent}` });
   }
 
   // Say so when the check of what a publish would upload didn't run, so the approval request shows it.

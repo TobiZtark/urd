@@ -17,7 +17,8 @@ How should Urd start?
   1) Shadow mode for the first 48 hours (recommended)
      Urd learns how you work before it starts asking. Everyday actions that would
      ask you (rm -rf inside a project, git clean, find -delete, writing outside the
-     project) are let through, recorded and snapshotted, so urd undo still works.
+     project) get no question from Urd (your agent's own prompts still apply). They are
+     recorded and snapshotted, so urd undo still works.
      Dangerous actions are still blocked. Secrets, sending data out, publishing,
      admin rights, force pushes, pushes to protected branches, wiping databases and
      cloud deletes still ask, every time. After 48 hours Urd tells you what it saw

@@ -748,6 +748,9 @@ async function previewUndo(e, area) {
   const p = await api("/undo-plan?seq=" + e.seq).catch((err) => ({ ok: false, message: err.message }));
   if (!p.ok) return area.replaceChildren(el("p", "note bad", p.message));
   if (p.tampered) return area.replaceChildren(el("p", "note bad", "This snapshot was changed after it was saved, so Urd won't use it."));
+  if (p.linked.length) return area.replaceChildren(el("p", "note bad", "A folder in this project is now a link leading somewhere else, so Urd won't write there. Remove the link and try again."));
+  if (p.damaged.length) return area.replaceChildren(el("p", "note bad", "Some saved copies were changed after they were taken, so Urd won't use them."));
+  if (p.unchecked) return area.replaceChildren(el("p", "note bad", `An older Urd saved these files without a fingerprint for each, so Urd can't tell if they were changed. To use them anyway, run: urd undo ${e.seq}`));
   const n = p.restore.length + p.recreate.length + p.remove.length;
   if (!n) return area.replaceChildren(el("p", "note", "Nothing to undo: the files already match what was saved."));
   const go = btn(`Put ${plural(n, "file")} back`, "primary", async () => {
@@ -766,6 +769,7 @@ async function previewUndo(e, area) {
     ...fileList("Deleted since, will come back", p.recreate),
     ...fileList("Created by the agent, will be removed", p.remove),
     ...fileList("Created later, will be left alone", p.newer),
+    ...fileList("Edited since by another agent session, will be left alone", p.kept.map((k) => k.file)),
     acts,
   );
 }

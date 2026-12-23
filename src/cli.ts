@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { DEFAULT_POLICY_YAML } from "./defaultPolicy.js";
 import { commandHandler, hookStatus, httpHandler, installHook, installManagedHook, uninstallHook } from "./hookConfig.js";
-import { describe, endpointFrom, request } from "./client.js";
+import { describe, endpointFrom, request, type Endpoint } from "./client.js";
 import type { LedgerEntry, VerifyResult } from "./ledger.js";
 import { Ledger } from "./ledger.js";
 import { DEFAULT_PORT, ledgerPath, policyPath, urdHome, userHome } from "./paths.js";
@@ -24,6 +24,7 @@ import { verificationCode } from "./urd-crypto.js";
 import { parseFingerprintKey } from "./webauthn.js";
 import { projectFacts } from "./publishCheck.js";
 import { agentLabel } from "./explain.js";
+import { localCalls } from "./sessions.js";
 import { CHECK_TIME_LIMIT_MS } from "./limits.js";
 import { RotatingFile } from "./daemon/rotatingFile.js";
 import { enroll, fleetPath, machineKeyPath, readFleet } from "./fleet.js";
@@ -40,6 +41,7 @@ import {
   loadManifest,
   planRestore,
   takeSnapshot,
+  linkedReason,
   touchedPaths,
   type SnapshotRecord,
   type SnapshotRequest,
@@ -200,6 +202,8 @@ async function main(argv: string[]): Promise<number> {
         port: port(args),
         socket,
         ledgerFile: ledgerPath(),
+        // The account Urd was installed for (scripts/install-*.sh): other accounts can't read the record or stop agents.
+        ...(args.includes("--allow-uid") ? { allowUids: [Number(flag(args, "--allow-uid"))] } : {}),
         ...(out ? { log: (l: string) => out.write(`${new Date().toISOString()} ${l}`), decisionLogFile: path.join(path.dirname(logFile!), "urd-decisions.jsonl") } : {}),
       });
       const stop = () => d.close().then(() => process.exit(0));
@@ -1137,13 +1141,13 @@ function listPaths(title: string, paths: string[], max = 15): void {
 async function undoCommand(args: string[]): Promise<number> {
   const seq = Number(args.find((a) => /^#?\d+$/.test(a))?.replace("#", ""));
   if (!Number.isInteger(seq) || seq < 1) {
-    console.error("Usage: urd undo <entry number> [--dry-run] [--exact] [--yes]\nFind entry numbers with: urd log   or   urd snapshots");
+    console.error("Usage: urd undo <entry number> [--dry-run] [--exact] [--include-others] [--yes]\nFind entry numbers with: urd log   or   urd snapshots");
     return 2;
   }
   const dryRun = args.includes("--dry-run");
   const exact = args.includes("--exact");
   const ep = endpointFrom(args);
-  const p = await prepareUndo(ep, seq);
+  const p = await prepareUndo(ep, seq, { includeOthers: args.includes("--include-others") });
   if (!p.ok) {
     console.error(p.message);
     return 1;
@@ -1158,11 +1162,17 @@ async function undoCommand(args: string[]): Promise<number> {
     listPaths("Snapshot copies that don't match their record (nothing will be restored)", plan.damaged);
     return 1;
   }
+  if (plan.linked.length > 0) {
+    console.error(`Urd won't do this: ${linkedReason(plan)}.`);
+    return 1;
+  }
+  if (plan.unchecked.length > 0) console.log("  Careful: an older Urd took this snapshot without a fingerprint for each file, so if its copies were changed since, Urd can't tell.\n");
   listPaths("Changed since, will be restored", plan.restore);
   listPaths("Deleted since, will be brought back", plan.recreate);
   listPaths("Created by the agent, will be removed", plan.remove);
   if (exact) listPaths("Created after the snapshot, will be removed (--exact)", plan.newer);
   else listPaths("Created after the snapshot, left in place (add --exact to remove them)", plan.newer);
+  listPaths("Edited since by another agent session, left as they are (add --include-others to restore them too)", p.kept.map((o) => `${o.file}  (${agentLabel(o.agent)}, #${o.seq})`));
   const work = touchedPaths(plan, exact);
   if (work.length === 0) {
     console.log("  Nothing to do: the files already match the snapshot.");
@@ -1186,11 +1196,28 @@ async function undoCommand(args: string[]): Promise<number> {
       return 1;
     }
   }
-  const r = await runUndo(ep, p, exact, "the command line");
+  const r = await runUndo(ep, p, exact, "the command line", { uncheckedOk: true });
   console.log(`\nDone: ${r.files} file(s) put back.`);
   if (r.undoSeq !== null) console.log(`Changed your mind? Reverse it with: urd undo ${r.undoSeq}`);
   else console.error("Warning: Urd isn't running, so this undo couldn't be recorded or reversed later.");
   return 0;
+}
+
+/** From this version, Claude Code honours onFailure: "block" on command hooks. */
+const HOOK_FAILS_CLOSED_SINCE = "2.1.295";
+
+function claudeCodeVersion(): string | null {
+  try {
+    return /\d+\.\d+\.\d+/.exec(execFileSync("claude", ["--version"], { encoding: "utf8", timeout: 10_000, stdio: ["ignore", "pipe", "ignore"] }))?.[0] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function olderThan(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
+  for (let i = 0; i < 3; i++) if (x![i] !== y![i]) return x![i]! < y![i]!;
+  return false;
 }
 
 async function doctor(args: string[]): Promise<number> {
@@ -1275,8 +1302,31 @@ async function doctor(args: string[]): Promise<number> {
 
   const hs = hookStatus();
   if (!hs.installed) bad("Claude Code is not connected; run: urd install-hook");
-  else if (!hs.failsClosed) bad(`Claude Code is connected but would let calls through if Urd is down (${hs.target})`);
+  else if (!hs.failsClosed) bad(`Claude Code is connected but would let a call through if the hook itself fails (${hs.target}). Run the install script again`);
   else ok(`Claude Code is connected and blocks calls if Urd is down (${hs.target}${hs.timeout ? `, waits ${hs.timeout}s` : ""})`);
+  // Without this, a crash of the hook itself lets the call through.
+  const cc = claudeCodeVersion();
+  if (cc && hs.installed) {
+    if (olderThan(cc, HOOK_FAILS_CLOSED_SINCE)) bad(`Claude Code ${cc} runs a tool call anyway when the hook itself crashes or can't start. Update it to ${HOOK_FAILS_CLOSED_SINCE} or later: claude update`);
+    else ok(`Claude Code ${cc} blocks a tool call if the hook itself fails`);
+  }
+  // Claude Code's own session files, against the record.
+  if (health && hs.installed) {
+    try {
+      const local = localCalls(24);
+      const r = await request(ep, "POST", "/unseen", JSON.stringify({ calls: local.calls }), 20_000);
+      if (r.status === 200) {
+        const u = r.json as { checked: number; unseen: Array<{ at: string; tool: string; project: string }> };
+        if (u.unseen.length) {
+          const last = u.unseen[u.unseen.length - 1]!;
+          bad(`Claude Code ran ${u.unseen.length} action(s) here in the last day that never reached Urd, the latest ${last.tool} in ${last.project} at ${new Date(last.at).toLocaleString()}. Restart Claude Code, and check disableAllHooks isn't set`);
+        } else if (u.checked) ok(`Every action Claude Code ran here in the last day reached Urd (${u.checked})`);
+        else if (local.sessions) warn(`Claude Code was opened here in the last day, but ran nothing on this computer. If you were working in it, that was a cloud session, which Urd can't check: choose Local when you start one`);
+      }
+    } catch {
+      // an older daemon, or files that can't be read
+    }
+  }
   const cs = cursorHookStatus();
   if (cs.installed) {
     if (cs.failsClosed) ok(`Cursor is connected and blocks actions if Urd is down (${cs.file})`);
@@ -1287,7 +1337,7 @@ async function doctor(args: string[]): Promise<number> {
   }
   if (hs.installed && hs.current === false) {
     bad(hs.managed
-      ? `The hook is from an older Urd (Claude Code waits only ${hs.timeout ?? "?"}s for it). Update it by running the install script again, or: sudo urd install-hook --managed --command "/usr/local/lib/urd/bin/urd hook --socket /usr/local/var/run/urd/urd.sock"`
+      ? `The hook is from an older Urd (Claude Code waits only ${hs.timeout ?? "?"}s for it). Update it by running the install script again, or: sudo urd install-hook --managed --command "${path.resolve(path.dirname(process.argv[1]!), "../..")}/bin/urd hook --socket ${ep.socket ?? "SOCKET"}"`
       : "The hook is from an older Urd; update it with: urd install-hook");
   }
   try {
@@ -1533,6 +1583,18 @@ function noticeWords(n: { kind: string; where?: string; agent: string; project: 
   return null;
 }
 
+/** Every so often the daemon asks the notifier, which runs as you, to compare Claude Code's session files with the record. */
+async function checkSessions(ep: Endpoint, r: unknown): Promise<void> {
+  if (!(r as { checkSessions?: boolean }).checkSessions) return;
+  try {
+    // Not the last minute: a call just made may still be on its way into the record.
+    const calls = localCalls(24).calls.filter((c) => Date.now() - Date.parse(c.at) > 60_000);
+    await request(ep, "POST", "/unseen", JSON.stringify({ calls, alert: true }), 20_000);
+  } catch {
+    // never gets in the way of notifications
+  }
+}
+
 async function notifyCommand(args: string[]): Promise<number> {
   const ep = endpointFrom(args);
   // For the Mac notifier app: wait a little for new notices and print them, one per line, for it to
@@ -1544,6 +1606,7 @@ async function notifyCommand(args: string[]): Promise<number> {
       return 0;
     }
     const r = (await request(ep, "GET", `/notices?after=${after}&wait=15`, undefined, 25_000)).json as { notices: Array<{ id: number; kind: string; where?: string; agent: string; project: string; text: string }>; last: number };
+    await checkSessions(ep, r);
     const lines = [String(r.last < after ? 0 : Math.max(after, r.last))];
     const clean = (t: string) => t.replace(/[\t\r\n]+/g, " ").slice(0, 300);
     for (const n of r.notices) {
@@ -1585,6 +1648,7 @@ async function notifyCommand(args: string[]): Promise<number> {
       };
       // A restarted daemon counts from 1 again.
       if (r.last < after) after = 0;
+      await checkSessions(ep, r);
       failures = 0;
       for (const n of r.notices) {
         after = Math.max(after, n.id);
@@ -1713,7 +1777,7 @@ async function shadowCommand(args: string[]): Promise<number> {
     if (!t) return console.error("Shadow mode means Urd stops asking about everyday actions, so it needs root: sudo urd shadow on"), 1;
     if (!args.includes("--yes")) {
       console.log(`Shadow mode for ${hours} hours: everyday actions that would ask you (rm -rf in a project, git clean, find -delete,`);
-      console.log("writing outside the project...) are let through, recorded and snapshotted, so urd undo still works.");
+      console.log("writing outside the project...) get no question from Urd; your agent's own prompts still apply. They're recorded and snapshotted, so urd undo still works.");
       console.log("Critical actions are still blocked. Secrets, sending data out, publishing, admin rights, pushes to protected");
       console.log("branches, force pushes, wiping databases and cloud deletes still ask, every time.");
       console.log("When it ends, Urd suggests policy changes based on what it saw.");
