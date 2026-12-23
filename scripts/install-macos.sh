@@ -6,7 +6,7 @@
 # root or _urd instead, so an agent can't touch them without your password.
 #
 # Usage, either:
-#   sudo urd install                       (after: npm install -g @urd/urd, or brew install urd)
+#   sudo urd install                       (after: npm install -g ./urd-VERSION.tgz, from a checked release)
 #   sudo ./scripts/install-macos.sh        (from the unpacked folder, after npm install && npm run build)
 #
 # Tested on macOS with Claude Code, Cursor and Antigravity. Read it before running it.

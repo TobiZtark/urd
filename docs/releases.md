@@ -1,10 +1,12 @@
 # Releases
 
-Urd is a security tool, so a tampered copy would be worse than none. Every release is checksummed and signed, and the npm package carries a provenance statement showing it was built by the repository's release workflow from a tagged commit.
+Urd is a security tool, so a tampered copy would be worse than none. Every release, from 0.28.2 on, is built and tested by the repository's release workflow from a tagged commit, checksummed and signed.
+
+**Urd isn't on npm or Homebrew yet.** Until this page says otherwise, a package there under its name isn't ours: don't install it.
 
 ## Checking a release before installing
 
-From the release page, download `urd-VERSION.tgz`, `SHA256SUMS` and `SHA256SUMS.sig`, and `packaging/allowed_signers` from the repository. Then:
+From the [release page](https://github.com/TobiZtark/urd/releases/latest), download `urd-VERSION.tgz`, `SHA256SUMS` and `SHA256SUMS.sig`, and `packaging/allowed_signers` from the repository. Then:
 
 ```sh
 ssh-keygen -Y verify -f allowed_signers -I releases@urd -n urd-release -s SHA256SUMS.sig < SHA256SUMS
@@ -15,17 +17,18 @@ Or in one step, with the key built in: `bash scripts/verify-release.sh urd-VERSI
 
 The first should say `Good "urd-release" signature for releases@urd`, and the second `urd-VERSION.tgz: OK`. If either doesn't, don't install it, and please report it (see [SECURITY.md](../SECURITY.md)).
 
-For the npm package: `npm audit signatures` checks its registry signature and provenance.
-
 ## Installing
 
-Any of:
+Once it's checked, on macOS or Linux (with Node.js 22.13 or later):
 
 ```sh
-npm install -g @urd/urd && sudo urd install
-brew install TobiZtark/urd/urd && sudo urd install
-tar xzf urd-VERSION.tgz && cd package && npm install --omit=dev && sudo bash scripts/install-macos.sh
+tar xzf urd-VERSION.tgz && cd package
+npm install --omit=dev
+sudo bash scripts/install-macos.sh     # Linux: sudo bash scripts/install-linux.sh
+urd doctor
 ```
+
+The same steps update an existing install; your policy and record are kept. To build it yourself instead, follow the [quick start](quick-start.md).
 
 ## Making a release (maintainers)
 

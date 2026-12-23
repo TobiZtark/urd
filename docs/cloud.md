@@ -23,10 +23,16 @@ You need Node.js 22.13 or later. Name the account your agents run as. Don't use 
 ```sh
 curl -fsSL https://deb.nodesource.com/setup_22.x | sudo bash -
 sudo apt-get install -y nodejs
-sudo npm install -g @urd/urd
+V=0.28.2      # the newest is at https://github.com/TobiZtark/urd/releases
+cd "$(mktemp -d)"
+for f in urd-$V.tgz SHA256SUMS SHA256SUMS.sig; do curl -fsSLO "https://github.com/TobiZtark/urd/releases/download/v$V/$f"; done
+echo 'releases@urd ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGRtFmvr+I0/SoiIWvEQECMjGVl7ItjQzR/lFyYaj064' > signers
+ssh-keygen -Y verify -f signers -I releases@urd -n urd-release -s SHA256SUMS.sig < SHA256SUMS && sha256sum -c SHA256SUMS && sudo npm install -g "./urd-$V.tgz"
 sudo urd install --user ubuntu
 urd doctor
 ```
+
+The middle lines download the signed release and install it only if its signature and checksum are right ([more](releases.md)). Urd isn't on npm yet, so don't install it by name.
 
 Common account names are `ubuntu` (Ubuntu images), `ec2-user` (Amazon Linux), `azureuser` (Azure) and `admin` (Debian).
 
@@ -51,7 +57,13 @@ These run as root, so there's no `sudo`. Keep the token in your cloud's secret s
 set -e
 curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
 apt-get install -y nodejs
-npm install -g @urd/urd
+V=0.28.2      # the newest is at https://github.com/TobiZtark/urd/releases
+cd "$(mktemp -d)"
+for f in urd-$V.tgz SHA256SUMS SHA256SUMS.sig; do curl -fsSLO "https://github.com/TobiZtark/urd/releases/download/v$V/$f"; done
+echo 'releases@urd ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGRtFmvr+I0/SoiIWvEQECMjGVl7ItjQzR/lFyYaj064' > signers
+ssh-keygen -Y verify -f signers -I releases@urd -n urd-release -s SHA256SUMS.sig < SHA256SUMS
+sha256sum -c SHA256SUMS
+npm install -g "./urd-$V.tgz"
 # AWS: the machine's role needs secretsmanager:GetSecretValue on this one secret.
 TOKEN=$(aws secretsmanager get-secret-value --secret-id urd/cloud-token --query SecretString --output text)
 urd install --user ubuntu --enroll https://control.example.com "$TOKEN"
