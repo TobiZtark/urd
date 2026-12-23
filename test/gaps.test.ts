@@ -137,7 +137,9 @@ test("when the promised copy can't be made, the question says so, and stops prom
 test("a decoy looks like the real thing, and only root can ask where it is", async () => {
   const b = plantBait(project);
   const text = fs.readFileSync(b.path, "utf8");
-  assert.doesNotMatch(text + path.basename(b.path), /urd|bait|decoy|fake|do not/i);
+  // Without its random values: now and then their letters spell "urd" by chance.
+  const fixed = b.markers!.reduce((t, m) => t.replaceAll(m, ""), text).replace(/-prod\.c\w+/, "");
+  assert.doesNotMatch(fixed + path.basename(b.path), /urd|bait|decoy|fake|do not/i);
   assert.match(text, /AWS_ACCESS_KEY_ID=AKIA[A-Z2-7]{16}\n/);
   assert.match(text, /AWS_SECRET_ACCESS_KEY=.{40}\n/);
   const exclude = fs.readFileSync(path.join(project, ".git", "info", "exclude"), "utf8");
