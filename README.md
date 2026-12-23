@@ -21,10 +21,10 @@ It runs on your machine, approvals can come from your phone, and if Urd can't ch
 | `rm -rf build`, `git push --force`, read `.env`, `DROP TABLE`, `aws s3 rm --recursive` | Asks you first, in plain words: what it does, why that matters, whether it can be undone |
 | `rm -rf ~`, change Urd or the agent's own settings, wipe a disk | Blocks it |
 
-- **Approve from your phone.** When you're away, requests go to your phone, end-to-end encrypted. See the exact command and the file changes, then Approve (with your fingerprint or face, checked on your computer) or Deny. Approve an agent's plan once and let it work on it for a while. One button stops every agent.
+- **Approve from your phone.** When you're away, requests go to your phone, end-to-end encrypted. See the exact command and the file changes, then Approve or Deny. Your fingerprint or face signs each Approve, and your computer checks it against the exact request. Approve an agent's plan once and let it work on it for a while. One button stops every agent.
 - **Fewer prompts, same safety.** Approve one command, file or tool for 10 minutes or for good, or trust one agent session for a while. Secrets, sending data out, publishing and admin access always ask.
-- **Undo.** Urd saves a copy before changes, so `urd undo` puts files back, or rolls back everything one agent session did.
-- **Shadow mode, for a quiet start.** For the first 48 hours Urd lets everyday actions through and records them, then suggests a policy that fits how you work, so the questions that remain are worth reading. Dangerous actions are still blocked, and secrets, sending data out and pushes to protected branches still ask.
+- **Undo.** Urd saves a copy before changes, so `urd undo` puts files back, or rolls back everything one agent session did. Folder snapshots leave out secrets files unless you ask for them.
+- **Shadow mode, for a quiet start.** For the first 48 hours Urd doesn't ask about everyday actions, only records them, then suggests a policy that fits how you work, so the questions that remain are worth reading. Dangerous actions are still blocked, and secrets, sending data out and pushes to protected branches still ask.
 - **Decoy credentials.** `urd bait add` plants what looks like forgotten production keys. An agent that opens them is blocked, and if a script prints them you're alerted: usually a sign of instructions hidden in a file or web page.
 - **A sandbox for what commands don't show.** `sudo urd sandbox on` runs Claude Code's commands in the operating system's sandbox, so even a compiled program can't change files outside your project. Leaving it asks you.
 - **Thinks like an attacker.** Once a session reads a secret, anything that could carry it out asks first. Commands hidden in quotes, escapes, variables, base64, `bash -c`, scripts or package.json scripts are read the way the shell would run them.
@@ -45,7 +45,9 @@ sudo bash ./scripts/install-macos.sh     # or: sudo bash ./scripts/install-linux
 urd doctor
 ```
 
-The installer asks whether to start in **shadow mode** (recommended: a quiet first 48 hours while Urd learns how you work) or **normal mode** (asks about every risky action from the start). The install script runs as root, so read it first: here's [everything it changes](docs/how-it-works.md#what-the-installer-changes). Run it again to update; your policy and record are kept. Then restart your agents. On a server or cloud machine, see [docs/cloud.md](docs/cloud.md).
+The installer asks whether to start in **shadow mode** (recommended: a quiet first 48 hours while Urd learns how you work) or **normal mode** (asks about every risky action from the start). The install script runs as root, so read it first: here's [everything it changes](docs/how-it-works.md#what-the-installer-changes). Run it again to update; your policy and record are kept. Then restart your agents.
+
+Prefer a signed download to a clone? [Releases](https://github.com/TobiZtark/urd/releases) are signed from 0.28.2 on: [how to check and install one](docs/releases.md#checking-a-release-before-installing). Urd isn't on npm or Homebrew yet, so don't install it from there. On a server or cloud machine, see [docs/cloud.md](docs/cloud.md).
 
 The [quick start](docs/quick-start.md) walks through trying it, connecting your phone and protecting your secrets files.
 
@@ -62,7 +64,8 @@ urd tree                Which agent started which
 urd stop --family ...   Stop a session and every agent it started
 urd freeze              Stop every agent now (sudo urd resume to let them run again)
 urd away                Send approvals to your phone
-sudo urd pair --relay URL    Pair your phone
+sudo urd pair --relay URL    Pair your phone (again, to turn on fingerprint signing)
+sudo urd sandbox on     Run Claude Code's commands in the system's sandbox
 ```
 
 `urd help` lists everything.
@@ -80,7 +83,7 @@ sudo urd pair --relay URL    Pair your phone
 
 ## Status
 
-Version 0.24, in beta. Used daily with Claude Code, Cursor and Antigravity on macOS, and tested on Linux. Found a way around Urd? Please report it privately; see [SECURITY.md](SECURITY.md).
+Version 0.28, in beta. Used daily with Claude Code, Cursor and Antigravity on macOS, and tested on Linux. Found a way around Urd? Please report it privately; see [SECURITY.md](SECURITY.md).
 
 ## License
 

@@ -8,6 +8,7 @@ What changed in each version of Urd, newest first.
 - **Pairing says when the fingerprint key can't be made**, and why. Before, the phone paired without it and said nothing.
 - `sudo urd pair` offers to remove an earlier pairing of the same phone, which could otherwise still approve.
 - The fingerprint switch in the phone app says when your computer can't check it, and `urd doctor` shows when each unsigned phone was paired.
+- The first signed release, with [how to check it](docs/releases.md). The guides no longer point to npm or Homebrew, where Urd isn't published yet.
 - Fixed: reloading the phone's "same six digits" screen showed the wrong digits, and a second yes/no question in Terminal never got its answer.
 
 ## 0.28.1: snapshots no longer hold up the agent

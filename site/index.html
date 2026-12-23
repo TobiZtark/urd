@@ -124,10 +124,10 @@
       <h2>Step away. Your phone asks when it matters.</h2>
       <p class="lede">When you're away, Urd's questions come to your phone: what the agent wants to do, why that matters, and whether it can be undone. One button stops every agent at once.</p>
       <div class="points">
-        <p><strong>Private.</strong> End-to-end encrypted. Approving takes your fingerprint or face, and your computer checks it, so nothing else can approve for you.</p>
+        <p><strong>Private.</strong> End-to-end encrypted. Pair with your fingerprint or face, and it signs every Approve. Your computer checks the signature against the exact request.</p>
         <p><strong>Undo.</strong> <code>urd undo</code> puts files back. The dashboard rolls back everything one session did.</p>
         <p><strong>Approve a plan once.</strong> Your phone shows Claude Code's plan. Approve it, and let that session work on it for up to an hour. Passwords and keys, sending data out and a new plan still ask.</p>
-        <p><strong>A quiet start.</strong> In shadow mode, everyday actions go through and are recorded for the first 48 hours. Then Urd suggests which questions to keep.</p>
+        <p><strong>A quiet start.</strong> In shadow mode, Urd records everyday actions for the first 48 hours without asking about them. Then Urd suggests which questions to keep.</p>
       </div>
     </div>
     <div class="phone-wrap">
@@ -256,15 +256,20 @@
     <div>
       <h2>Install it in five minutes.</h2>
       <p class="lede">On a Mac or Linux, with Node.js 22.13 or later. The installer runs as administrator, so read it first: <a href="https://github.com/TobiZtark/urd/blob/main/docs/how-it-works.md#what-the-installer-changes">every file and setting it changes</a> is listed.</p>
+      <div class="points">
+        <p><strong>Prefer a signed download?</strong> <a href="https://github.com/TobiZtark/urd/blob/main/docs/releases.md#checking-a-release-before-installing">Check and install a release</a>. Urd isn't on npm or Homebrew yet.</p>
+        <p><strong>Want a harder wall?</strong> <code>sudo urd sandbox on</code> has your system stop Claude Code's commands from changing files outside your project, unless your Claude Code settings allow it (temporary folders and package caches stay open). Leaving the sandbox asks you.</p>
+      </div>
     </div>
     <div>
       <div class="code">
         <button type="button" class="copy" id="copy">Copy</button>
 <pre id="install-cmds">git clone https://github.com/TobiZtark/urd && cd urd
 npm install && npm run build
-sudo bash ./scripts/install-macos.sh   <span class="c"># Linux: install-linux.sh</span>
+sudo bash ./scripts/install-macos.sh
 urd doctor</pre>
       </div>
+      <p class="small" style="margin-top:10px">On Linux, use <code>install-linux.sh</code> in the third line.</p>
       <div class="modes">
         <div class="mode shadow">
           <h3>Shadow mode (recommended)</h3>

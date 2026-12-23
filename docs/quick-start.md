@@ -12,13 +12,15 @@ npm install && npm run build
 sudo bash ./scripts/install-macos.sh                    # Linux: sudo bash ./scripts/install-linux.sh
 ```
 
+Or [download the signed release and check it](releases.md#checking-a-release-before-installing).
+
 The installer:
 
 - creates a separate system user for Urd, so agents running as you can't change its record or switch it off;
 - connects **Claude Code**, **Cursor** and **Antigravity** through their hooks;
 - starts Urd in the background, and again after every restart;
 - on a first install, asks how Urd should start:
-  - **Shadow mode** (recommended): for 48 hours Urd lets everyday actions through, records and
+  - **Shadow mode** (recommended): for 48 hours Urd doesn't ask about everyday actions. It records and
     snapshots them, and learns how you work. Dangerous actions are still blocked, and secrets,
     sending data out, publishing and pushes to protected branches still ask. Then it suggests a
     policy that fits your work, so the questions that remain are worth reading.
@@ -68,7 +70,11 @@ Approvals, alerts and the stop button on your phone need a small relay server th
 sudo urd pair --relay https://your-relay.fly.dev
 ```
 
-Scan the QR code, confirm with your fingerprint or face if your phone asks (that key signs your approvals from then on), check both screens show the same code, and turn on notifications. On iPhone, add the page to your Home Screen first.
+1. Scan the QR code and tap **Pair with my computer**. Confirm with your fingerprint or face: that makes the key that signs your approvals from then on. If it can't, the phone says why.
+2. Check both screens show the same six digits. Answer `y` in the terminal, and tap **They match** on the phone.
+3. Turn on notifications. On iPhone, add the page to your Home Screen first.
+
+`urd doctor` should then say every Approve is signed with your phone's fingerprint key. If it says the answers aren't fingerprint-signed, pair the phone again the same way, and answer `y` when asked whether to remove the earlier pairing. (Your relay needs to run 0.28.2 or later for that.) The fingerprint switch in the phone app's settings isn't the same thing: on a phone without that key, only the phone checks it.
 
 From then on:
 
@@ -86,7 +92,17 @@ sudo urd lock ~/code/my-project
 
 To edit one later: `sudo urd unlock ~/code/my-project/.env`.
 
-## 5. Agents without hooks
+## 5. Turn on the sandbox for Claude Code
+
+Urd reads a command before it runs, but can't see what a compiled program does once it's started. The operating system can:
+
+```sh
+sudo urd sandbox on        # then restart Claude Code; urd sandbox shows its state
+```
+
+Claude Code's commands then can't change files outside your project (apart from temporary folders, package caches and any your Claude Code settings add), or read your SSH keys and cloud logins. Leaving the sandbox asks you. It's off until you turn it on, because a few things, such as git over SSH, have to ask to run outside it. [More about it](how-it-works.md#claude-codes-sandbox).
+
+## 6. Agents without hooks
 
 Codex, Aider, Gemini CLI and others have no hooks. Start them through Urd so their shell commands are checked:
 

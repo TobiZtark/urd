@@ -294,3 +294,6 @@ footer { border-top: 1px solid var(--line); }
   .pop, .stamp, .odd.glitch { animation: none; }
   .btn:hover { transform: none; }
 }
+
+/* On a phone the Copy button would cover the first command. */
+@media (max-width: 600px) { .code pre { padding-top: 34px; } }
