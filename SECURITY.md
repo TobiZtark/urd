@@ -31,6 +31,9 @@ Agents run as you. Everything that loosens protection (letting stopped agents ru
 - **Changes behind your back:** the record is hash-chained and signed; its latest fingerprint is copied to the relay, so a cut-short record is caught.
 - **MCP tools.** The first call to a tool no agent has used here asks. Tools that delete, send, publish or move money ask every time, going by the tool's name, and SQL that drops tables or changes every row asks. A server decides what its tools are called, so a dishonest name gets past the second check, not the first.
 - **Altered copies.** Every saved file has its own fingerprint, and the list of them is in the signed record: a changed copy is never restored. Undo refuses to write through a folder that has become a link, and leaves files another session edited since.
+- **A script swapped while you decide.** After a yes on your phone, the scripts a command runs are read again. If one changed, the command doesn't run.
+- **One yes stretched into many.** An approval that lasts covers one command, file, tool or website, and the script a command runs has to stay the same.
+- **Programs that do more than their command shows**, when Claude Code's sandbox is on (`sudo urd sandbox on`): the operating system stops writes outside the project, whatever the program is. Claude Code's own documentation says its sandbox isn't a security boundary by itself, because an agent can ask to leave it; with Urd, that request comes to you.
 - **Outages:** if the daemon is down or hung, every hook blocks; if Claude Code's hook itself crashes or can't start, the call is blocked too (needs Claude Code 2.1.295 or later; `urd doctor` checks). If the hook stops being called at all, `urd doctor` and an alert tell you, by comparing Claude Code's own session files with the record. If the relay is down while you're away, requests are denied, not waved through. If Urd crashes, your phone is told why when it starts again; if it doesn't come back within 3 minutes, the relay tells your phone it crashed; if it keeps crashing, you get one alert an hour, not one per restart.
 
 ## What Urd can't protect against
@@ -55,9 +58,11 @@ So never run agents with `sudo`, and don't give your user passwordless sudo.
 
 **Shadow mode, while it's on.** Urd gives no opinion on everyday risky actions, so your agent's own permission settings decide (`rm -rf` inside a project, `git clean`, `find -delete`, writing outside the project), so an agent misled during those hours can delete files you didn't want deleted. They're recorded and snapshotted, so `urd undo` brings them back. It never quietens what's critical, what can't be approved for good (secrets, sending data out, publishing, root, agent settings, cloud keys) or what can't be undone from your computer (force pushes, pushes to protected branches, dropping tables, wiping databases, cloud deletes). Starting it needs root, it ends on its own, and stopping agents ends it.
 
+**Decoys are a tripwire, not a wall.** An agent that names one is blocked, and one that shows up in a command's output raises an alert after the fact. A script that reads one and says nothing isn't noticed, unless you planted a canary token that calls home (`urd bait add --from FILE`). Any program running as you can still find the file; it just isn't told which one it is.
+
 **Your phone.** On a phone paired since 0.23 that has a fingerprint or face reader, Approve needs your fingerprint or face. Otherwise anyone holding it unlocked can approve unless you turned on the fingerprint check in the app. Remove a lost phone with `sudo urd unpair --all`.
 
-**A changed phone app that fools you.** If someone took over your relay, the phone app they serve could show you one request while asking your fingerprint for another waiting request. It can't approve without your fingerprint, but it could mislead you into giving it. Keeping the relay out of agents' reach is the first defence; turn on two-factor sign-in for your Fly.io account too.
+**A changed phone app that fools you.** If someone took over your relay, the phone app they serve could show you one request while asking your fingerprint for another waiting request. It can't approve without your fingerprint, and the record keeps what the app claimed it showed, but it could mislead you into giving it. Keeping the relay out of agents' reach is the first defence; turn on two-factor sign-in for your Fly.io account too.
 
 **The relay's metadata.** It can't read messages, but it knows when your computer asks for approval and when your phone answers.
 

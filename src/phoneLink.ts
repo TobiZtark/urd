@@ -15,7 +15,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import * as uc from "./urd-crypto.js";
-import { challengeFor, needsSignature, verifyAssertion, type FingerprintKey } from "./webauthn.js";
+import { challengeFor, needsSignature, shownDigest, signedText, verifyAssertion, type FingerprintKey } from "./webauthn.js";
 
 export interface TrustedPhone {
   id: string;
@@ -24,6 +24,15 @@ export interface TrustedPhone {
   paired: string;
   /** Its fingerprint key, made at pairing: Approve and loosening commands must be signed with it. */
   fp?: FingerprintKey;
+  /** It has signed the text of a request, so from then on every Approve must. */
+  signsText?: boolean;
+}
+
+/** The proof kept in the record for an answer: what was shown, and the phone's signature over it. */
+export interface AnswerProof {
+  phone: string;
+  shown: string;
+  signed?: { key: string; text: string; sig: unknown };
 }
 
 export interface RelayConfig {
@@ -74,6 +83,8 @@ export interface ApprovalRequest {
   night?: boolean;
   /** This kind of action can't be approved for good: it sends data out or touches secrets. */
   noStanding?: boolean;
+  /** What "for 10 minutes" and "always" would cover: that command, file, tool or website. */
+  covers?: string;
   /** Why it matters, in plain words. */
   why?: string;
   /** Whether it can be undone, when it can. */
@@ -183,6 +194,9 @@ export class PhoneLink {
   private keys = new Map<string, CryptoKey>(); // phone id -> session key
   private privateKey: CryptoKey | null = null;
   private waiting = new Map<string, (a: "allow" | "deny", minutes?: number, always?: boolean, trust?: number) => void>();
+  /** Fingerprints of the requests waiting, as they were sent: what a yes has to be about. */
+  private shown = new Map<string, string>();
+  private proofs = new Map<string, AnswerProof>();
   /** One-time codes of messages already acted on, kept on disk so a restart doesn't reopen the window. */
   private seenNonces = new Map<string, number>();
   private noncesLoaded = false;
@@ -343,13 +357,15 @@ export class PhoneLink {
   async requestApproval(
     r: ApprovalRequest,
     o: { timeoutMs?: number; signal?: AbortSignal; cancel?: AbortSignal; move?: AbortSignal } = {},
-  ): Promise<{ answer: PhoneAnswer; minutes?: number; always?: boolean; trust?: number }> {
+  ): Promise<{ answer: PhoneAnswer; minutes?: number; always?: boolean; trust?: number; proof?: AnswerProof }> {
     await this.refresh();
     if (!this.paired()) return { answer: "unreachable" };
     let minutes: number | undefined;
     let always = false;
     let trust: number | undefined;
     const id = crypto.randomUUID();
+    const request = { type: "approval", id, ...r };
+    this.shown.set(id, shownDigest(request));
     const timeout = Math.max(1000, Math.min(o.timeoutMs ?? Infinity, this.approvalWaitMs()));
     const askedAt = Date.now();
     const expires = Date.now() + timeout;
@@ -360,6 +376,7 @@ export class PhoneLink {
         o.cancel?.removeEventListener("abort", onCancel);
         o.move?.removeEventListener("abort", onMove);
         this.waiting.delete(id);
+        this.shown.delete(id);
         resolve(a);
       };
       const timer = setTimeout(() => finish("timeout"), timeout);
@@ -379,7 +396,7 @@ export class PhoneLink {
         finish(a);
       });
     });
-    const sent = await this.sendAll("approval", { type: "approval", id, ...r, expires, sentAt: Date.now() }, Math.ceil(timeout / 1000) + 30);
+    const sent = await this.sendAll("approval", { ...request, signText: true, expires, sentAt: Date.now() }, Math.ceil(timeout / 1000) + 30);
     if (sent === 0) {
       this.waiting.get(id)?.("deny"); // settle the timer...
       return { answer: this.health.ok ? "unreachable" : "relay-down" }; // ...but report the truth
@@ -388,7 +405,9 @@ export class PhoneLink {
     // No answer, and the relay was failing meanwhile: your answer may not have got through.
     if (result === "timeout" && this.lastFailure >= askedAt) result = "relay-down";
     void this.sendAll("resolved", { type: "resolved", id, result }, 600);
-    return { answer: result, minutes: result === "allow" ? minutes : undefined, always: result === "allow" && always, trust: result === "allow" ? trust : undefined };
+    const proof = this.proofs.get(id);
+    this.proofs.delete(id);
+    return { answer: result, ...(proof ? { proof } : {}), minutes: result === "allow" ? minutes : undefined, always: result === "allow" && always, trust: result === "allow" ? trust : undefined };
   }
 
   /** Send an alert or the daily digest to the phone (it makes the phone buzz). */
@@ -444,6 +463,20 @@ export class PhoneLink {
     }
   }
 
+  private saveSignsText(phoneId: string): void {
+    const c = readRelayConfig(this.opts.dir);
+    const p = c?.phones.find((x) => x.id === phoneId);
+    if (!c || !p) return;
+    p.signsText = true;
+    try {
+      writeRelayConfig(this.opts.dir, c);
+      const mine = this.config?.phones.find((x) => x.id === phoneId);
+      if (mine) mine.signsText = true;
+    } catch (e) {
+      this.opts.log(`could not note that the phone signs the request's text: ${(e as Error).message}`);
+    }
+  }
+
   private noncesFile(): string {
     return path.join(this.opts.dir, "phone-nonces.json");
   }
@@ -490,10 +523,22 @@ export class PhoneLink {
 
     // A phone paired with a fingerprint key must sign every Approve and every loosening command
     // with it. Checked here, on this computer, so a changed phone app can't approve on its own.
+    // An answer to a request says what was shown. It has to be what was asked.
+    const isYes = m.kind === "reply" && msg.type === "reply" && msg.decision === "allow";
+    const want = isYes && typeof msg.id === "string" ? this.shown.get(msg.id) : undefined;
+    if (isYes && want !== undefined) {
+      if (msg.shown !== undefined && msg.shown !== want) return "ignored: the phone was showing a different request from the one it approved";
+      if (msg.shown === undefined && phone.signsText) return "ignored: the approval doesn't say what was shown (an older phone app? run fly deploy for your relay)";
+    }
     if (phone.fp && needsSignature(m.kind, msg)) {
       const v = verifyAssertion(phone.fp, msg.sig, challengeFor(phone.id, m.kind, msg), this.config!.relay);
       if (!v.ok) return `ignored: ${v.why}`;
       if (v.count !== 0) this.saveCount(phone.id, v.count);
+      if (isYes && msg.shown !== undefined && !phone.signsText) this.saveSignsText(phone.id);
+    }
+    if (isYes && want !== undefined && msg.shown === want) {
+      this.proofs.set(String(msg.id), { phone: phone.id, shown: want, ...(phone.fp ? { signed: { key: phone.fp.id, text: signedText(phone.id, m.kind, msg), sig: msg.sig } } : {}) });
+      setTimeout(() => this.proofs.delete(String(msg.id)), 60_000).unref();
     }
 
     if (m.kind === "reply" && msg.type === "reply") {

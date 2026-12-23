@@ -12,7 +12,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { request, type Endpoint } from "./client.js";
 import { projectFacts } from "./publishCheck.js";
-import { takeSnapshot, type SnapshotRequest } from "./snapshot.js";
+import { finishCall, type Extra } from "./finish.js";
 import { agentOf, findUnconnected, listProcesses } from "./agents.js";
 import { loadPolicy } from "./policy.js";
 import { userHome, userNodeOptions } from "./paths.js";
@@ -101,14 +101,12 @@ export async function checkCommand(ep: Endpoint, command: string, cwd: string, e
   } catch (e) {
     return { allowed: false, reason: `Urd could not check this command (${(e as Error).message}). Is the Urd daemon running? Check with: urd doctor` };
   }
-  const j = (r.json ?? {}) as { decision?: string; reason?: string; error?: string; urd?: { snapshot?: SnapshotRequest } };
+  const j = (r.json ?? {}) as { decision?: string; reason?: string; error?: string; urd?: Extra };
   if (r.status !== 200) return { allowed: false, reason: `Urd could not check this command (${j.error ?? `it answered ${r.status}`})` };
   if (j.decision !== "allow") return { allowed: false, reason: j.reason || "Blocked by Urd" };
-  if (j.urd?.snapshot) {
-    // Save the files before the command runs. A failed snapshot is recorded but never blocks.
-    const record = takeSnapshot(j.urd.snapshot);
-    await request(ep, "POST", "/snapshot", JSON.stringify({ token: j.urd.snapshot.token, record }), 5000).catch(() => {});
-  }
+  // Save the files, and if you were asked, read its scripts again: they may have changed meanwhile.
+  const f = await finishCall(ep, j.urd, body, () => {});
+  if (f.stop) return { allowed: false, reason: f.stop };
   return { allowed: true, reason: j.reason ?? "" };
 }
 

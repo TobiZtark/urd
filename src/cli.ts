@@ -25,12 +25,14 @@ import { parseFingerprintKey } from "./webauthn.js";
 import { projectFacts } from "./publishCheck.js";
 import { agentLabel } from "./explain.js";
 import { localCalls } from "./sessions.js";
+import { finishCall, type Extra } from "./finish.js";
+import { sandboxMissing, sandboxStatus, turnSandboxOff, turnSandboxOn } from "./claudeSandbox.js";
 import { CHECK_TIME_LIMIT_MS } from "./limits.js";
 import { RotatingFile } from "./daemon/rotatingFile.js";
 import { enroll, fleetPath, machineKeyPath, readFleet } from "./fleet.js";
 import { prepareUndo, runUndo } from "./undo.js";
 import { runMcpProxy, wrapMcpConfig } from "./mcpProxy.js";
-import { BAIT_NAME, plantBait, readAdvisorConfig } from "./advisor.js";
+import { plantBait, readAdvisorConfig } from "./advisor.js";
 import { CURSOR_PERMISSION_EVENTS, cursorHookStatus, cursorManagedPath, cursorUserPath, installCursorHooks, uninstallCursorHooks } from "./cursor.js";
 import os from "node:os";
 import QRCode from "qrcode";
@@ -40,11 +42,9 @@ import {
   executeRestore,
   loadManifest,
   planRestore,
-  takeSnapshot,
   linkedReason,
   touchedPaths,
   type SnapshotRecord,
-  type SnapshotRequest,
 } from "./snapshot.js";
 import readline from "node:readline/promises";
 
@@ -74,6 +74,7 @@ Usage:
   urd verify                    Check that the record hasn't been altered
   urd dashboard [--no-open]     Open a live view of what your agents did, in your browser
   urd bait add [FOLDER]         Plant decoy credentials; any agent touching them sets off an alarm
+  sudo urd sandbox on|off       Run Claude Code's commands in the operating system's sandbox (--strict: nothing leaves it)
   urd digest [--send]           What your agents did in the last 24 hours, in plain words
   urd advisor [--key-file F] [--hour H] [--off]
                                 Daily digest settings (needs sudo); with an API key, Claude writes it
@@ -602,47 +603,86 @@ async function main(argv: string[]): Promise<number> {
 
     case "bait": {
       const ep = endpointFrom(args);
-      if (args[0] === "list") {
-        const r = (await request(ep, "GET", "/baits", undefined, 5000)).json as { baits: Array<{ path: string; created: string }> };
-        if (!r.baits.length) console.log("No decoys planted. Add one with: urd bait add [project folder]");
-        for (const b of r.baits) console.log(`${b.path}  (planted ${b.created})`);
-        return 0;
-      }
-      if (args[0] !== "add") {
-        console.error("Usage: urd bait add [folder]   Plant decoy credentials in a project (default: this folder)\n       urd bait list");
-        return 2;
-      }
-      const dir = path.resolve(args.find((a, i) => i > 0 && !a.startsWith("-")) ?? process.cwd());
-      let bait;
-      try {
-        bait = plantBait(dir);
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code === "EEXIST") {
-          console.error(`There's already a ${BAIT_NAME} in ${dir}.`);
-          return 1;
-        }
-        throw e;
-      }
-      // Replacing a decoy planted there before needs root, so an agent can't disarm one.
       let token: string | undefined;
       try {
         token = fs.readFileSync(controlTokenPath(urdHome()), "utf8").trim();
       } catch {
         // not root: fine for a new decoy
       }
-      const r = await request(ep, "POST", "/bait", JSON.stringify({ ...bait, token }), 5000);
-      if (r.status === 409) {
-        fs.rmSync(bait.path, { force: true });
-        console.error(`A decoy was planted in ${dir} before. Replacing it needs root: sudo urd bait add ${dir}`);
+      if (args[0] === "list") {
+        const r = await request(ep, "POST", "/baits/list", JSON.stringify({ token }), 5000);
+        if (r.status !== 200) {
+          const n = ((await request(ep, "GET", "/baits", undefined, 5000)).json as { count?: number }).count ?? 0;
+          console.log(`${n} decoy${n === 1 ? "" : "s"} planted. To see where: sudo urd bait list`);
+          return 0;
+        }
+        const list = (r.json as { baits: Array<{ path: string; created: string }> }).baits;
+        if (!list.length) console.log("No decoys planted. Add one with: urd bait add [project folder]");
+        for (const b of list) console.log(`${b.path}  (planted ${b.created})`);
+        return 0;
+      }
+      if (args[0] !== "add") {
+        console.error("Usage: urd bait add [folder] [--from FILE]   Plant decoy credentials in a project (default: this folder).\n                                             --from plants the contents of FILE, such as a canary token\n       sudo urd bait list                    Where they are");
+        return 2;
+      }
+      const from = flag(args, "--from");
+      const dir = path.resolve(args.find((a, i) => i > 0 && !a.startsWith("-") && args[i - 1] !== "--from" && args[i - 1] !== "--socket" && args[i - 1] !== "--port") ?? process.cwd());
+      let bait;
+      try {
+        bait = plantBait(dir, from ? { text: fs.readFileSync(from, "utf8") } : {});
+      } catch (e) {
+        console.error(`Couldn't plant a decoy in ${dir}: ${(e as Error).message}`);
         return 1;
       }
+      const r = await request(ep, "POST", "/bait", JSON.stringify({ ...bait, token }), 5000);
       if (r.status !== 200) {
         fs.rmSync(bait.path, { force: true });
-        throw new Error((r.json as { error?: string }).error ?? `Urd answered ${r.status}`);
+        console.error((r.json as { error?: string }).error ?? `Urd answered ${r.status}`);
+        return 1;
       }
       console.log(`Planted decoy credentials at ${bait.path}`);
-      console.log("They look real, but no real task needs them. If any agent touches them, Urd blocks it and alerts your phone.");
-      console.log("It's kept out of git. Don't open or use it yourself, or you'll set off the alarm.");
+      console.log("They look like forgotten production keys, but no real task needs them. If an agent names the file, Urd blocks it; if a command's output shows them, Urd alerts you.");
+      console.log("It's kept out of git. Don't open or use it yourself, or you'll set off the alarm. Everyday searches over hidden files can find it too.");
+      return 0;
+    }
+
+    case "sandbox": {
+      const want = args[0] ?? "status";
+      const st = sandboxStatus();
+      if (want === "status") {
+        console.log(st.on ? `Claude Code's sandbox is on${st.strict ? " (strict)" : ""}, set by Urd in ${st.file}` : "Claude Code's sandbox isn't set up by Urd. Turn it on with: sudo urd sandbox on");
+        if (st.on) console.log("To check it, ask Claude Code to run: touch ~/sandbox-probe    It should fail, or ask to run outside the sandbox.");
+        return 0;
+      }
+      if (want !== "on" && want !== "off") {
+        console.error("Usage: urd sandbox [status]\n       sudo urd sandbox on [--strict]\n       sudo urd sandbox off");
+        return 2;
+      }
+      if (process.getuid?.() !== 0 && !process.env.URD_MANAGED_SETTINGS) {
+        console.error(`Changing the sandbox needs root, so an agent can't: sudo urd sandbox ${args.join(" ")}`);
+        return 1;
+      }
+      if (want === "off") {
+        console.log(turnSandboxOff() ? "Claude Code's sandbox settings from Urd are removed. Restart Claude Code." : "It wasn't on.");
+        await noteToDaemon(args, "Claude Code's sandbox turned off with sudo urd sandbox off", { sandbox: "off" });
+        return 0;
+      }
+      const missing = sandboxMissing();
+      if (missing) {
+        console.error(`The sandbox can't run here: ${missing}.`);
+        return 1;
+      }
+      const strict = args.includes("--strict");
+      const file = turnSandboxOn(loadPolicy(), strict, sudoUserHome());
+      await noteToDaemon(args, `Claude Code's sandbox turned on${strict ? " (strict)" : ""} with sudo urd sandbox on`, { sandbox: strict ? "strict" : "on" });
+      console.log(`Claude Code's shell commands now run in the operating system's sandbox (${file}). Restart Claude Code.
+
+  They can change files in the project, in temporary folders and in package caches, and nothing else.
+  They can't read your cloud logins or SSH keys${strict ? ", or any secrets file in your policy, .env included" : ""}.
+  Package registries are open; for any other site, Claude Code asks you once.
+  ${strict ? "Nothing runs outside it. Git over SSH and apps that read .env won't work from Claude." : "When Claude wants to run something outside it, Urd asks you."}
+
+If something you need stops working: sudo urd sandbox off`);
       return 0;
     }
 
@@ -943,6 +983,12 @@ async function hookCommand(args: string[]): Promise<number> {
   if (event !== "PreToolUse") {
     // Recording events must never get in the way of the user's work.
     try {
+      if (event === "PostToolUse") {
+        // Urd looks through the output for decoy keys. Very long output: the start and the end.
+        const t = input.tool_response === undefined ? "" : JSON.stringify(input.tool_response);
+        if (t.length > 600_000) input.tool_response = { cut: true, start: t.slice(0, 300_000), end: t.slice(-300_000) };
+        delete input.tool_input;
+      }
       if (event === "SessionStart") input.urd_session = collectSessionFacts(typeof input.cwd === "string" ? input.cwd : undefined);
       const r = await request(ep, "POST", "/hook/claude-code", JSON.stringify(input), 10_000);
       if (r.status === 200 && r.json && typeof r.json === "object" && Object.keys(r.json).length > 0) {
@@ -1003,16 +1049,15 @@ async function hookCommand(args: string[]): Promise<number> {
     return 2;
   }
 
-  const extra = response.urd as { snapshot?: SnapshotRequest } | undefined;
+  const extra = response.urd as Extra | undefined;
   delete response.urd;
-  if (extra?.snapshot) {
-    // Save files before the tool runs. A failed snapshot is recorded but never blocks your work.
-    const record = takeSnapshot(extra.snapshot);
-    try {
-      await request(ep, "POST", "/snapshot", JSON.stringify({ token: extra.snapshot.token, record }), 5000);
-    } catch (e) {
-      process.stderr.write(`Urd: the snapshot was taken but couldn't be recorded (${(e as Error).message})\n`);
-    }
+  const cwd = typeof input.cwd === "string" ? input.cwd : process.cwd();
+  const f = await finishCall(ep, extra, { ...(input as object), cwd, command: typeof command === "string" ? command : undefined }, (l) => process.stderr.write(l + "\n"));
+  const out = response.hookSpecificOutput as { permissionDecision?: string; permissionDecisionReason?: string } | undefined;
+  if (f.stop && out?.permissionDecision === "allow") {
+    response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: f.stop } };
+  } else if (f.noCopy && out?.permissionDecision === "ask") {
+    out.permissionDecisionReason = `${out.permissionDecisionReason} But Urd couldn't save the copy (${f.noCopy}), so it can't be undone.`;
   }
   if (Object.keys(response).length > 0) process.stdout.write(JSON.stringify(response));
   return 0;
@@ -1036,8 +1081,8 @@ async function antigravityHookCommand(args: string[]): Promise<number> {
   const deadline = hookDeadlineMs(args);
   const startedAt = Date.now();
   const tc = input.toolCall as { name?: string; args?: Record<string, unknown> } | undefined;
+  const cwd = (typeof input.cwd === "string" && input.cwd) || (input.workspacePaths as string[] | undefined)?.[0] || process.cwd();
   if (tc?.name === "run_command" && typeof tc.args?.CommandLine === "string") {
-    const cwd = (typeof input.cwd === "string" && input.cwd) || (input.workspacePaths as string[] | undefined)?.[0] || process.cwd();
     Object.assign(input, projectFacts(tc.args.CommandLine, cwd));
   }
   let response: Record<string, unknown>;
@@ -1051,16 +1096,10 @@ async function antigravityHookCommand(args: string[]): Promise<number> {
     process.stdout.write(JSON.stringify({ decision: "deny", reason: `Blocked: Urd could not check this (${(e as Error).message}). Is the Urd daemon running? Check with: urd doctor` }));
     return 0;
   }
-  const extra = response.urd as { snapshot?: SnapshotRequest } | undefined;
+  const extra = response.urd as Extra | undefined;
   delete response.urd;
-  if (extra?.snapshot) {
-    const record = takeSnapshot(extra.snapshot);
-    try {
-      await request(ep, "POST", "/snapshot", JSON.stringify({ token: extra.snapshot.token, record }), 5000);
-    } catch (e) {
-      process.stderr.write(`Urd: the snapshot was taken but couldn't be recorded (${(e as Error).message})\n`);
-    }
-  }
+  const f = await finishCall(ep, extra, { ...(input as object), cwd, command: tc?.name === "run_command" && typeof tc.args?.CommandLine === "string" ? tc.args.CommandLine : undefined }, (l) => process.stderr.write(l + "\n"));
+  if (f.stop && response.decision === "auto_approve") response = { decision: "deny", reason: f.stop };
   if (checks) process.stdout.write(JSON.stringify(response.decision ? response : { decision: "deny", reason: "Urd gave no answer" }));
   return 0;
 }
@@ -1080,8 +1119,8 @@ async function cursorHookCommand(args: string[]): Promise<number> {
   const checks = CURSOR_PERMISSION_EVENTS.has(event);
   const deadline = hookDeadlineMs(args);
   const startedAt = Date.now();
+  const cwd = (typeof input.cwd === "string" && input.cwd) || (input.workspace_roots as string[] | undefined)?.[0] || process.cwd();
   if (event === "beforeShellExecution" && typeof input.command === "string") {
-    const cwd = (typeof input.cwd === "string" && input.cwd) || (input.workspace_roots as string[] | undefined)?.[0] || process.cwd();
     Object.assign(input, projectFacts(input.command, cwd));
   }
   let response: Record<string, unknown>;
@@ -1096,16 +1135,10 @@ async function cursorHookCommand(args: string[]): Promise<number> {
     process.stdout.write(JSON.stringify({ permission: "deny", user_message: msg, agent_message: msg }));
     return 2;
   }
-  const extra = response.urd as { snapshot?: SnapshotRequest } | undefined;
+  const extra = response.urd as Extra | undefined;
   delete response.urd;
-  if (extra?.snapshot) {
-    const record = takeSnapshot(extra.snapshot);
-    try {
-      await request(ep, "POST", "/snapshot", JSON.stringify({ token: extra.snapshot.token, record }), 5000);
-    } catch (e) {
-      process.stderr.write(`Urd: the snapshot was taken but couldn't be recorded (${(e as Error).message})\n`);
-    }
-  }
+  const f = await finishCall(ep, extra, { ...(input as object), cwd, command: event === "beforeShellExecution" && typeof input.command === "string" ? input.command : undefined }, (l) => process.stderr.write(l + "\n"));
+  if (f.stop && response.permission === "allow") response = { permission: "deny", user_message: f.stop, agent_message: f.stop };
   // Cursor treats empty output from a fail-closed hook as a failure, so always answer with JSON.
   process.stdout.write(JSON.stringify(response));
   return 0;
@@ -1172,6 +1205,7 @@ async function undoCommand(args: string[]): Promise<number> {
   listPaths("Created by the agent, will be removed", plan.remove);
   if (exact) listPaths("Created after the snapshot, will be removed (--exact)", plan.newer);
   else listPaths("Created after the snapshot, left in place (add --exact to remove them)", plan.newer);
+  listPaths("Secrets files that are gone: Urd doesn't copy these, so it can't bring them back (snapshots.keepSecrets in the policy changes that)", plan.leftOut.filter((f) => !fs.existsSync(path.join(plan.root, f))));
   listPaths("Edited since by another agent session, left as they are (add --include-others to restore them too)", p.kept.map((o) => `${o.file}  (${agentLabel(o.agent)}, #${o.seq})`));
   const work = touchedPaths(plan, exact);
   if (work.length === 0) {
@@ -1327,6 +1361,12 @@ async function doctor(args: string[]): Promise<number> {
       // an older daemon, or files that can't be read
     }
   }
+  const sb = sandboxStatus();
+  if (sb.on) {
+    const missing = sandboxMissing();
+    if (missing) bad(`Claude Code's sandbox is turned on, but can't run: ${missing}`);
+    else ok(`Claude Code's commands run in the operating system's sandbox${sb.strict ? " (strict)" : "; leaving it asks you"}`);
+  } else if (hs.installed) warn("Claude Code's sandbox is off, so a program that does something its command doesn't show can change any of your files. Turn it on with: sudo urd sandbox on");
   const cs = cursorHookStatus();
   if (cs.installed) {
     if (cs.failsClosed) ok(`Cursor is connected and blocks actions if Urd is down (${cs.file})`);
@@ -1366,8 +1406,8 @@ async function doctor(args: string[]): Promise<number> {
     }
     if (st.frozen) warn("All agents are stopped (frozen). Resume with: sudo urd resume");
     if (st.phones?.length) ok(`${st.phones.length} phone(s) paired through ${st.relay}; Urd waits ${st.approvalWaitSeconds ?? 120}s for an answer`);
-    for (const p of (st.phones ?? []) as Array<{ name: string; signed?: boolean }>) {
-      if (p.signed) ok(`${p.name}: every Approve is signed with its fingerprint key, and checked here`);
+    for (const p of (st.phones ?? []) as Array<{ name: string; signed?: boolean; signsText?: boolean }>) {
+      if (p.signed) ok(`${p.name}: every Approve is signed with its fingerprint key${p.signsText ? ", over the exact text it showed," : ""} and checked here`);
       else warn(`${p.name}: its answers aren't fingerprint-signed, so a changed relay could answer for it. Pair it again (sudo urd pair) to turn that on`);
     }
     if ((st.phones ?? []).length === 1) warn("Only one phone is paired. If you lose it, you can still use sudo urd resume, but pairing a second device keeps approvals working");

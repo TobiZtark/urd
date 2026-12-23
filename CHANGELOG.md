@@ -2,6 +2,17 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.28: closing the gaps
+
+The second part of the security review's list. **Run the install script again, then `fly deploy` your relay** so the phone app matches; either order works, and an older phone app keeps working until then.
+
+- **A sandbox for Claude Code: `sudo urd sandbox on`.** Its commands run in the operating system's sandbox, so even a compiled program can't change files outside your project or read your cloud logins and SSH keys. The settings are root-owned, and leaving the sandbox asks you through Urd. `--strict` never lets anything out. Off until you turn it on.
+- **Scripts are read again after your yes.** If one changed while you were deciding on your phone, it doesn't run, and you get an alert.
+- **Your fingerprint signs what you saw.** An approval is signed over the whole request as shown, not only its number, and the record keeps the proof. Once a phone has signed that way, Urd accepts nothing less from it.
+- **"For 10 minutes" and "always" cover one thing:** that command, file, tool or website. They used to cover everything of the same kind. **Standing approvals from before are ended**; approve again when Urd asks. Trusting a session works as before.
+- **Snapshots:** secrets files are left out (`keepSecrets: true` to include them), unchanged files are stored once, and all snapshots together stay under 10 GB (`maxTotalGB`). If a promised copy can't be made, the command doesn't run on that yes.
+- **Decoys that look real.** Random keys in the right shape, an ordinary file name chosen at random, and nothing that says Urd. Only root can list them (`sudo urd bait list`), and the record no longer says where they are. Urd notices when one turns up in a command's output, even if the command never named it, and then asks before that session sends anything out. `urd bait add --from FILE` plants your own canary token. Decoys planted before keep working; for the new kind, delete the old file and run `urd bait add`.
+
 ## 0.27: fixes from a security review
 
 An adversarial review of 0.26.2 found holes. This release closes the most serious ones, each with a test. **Run the install script again** after updating, so the hook, launcher and daemon settings change too.

@@ -112,7 +112,8 @@ test("folder undo after rm -rf: deleted and changed files return, newer files st
     const pre = entries.find((e) => e.tool === "Bash");
     const snap = JSON.parse(entries.find((e) => e.tool === "Snapshot").input);
     assert.equal(snap.root, project, "snapshots the whole git project, not just the current folder");
-    assert.ok(snap.files >= 5);
+    assert.ok(snap.files >= 4);
+    assert.equal(snap.leftOut, 1, "the secrets file isn't copied");
 
     // The agent runs it, and does some more damage.
     fs.rmSync(path.join(project, "build"), { recursive: true });

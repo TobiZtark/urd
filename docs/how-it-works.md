@@ -17,6 +17,9 @@ Files the agent deleted or changed come back, and files it created are removed. 
 Every saved file has a fingerprint, and the list of them is fingerprinted in Urd's signed record. If a copy is altered afterwards, even to the same size, `urd undo` refuses to restore it. Snapshots taken before 0.27 have no fingerprint for each file: `urd undo` says so, and the dashboard won't use them.
 
 - **Another session's work is kept.** Files a different agent session edited after the action you're undoing are left as they are, and listed. Add `--include-others` to put them back too. Urd knows this from the copies it saves before each edit, so changes another session made with a shell command aren't recognised.
+- **Secrets files aren't copied** (`.env` and the rest of your policy's list), because each copy would be one more place to steal them from. Undo leaves them alone and lists any that are gone. To have them saved too, set `keepSecrets: true` under `snapshots` in the policy.
+- **Space.** A file that hasn't changed since the last snapshot is stored once. All snapshots together stay under 10 GB (`maxTotalGB`); the oldest go first, and anything older than 14 days goes anyway.
+- **No copy, no surprise.** If Urd told you something could be undone and then can't save the copy (the folder is too big, the disk is full), it doesn't run on that yes. The next question says it can't be undone.
 - **Links.** If a folder in the project has become a link leading somewhere else, undo stops: it would write there.
 
 Undo covers files on your computer. It can't take back a `git push`, a sent message or an API call, which is why those ask you first.
@@ -26,6 +29,25 @@ Undo covers files on your computer. It can't take back a `git push`, a sent mess
 When a Claude Code session starts, Urd checks the hooks and permissions in your Claude Code settings. If they changed since the last session, or hooks were switched off, you get a warning in Claude Code. Changing your theme doesn't count.
 
 Urd **never says yes by itself**. With no objection it says nothing, and your agent's own permission rules decide, in shadow mode too. When you approve something on your phone, or gave a time-limited, standing or trusted-session approval that covers it, Urd passes your yes on and the agent doesn't ask you a second time.
+
+## Claude Code's sandbox
+
+Urd reads a command before it runs. It can't see what a compiled program does once it's started. The operating system can, so Urd can turn on Claude Code's own sandbox and look after it:
+
+```sh
+sudo urd sandbox on             # restart Claude Code afterwards
+sudo urd sandbox on --strict    # nothing leaves the sandbox, and .env can't be read inside it
+urd sandbox                     # is it on?
+sudo urd sandbox off
+```
+
+With it on, commands Claude Code runs can change files in the project, in temporary folders and in package caches, and nowhere else. They can't read your SSH keys or cloud logins. Package registries are open; for other sites Claude Code asks. When Claude wants to run something outside the sandbox, **Urd asks you**, at your computer or on your phone.
+
+- **It's off until you turn it on**, because some things stop working inside it: git over SSH, cloud command-line tools, and some database drivers, for example. Claude then asks to run them outside.
+- The settings are in a root-owned file, so an agent can't change them. Your own Claude Code settings can still add folders, sites or excluded commands, and so can a project's, unless it's `--strict`.
+- It covers commands Claude Code runs in a shell. Its file tools, hooks and MCP servers run outside it; Urd's checks cover the first and the last.
+- **Linux** needs `bubblewrap` and `socat`. Inside the sandbox there, `git add -A` can fail on placeholder files the sandbox puts in the project; name the files, or let it run outside.
+- **Cursor** has its own sandbox, set in Cursor. **Antigravity** isn't sandboxed by Urd. Agents started with `urd run` get Urd's own.
 
 ## Is anything getting past the hook?
 
@@ -104,6 +126,9 @@ sudo urd resume             # let them run again (needs your password, so an age
 - **Only you can pair.** Pairing and resuming need root, and Urd blocks agents that try to run them.
 - **Approvals are signed with your fingerprint.** When you pair, the phone makes a key held by its fingerprint or face reader, and it's part of the 6-digit code you compare. Every Approve, and every command that loosens Urd (letting agents run again, muting alerts, trusting a site), is signed with it, and Urd checks the signature on your computer. So even a changed phone app can't approve without your fingerprint. Phones paired before 0.23 don't have the key: `urd doctor` says so, and `sudo urd pair` again turns it on.
 - **The relay is out of agents' reach.** Changing Urd's own relay on Fly.io from an agent (deploying, SSH, machine changes, its API) is blocked as tampering, and reading a hosting login like `~/.fly` asks first. Update the relay yourself, in a terminal.
+- **The signature covers what you saw.** The phone signs a fingerprint of the whole card (the command, the reasons, the file changes) and Urd compares it with what it asked. The record keeps both, so it can show later exactly what was approved.
+- **"For 10 minutes" and "always" cover one thing:** that command, file, tool or website, in that project. The card says which. A command that runs a script stays approved only while the script stays the same. To stop being asked about a whole task, trust the session instead.
+- **Scripts are read again after your yes.** If `deploy.sh` changed while you were deciding, it doesn't run and you get an alert.
 - **Your typed prompts are never recorded.** Urd only notes *that* you typed, to know you're at the computer.
 - **Truncation is caught.** The latest fingerprint of your record is copied to the relay, so `urd verify` notices if the newest entries were deleted.
 
@@ -261,7 +286,7 @@ sudo urd rotate-keys --phone       # a new phone-link key; unpairs your phones, 
 
 Urd is a guardrail that reads every command before it runs, not a sandbox. It catches what a command line shows, and asks when it can't tell. A program that does something different from what its command line says gets past it. A real boundary for secrets needs the operating system to refuse the read: `urd run` adds the operating system's sandbox for agents without hooks, and `sudo urd lock` makes secrets files unchangeable.
 
-- **Scripts are read once, just before they run.** Shell, Python, Node, Perl and Ruby scripts the command runs are checked by their text (up to 64 KB). A script that changes between the check and the run, one over 64 KB, and a compiled program (`gcc x.c -o x && ./x`) aren't checked. A Makefile's rules, the project files a script imports and pytest's `conftest.py` are read for the worst only: deleting your home folder, reading secrets, uploads, publishing, changing Urd.
+- **Scripts are read once, just before they run.** Shell, Python, Node, Perl and Ruby scripts the command runs are checked by their text (up to 64 KB). A script that changes between the check and the run, one over 64 KB, and a compiled program (`gcc x.c -o x && ./x`) aren't checked; [the sandbox](#claude-codes-sandbox) limits what they can do. After a yes on your phone, scripts are read again; after a yes in the agent's own window they can't be, because the agent runs the command itself. A Makefile's rules, the project files a script imports and pytest's `conftest.py` are read for the worst only: deleting your home folder, reading secrets, uploads, publishing, changing Urd.
 - **Containers and other machines.** What runs inside a container can't be seen, so Urd asks when one is given your home folder, the disk or Docker itself. Commands sent over `ssh` are read, but not what they start there.
 - **MCP tools are judged by name and arguments.** A tool that deletes things but calls itself `tidy` asks the first time only.
 - **Some whole-folder reads include secrets.** `grep -r` and `rg --hidden` over a folder holding a `.env` are caught; `tar czf out.tgz .` or `zip -r` aren't, unless they send the result somewhere.

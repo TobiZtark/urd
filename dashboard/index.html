@@ -668,7 +668,7 @@ function renderSide() {
   $("watches").replaceChildren(listOf(ws, (w) => [w.label, `ID ${w.id} · ${w.query}`]));
   const allow = status.allowances || [];
   $("allow-sec").hidden = !allow.length;
-  $("allow").replaceChildren(listOf(allow, (a) => [a.explain.replace(/\.$/, ""), `${agentName(a.agent)} in ${a.project}`, btn("Remove", "", async () => { await post("/allowances/remove", { id: a.id }); poll(); })]));
+  $("allow").replaceChildren(listOf(allow, (a) => [a.explain.replace(/\.$/, ""), `${agentName(a.agent)} in ${a.project}. Covers ${a.covers}`, btn("Remove", "", async () => { await post("/allowances/remove", { id: a.id }); poll(); })]));
   // Only offer what would do something.
   $("btn-deny-all").hidden = !waiting.length;
   $("btn-end-grants").hidden = !grants.length;
@@ -769,6 +769,7 @@ async function previewUndo(e, area) {
     ...fileList("Deleted since, will come back", p.recreate),
     ...fileList("Created by the agent, will be removed", p.remove),
     ...fileList("Created later, will be left alone", p.newer),
+    ...fileList("Secrets files that are gone: Urd doesn't copy these, so it can't bring them back", p.lost || []),
     ...fileList("Edited since by another agent session, will be left alone", p.kept.map((k) => k.file)),
     acts,
   );

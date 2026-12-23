@@ -15,7 +15,7 @@ echo "1/5 Unlocking files locked with urd lock"
 
 # Remove the hooks first, so agents stop waiting on Urd before Urd goes away.
 echo "2/5 Disconnecting Claude Code, Cursor and Antigravity"
-rm -f /etc/claude-code/managed-settings.d/50-urd.json
+rm -f /etc/claude-code/managed-settings.d/50-urd.json /etc/claude-code/managed-settings.d/60-urd-sandbox.json
 if [[ -x "$LIB/bin/urd" ]]; then
   "$LIB/bin/urd" uninstall-hook --cursor --managed >/dev/null 2>&1 || true
   if [[ -n "${SUDO_USER:-}" ]]; then

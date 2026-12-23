@@ -1,6 +1,6 @@
 /** What Urd answers each agent, and what a call needs before it runs. */
 import path from "node:path";
-import { resolveFrom, userHome } from "../paths.js";
+import { matchesAny, resolveFrom, userHome } from "../paths.js";
 import type { Policy } from "../policy.js";
 import type { SnapshotRecord, SnapshotRequest } from "../snapshot.js";
 import type { ToolCall, Verdict } from "../types.js";
@@ -49,7 +49,10 @@ export function snapshotNeeded(call: ToolCall, verdict: Verdict, policy: Policy)
   if (FILE_WRITE_TOOLS.has(call.tool_name) && policy.snapshots.fileEdits) {
     const raw = call.tool_input.file_path ?? call.tool_input.notebook_path;
     if (typeof raw !== "string" || raw === "") return null;
-    return { kind: "file", target: resolveFrom(raw, cwd, userHome()), settings: policy.snapshots.settings };
+    const target = resolveFrom(raw, cwd, userHome());
+    const out = policy.snapshots.settings.leaveOut;
+    if (out && matchesAny(target, out.secrets, userHome()) && !matchesAny(target, out.notSecrets, userHome())) return null;
+    return { kind: "file", target, settings: policy.snapshots.settings };
   }
   if (call.tool_name === "Bash" && policy.snapshots.folderOnTiers.includes(verdict.tier)) {
     return { kind: "folder", target: path.resolve(cwd), settings: policy.snapshots.settings };
@@ -66,8 +69,11 @@ export function snapshotSummary(r: SnapshotRecord): string {
     ? r.files === 0
       ? `Noted that ${file} didn't exist yet`
       : `Saved ${file} (${size})`
-    : `Saved ${r.files} files (${size}) from ${r.root}`;
+    : `Saved ${r.files} files (${size}) from ${r.root}${r.leftOut ? `, leaving out ${r.leftOut} secrets file${r.leftOut === 1 ? "" : "s"}` : ""}`;
 }
+
+export const noCopyReason = (why: string) =>
+  `Urd couldn't save a copy of the files first (${why}), and the approval said this could be undone. Nothing was run. Ask again: the next question will say it can't be undone`;
 
 export function isRecord(v: unknown): v is SnapshotRecord {
   if (typeof v !== "object" || v === null) return false;

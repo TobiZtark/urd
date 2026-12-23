@@ -34,6 +34,8 @@ export interface Policy {
   protectedBranches: string[];
   /** Set by the daemon: the Fly.io app running Urd's relay. Changing it from an agent is tampering. */
   urdRelayApp?: string | null;
+  /** Claude Code's sandbox is on (sudo urd sandbox on), so leaving it is worth asking about. */
+  sandboxOn?: boolean;
   detectorTiers: Record<string, Tier>;
   rules: CustomRule[];
   /** A company policy merged in: its secrets can't be unlocked by this machine's "not secret" list. */
@@ -156,6 +158,7 @@ export function parsePolicy(text: string, source = "policy"): Policy {
       maxFiles: num(snap.maxFiles, DEFAULT_SNAPSHOT_SETTINGS.maxFiles, "maxFiles"),
       keepDays: num(snap.keepDays, DEFAULT_SNAPSHOT_SETTINGS.keepDays, "keepDays"),
       timeBudgetMs: DEFAULT_SNAPSHOT_SETTINGS.timeBudgetMs,
+      maxTotalBytes: num(snap.maxTotalGB, DEFAULT_SNAPSHOT_SETTINGS.maxTotalBytes / 1073741824, "maxTotalGB") * 1073741824,
     },
   };
 
@@ -171,6 +174,7 @@ export function parsePolicy(text: string, source = "policy"): Policy {
   };
   // Urd's own files are always protected, whatever the file says.
   // Always protected, whatever an older policy file lists: Urd itself and the hook files that connect agents to it.
+  if (snap.keepSecrets !== true) snapshots.settings.leaveOut = { secrets: policy.secretPaths, notSecrets: policy.notSecretPaths };
   policy.protectedPaths.push(path.join(urdHome(), "**"), "/Library/Urd/**", policyPath(), "~/.gemini/config/hooks.json", "~/.cursor/hooks.json", "~/.claude/settings.json");
   return policy;
 }
@@ -257,6 +261,8 @@ export function evaluate(call: ToolCall, policy: Policy, cwdOverride?: string): 
   } else if (tool.startsWith("mcp__")) {
     findings = detectMcpTool(tool, input, ctx);
   }
+  // Only when Urd set the sandbox up: otherwise there's no sandbox to leave.
+  if (policy.sandboxOn && input.dangerouslyDisableSandbox === true) findings.push({ detector: "outside-sandbox", detail: "Runs outside the sandbox, with everything your account can reach" });
   if (/^(WebFetch|web_fetch|browse|read_url_content)$/i.test(tool) && typeof input.url === "string") {
     const sent = dataInUrl(input.url);
     if (sent) findings.push({ detector: "network-upload", detail: `Opens a web address that carries ${sent}` });

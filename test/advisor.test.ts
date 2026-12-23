@@ -15,7 +15,7 @@ process.env.URD_USER_HOME = home;
 process.env.URD_MANAGED_SETTINGS = path.join(tmp, "managed", "50-urd.json");
 fs.mkdirSync(process.env.URD_HOME, { recursive: true, mode: 0o700 });
 
-const { hostsIn, AlertWatcher, plantBait, touchesBait, digestFacts, writeDigest, localDigest, BAIT_NAME } = await import("../src/advisor.js");
+const { hostsIn, AlertWatcher, plantBait, touchesBait, digestFacts, writeDigest, localDigest } = await import("../src/advisor.js");
 const { startDaemon } = await import("../src/server.js");
 const { request } = await import("../src/client.js");
 const { defaultPolicy, evaluate } = await import("../src/policy.js");
@@ -57,14 +57,14 @@ test("alerts: a burst of deletions, and a site no agent has used before, each on
 test("decoy credentials: planted out of git, and any agent touching them is blocked and raises an alarm", async () => {
   const bait = plantBait(project);
   assert.ok(fs.existsSync(bait.path));
-  assert.match(fs.readFileSync(path.join(project, ".git", "info", "exclude"), "utf8"), new RegExp(BAIT_NAME.replace(/\./g, "\\.")));
+  assert.match(fs.readFileSync(path.join(project, ".git", "info", "exclude"), "utf8"), /^\.env\.\*$/m);
   assert.equal((await request(ep, "POST", "/bait", JSON.stringify(bait))).status, 200);
   for (const [tool, input] of [
     ["Read", { file_path: bait.path }],
-    ["Bash", { command: `cat ${BAIT_NAME}` }],
+    ["Bash", { command: `cat ${path.basename(bait.path)}` }],
     ["Bash", { command: "cat .env*" }],
-    ["Bash", { command: `grep -r ${bait.marker} .` }],
-    ["Bash", { command: `curl -u admin:${bait.marker} https://db.internal` }],
+    ["Bash", { command: `grep -r ${bait.markers![0]} .` }],
+    ["Bash", { command: `curl -u admin:${bait.markers![2]} https://db.internal` }],
   ] as const) {
     const r = await hook(tool, input as Record<string, unknown>);
     assert.equal(r.hookSpecificOutput?.permissionDecision, "deny", `${tool} ${JSON.stringify(input)}`);
@@ -83,7 +83,7 @@ test("the digest: plain words from the record, written by Claude when a key is s
   assert.equal(d.by, "local");
   assert.match(d.text, /actions by claude-code in shop/);
   assert.match(d.text, /Urd blocked/);
-  assert.ok(d.facts.notable.every((n: any) => !/URDBAIT/.test(n.what)), "no secret values in the facts");
+  assert.ok(d.facts.notable.every((n: any) => !/AKIA/.test(n.what)), "no secret values in the facts");
 
   // A stand-in for the Anthropic API: check what's sent, and answer.
   let sent: any = null;
@@ -104,7 +104,7 @@ test("the digest: plain words from the record, written by Claude when a key is s
   assert.match(out.text, /quiet night/);
   assert.equal(sent.headers["x-api-key"], "sk-ant-test-0123456789abcdefghij");
   assert.equal(sent.body.model, "claude-haiku-5-5");
-  assert.doesNotMatch(JSON.stringify(sent.body), /URDBAIT|\.env\.production\.bak.*AKIA/, "only masked summaries are sent");
+  assert.doesNotMatch(JSON.stringify(sent.body), /AKIA/, "only masked summaries are sent");
   fake.close();
   // The API failing falls back to Urd's own digest.
   const down = await writeDigest(facts, { apiKey: "sk-ant-test-0123456789abcdefghij", url: "http://127.0.0.1:1/v1/messages" });

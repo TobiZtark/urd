@@ -15,13 +15,13 @@ import { agentLabel, explainCall, explainEntry, explainForPerson, projectOf, red
 import { noteStart } from "./daemon/crashes.js";
 import { Lineage, lineageKey, type LineageNode, type TreeNode } from "./daemon/lineage.js";
 import { backupDue, backupRecord, listBackups, restoredMark, type RestoredNote } from "./daemon/backups.js";
-import { AlertWatcher, digestFacts, readAdvisorConfig, touchesBait, writeDigest, type Alert, type Bait } from "./advisor.js";
+import { AlertWatcher, digestFacts, readAdvisorConfig, baitIn, markersOf, packsBait, touchesBait, writeDigest, type Alert, type Bait } from "./advisor.js";
 import { antigravityResponse, antigravityToCall, type AntigravityInput } from "./antigravity.js";
 import { CURSOR_PERMISSION_EVENTS, cursorResponse, cursorToCall, type CursorInput } from "./cursor.js";
 import { agentsAsRoot, findUnconnected, listProcessesAsync, processInfo, runHint, unconnectedText, type Proc, type Unconnected } from "./agents.js";
 import { TIER_DECISION, tierRank, type ToolCall, type Verdict } from "./types.js";
 
-import { claudeCodeResponse, DEFAULT_DEADLINE_MS, describeCall, FROZEN_REASON, isRecord, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
+import { claudeCodeResponse, DEFAULT_DEADLINE_MS, describeCall, FROZEN_REASON, isRecord, noCopyReason, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 import { deadlineOf, readBody, send } from "./daemon/http.js";
 import { readJson, writeJsonAtomic } from "./daemon/jsonFile.js";
 import { PolicyHolder, timeStats } from "./daemon/policyHolder.js";
@@ -38,13 +38,16 @@ import { peerOf, whoIsCalling, type Caller } from "./daemon/caller.js";
 import { DecisionLog, type DecidedBy } from "./daemon/decisionLog.js";
 import { Shadow, shadowCovers, SHADOW_MAX_HOURS } from "./shadow.js";
 import { KnownTools } from "./daemon/knownTools.js";
+import { scopeOf, scopeWords } from "./daemon/scope.js";
+import { sandboxStatus } from "./claudeSandbox.js";
+import { changedReason, changedSince } from "./publishCheck.js";
 import { Approvals, noStanding, oneAtATime, type Allowance, TRUST_MINUTES, type Trust } from "./daemon/approvals.js";
 import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writeState, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.27.0";
+export const VERSION = "0.28.0";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -132,7 +135,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   const company = fleetCfg ? new CompanyPolicyStore(dataDir, fleetCfg.org, () => policyKeyFor(dataDir, fleetCfg), log) : null;
   // The policy in force, with the Fly.io app running Urd's relay (changing it from an agent is
   // tampering). The same object comes back until something changes, so the check workers reuse it.
-  let derived: { base: Policy; app: string | null; p: Policy } | null = null;
+  let sandboxSeen = { at: 0, on: false };
+  let derived: { base: Policy; app: string | null; sandboxOn: boolean; p: Policy } | null = null;
   const policyNow = (): Policy => {
     const base = company ? company.mergeInto(policies.get(), builtInTiers()) : policies.get();
     let app: string | null = null;
@@ -141,7 +145,13 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     } catch {
       app = null; // not set up yet
     }
-    if (!derived || derived.base !== base || derived.app !== app) derived = { base, app, p: { ...base, urdRelayApp: app } };
+    if (Date.now() - sandboxSeen.at > 5000) {
+      // Strict: Claude Code never leaves it, so there's nothing to ask.
+      const s = sandboxStatus();
+      sandboxSeen = { at: Date.now(), on: s.on && !s.strict };
+    }
+    const sandboxOn = sandboxSeen.on;
+    if (!derived || derived.base !== base || derived.app !== app || derived.sandboxOn !== sandboxOn) derived = { base, app, sandboxOn, p: { ...base, urdRelayApp: app, sandboxOn } };
     return derived.p;
   };
   /** What a file change changes, for the phone and the dashboard. Secrets files are never shown. */
@@ -249,6 +259,10 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       );
     }
   };
+  if (approvals.tooBroad.length) {
+    const n = approvals.tooBroad.length;
+    ledger.appendEvent({ agent: "urd", tool: "Approval", input: { dropped: approvals.tooBroad.map((a) => ({ id: a.id, rules: a.rules, agent: a.agent, cwd: a.cwd })) }, tier: "medium", decision: "recorded", summary: `${n} "always allow" approval${n === 1 ? "" : "s"} from an older Urd ended: ${n === 1 ? "it" : "they"} covered every action of a kind. Always now means one command, file, tool or website; approve it again when Urd asks` });
+  }
   const watches = new Watches(dataDir, (why) => log(why));
   const grantList = () => approvals.grantList();
   // --- Advisor: alerts, decoys and the daily digest ---
@@ -256,6 +270,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   const baitFile = path.join(dataDir, "baits.json");
   // Losing this file would quietly disarm the decoys, so a damaged one is reported.
   let baitsDamaged: string | null = null;
+  /** Projects whose files couldn't be copied lately, and why: don't promise an undo there. */
+  const noCopy = new Map<string, { at: number; why: string }>();
   const readBaits = (): Bait[] => {
     const b = readJson<unknown>(baitFile, [], (why) => {
       baitsDamaged = why;
@@ -703,6 +719,20 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     return entry;
   };
 
+  /** The copy that was promised couldn't be made: don't run something you were told you could undo. */
+  const noCopyAnswer = (r: Record<string, unknown>, why: string): Record<string, unknown> => {
+    const out = r.hookSpecificOutput as { permissionDecision?: string; permissionDecisionReason?: string } | undefined;
+    if (out?.permissionDecision === "ask") return { ...r, hookSpecificOutput: { ...out, permissionDecisionReason: `${out.permissionDecisionReason} But Urd couldn't save the copy (${why}), so it can't be undone.` } };
+    if (out?.permissionDecision !== "allow") return r;
+    return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: noCopyReason(why) } };
+  };
+  /** Reported by the hook too, which reads the scripts as you. */
+  const scriptChanged = (of: number, files: string[], session: string | null, cwd: string | null) => {
+    const e = ledger.appendEvent({ agent: "urd", tool: "Approval", input: { of, answer: "deny", changed: files }, tier: "high", decision: "recorded", summary: `#${of} was approved but not run: ${files.join(", ")} changed while it waited for the answer`, session_id: session, cwd });
+    log(`#${e.seq} ${e.summary}`);
+    raise({ kind: "script-changed", agent: ledger.get(of)?.agent ?? "", project: projectOf(cwd), text: `${files.join(", ")} changed while you were deciding on #${of}, so Urd didn't run it. If you didn't change it, an agent may have tried to swap what you approved.` }, { cwd, session });
+  };
+
   // --- Partial stops: one session, one agent, or one project ---
   const inside = (cwd: string | null | undefined, root: string) => !!cwd && (cwd === root || cwd.startsWith(root.endsWith("/") ? root : root + "/"));
   /** Does this stop cover a call from this agent, session and folder? */
@@ -974,7 +1004,9 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     // Many requests in a row wear you down into tapping yes: count them, and say so.
     const burst = verdict.decision === "ask" ? countAsk(agent, call) : 0;
     // In plain words for the person deciding: what, why it matters, whether it can be undone.
-    const copySaved = verdict.decision !== "deny" && !!snapshotNeeded(call, { ...verdict, decision: "ask" }, policy);
+    const copy = verdict.decision !== "deny" ? snapshotNeeded(call, { ...verdict, decision: "ask" }, policy) : null;
+    const failedCopy = copy ? noCopy.get(copy.target) : undefined;
+    const copySaved = !!copy && !(failedCopy && Date.now() - failedCopy.at < 30 * 60_000);
     const plain = verdict.decision === "pass" ? null : explainForPerson(call, verdict, copySaved);
     let response = claudeCodeResponse(verdict, plain ? { ...plain, seq: entry.seq } : undefined);
     if (burst >= BURST_AT) {
@@ -997,11 +1029,12 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     }
     glanceSoon();
 
+    const scope = scopeOf(call);
     // The company says its approvers answer this, not the person here: local approvals don't count.
     const viaCompany = verdict.decision === "ask" && !!fleet && !fleet.state.revoked && !!company?.needsApprover(verdict);
 
     // You approved this kind of action for a while from your phone: it's approved, and recorded as such.
-    const standing = verdict.decision === "ask" && !viaCompany ? approvals.allowanceFor(verdict, agent, call.cwd ?? null) : undefined;
+    const standing = verdict.decision === "ask" && !viaCompany ? approvals.allowanceFor(verdict, agent, scope) : undefined;
     if (standing) {
       decidedBy = "standing";
       const g = ledger.appendEvent({
@@ -1018,7 +1051,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       noteDecision({ seq: entry.seq, at: Date.now(), explain: explainCall(call, verdict), outcome: "approved (always allowed here)", agent, project: projectOf(call.cwd) });
       response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: `Approved by your standing approval on your phone (always allowed here)` } };
     }
-    const grant = !standing && !viaCompany && verdict.decision === "ask" ? approvals.grantFor(verdict, agent, call.cwd ?? null) : undefined;
+    const grant = !standing && !viaCompany && verdict.decision === "ask" ? approvals.grantFor(verdict, agent, scope) : undefined;
     if (grant) {
       decidedBy = "time-limited";
       const until = new Date(grant.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -1194,6 +1227,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
                 ...(burst >= BURST_AT ? { burst } : {}),
                 ...(lateNight() ? { night: true } : {}),
                 ...(noStanding(verdict) ? { noStanding: true } : {}),
+                covers: redactSecrets(scopeWords(scope)),
                 why: plain?.why,
                 undo: plain?.undo ?? null,
                 diff: change,
@@ -1224,9 +1258,10 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           project: projectOf(call.cwd),
           created: new Date().toISOString(),
           by: "your phone",
+          scope,
         };
         approvals.addAllowance(a);
-        ledger.appendEvent({ agent: "user", tool: "Approval", input: { allowance: a.id, rules: a.rules, cwd: a.cwd, agent }, tier: "medium", decision: "recorded", summary: `Standing approval added from your phone: ${a.explain} (${agent} in ${a.project})` });
+        ledger.appendEvent({ agent: "user", tool: "Approval", input: { allowance: a.id, rules: a.rules, cwd: a.cwd, agent }, tier: "medium", decision: "recorded", summary: `Standing approval added from your phone for ${redactSecrets(scopeWords(scope))} (${agent} in ${a.project})` });
         link.notifyStatus(state.frozen, statusExtra());
       }
       if (answer === "allow" && asked.minutes && !state.frozen && !oneAtATime(verdict) && planText === null) {
@@ -1239,6 +1274,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           until: Date.now() + asked.minutes * 60_000,
           explain: explainCall(call, verdict),
           project: projectOf(call.cwd),
+          scope,
         });
         link.notifyStatus(state.frozen, statusExtra());
       }
@@ -1250,11 +1286,12 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       const a = ledger.appendEvent({
         agent: "user",
         tool: "Approval",
-        input: { of: entry.seq, answer: final, waitedMs: Date.now() - started },
+        // The proof: a fingerprint of exactly what the phone showed, and its signature over it.
+        input: { of: entry.seq, answer: final, waitedMs: Date.now() - started, ...(asked.proof ? { proof: asked.proof } : {}) },
         tier: final === "abandoned" ? "high" : "low",
         decision: "recorded",
         summary:
-          final === "allow" ? `#${entry.seq} approved on your phone${asked.minutes ? `, along with the same kind of action from this agent in this project for ${asked.minutes} minutes` : ""}`
+          final === "allow" ? `#${entry.seq} approved on your phone${asked.minutes ? `, along with ${redactSecrets(scopeWords(scope))} for ${asked.minutes} minutes` : ""}`
           : final === "deny" ? `#${entry.seq} denied ${frozenMeanwhile ? "(agents were stopped)" : "on your phone"}`
           : final === "timeout" ? `No answer from your phone for #${entry.seq} in time, so it was denied`
           : final === "abandoned" ? `The agent stopped waiting for #${entry.seq} before an answer came (its hook time limit ran out), so it MAY HAVE RUN. Check with urd doctor`
@@ -1318,12 +1355,33 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     const need = allowedToRun ? snapshotNeeded(call, verdict, policy) : null;
     if (need) {
       if (snapshotsInDaemon) {
-        recordSnapshot(takeSnapshot({ ...need, token: "", for: entry.seq }));
+        const rec = takeSnapshot({ ...need, token: "", for: entry.seq });
+        recordSnapshot(rec);
+        if (rec.skipped) {
+          noCopy.set(need.target, { at: Date.now(), why: rec.skipped });
+          if (plain?.undo) response = noCopyAnswer(response, rec.skipped);
+        }
       } else {
-        response.urd = { seq: entry.seq, snapshot: { ...need, for: entry.seq, token: issueToken(entry.seq) } };
+        // promised: the question said it could be undone, so without the copy it doesn't run.
+        response.urd = { seq: entry.seq, snapshot: { ...need, for: entry.seq, token: issueToken(entry.seq) }, ...(plain?.undo && response.hookSpecificOutput ? { promised: true } : {}) };
+      }
+    }
+    // You took a while to answer: the scripts it runs are read again just before it does.
+    if (decidedBy === "phone" || decidedBy === "company") {
+      const yes = (response.hookSpecificOutput as { permissionDecision?: string } | undefined)?.permissionDecision === "allow";
+      if (yes && call.tool_name === "Bash" && typeof cmd === "string") {
+        if (snapshotsInDaemon) {
+          const changed = changedSince(call, cmd, call.cwd ?? process.cwd());
+          if (changed.length) {
+            scriptChanged(entry.seq, changed, call.session_id ?? null, call.cwd ?? null);
+            response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: changedReason(changed) } };
+          }
+        } else response.urd = { seq: entry.seq, ...(response.urd as object | undefined), recheck: true };
       }
     }
     const told = (response.hookSpecificOutput as { permissionDecision?: string } | undefined)?.permissionDecision ?? "pass";
+    // A folder with a decoy in it, packed up or copied: fine for a backup, so only what's sent out next is asked about.
+    if (told !== "deny" && packsBait(call, baits)) sessionTaint.mark(agent, call, "a folder with decoy credentials in it", entry.seq);
     // A secret that may now be in the agent's hands marks the session (asked counts: you may say yes).
     if (told !== "deny") {
       const secret = readsSecret(call, verdict);
@@ -1369,6 +1427,15 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
 
   const handlePostToolUse = (call: HookInput, agent = "claude-code", caller: Caller | null = null): Record<string, unknown> => {
     const resp = call.tool_response as Record<string, unknown> | undefined;
+    // A script can read a decoy without the command naming it. What it printed gives it away.
+    if (baits.length && resp !== undefined && caller?.check !== "other") {
+      const seen = baitIn(typeof resp === "string" ? resp : JSON.stringify(resp).replace(/\\\//g, "/"), baits);
+      if (seen) {
+        const at = ledger.last()?.seq ?? 0;
+        sessionTaint.mark(agent, call as ToolCall, "decoy credentials", at);
+        raise({ kind: "bait", agent, project: projectOf(call.cwd), text: `${agentLabel(agent)} in ${projectOf(call.cwd)} has read decoy credentials: they were in the output of ${call.tool_name === "Bash" ? "a command it ran" : call.tool_name}. The decoys are worthless, but whatever read them may have read your real keys too. Urd will ask before this session sends anything out. If it wasn't a search you asked for, stop it.` }, { cwd: call.cwd ?? null, session: call.session_id ?? null });
+      }
+    }
     if (caller?.check !== "other") known.ran(agent, call as ToolCall);
     const failed = !!resp && typeof resp === "object" && (resp.is_error === true || resp.success === false || typeof resp.error === "string");
     ledger.appendEvent({
@@ -1598,7 +1665,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
               relayHealth: link.relayUrl() ? link.relayHealth() : null,
               approvalWaitSeconds: Math.round(link.approvalWaitMs() / 1000),
               phonePush: link.paired() ? await link.phonePush() : null,
-              phones: link.phones().map((p) => ({ id: p.id, name: p.name, paired: p.paired, signed: !!p.fp })),
+              phones: link.phones().map((p) => ({ id: p.id, name: p.name, paired: p.paired, signed: !!p.fp, signsText: !!p.signsText })),
               grants: grantList(),
               trusts: approvals.trustList(),
               shadow: statusExtra().shadow,
@@ -1661,7 +1728,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
             return send(res, 200, { text: d.text, by: d.by, facts: d.facts });
           }
           case "/baits":
-            return send(res, 200, { baits: baits.map((b) => ({ path: b.path, created: b.created })) });
+            return send(res, 200, { count: baits.length });
           case "/pending":
             return send(res, 200, { waiting: [...waitingNow.values()].filter((w) => w.expires > Date.now()).map(({ cancel: _c, ...w }) => w) });
           case "/anchor-check": {
@@ -1861,7 +1928,20 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         if (!isRecord(body.record) || body.record.for !== p.seq) return send(res, 400, { error: "invalid snapshot record" });
         pending.delete(body.token!);
         const entry = recordSnapshot(body.record);
+        if (body.record.skipped) {
+          const c = ledger.get(p.seq);
+          if (c?.cwd) noCopy.set(body.record.kind === "folder" ? path.resolve(c.cwd) : body.record.root, { at: Date.now(), why: body.record.skipped });
+        }
         return send(res, 200, { seq: entry.seq });
+      }
+
+      // The hook read the scripts again after your yes, and they had changed. It can only stop things.
+      if (req.method === "POST" && url.pathname === "/script-changed") {
+        const b = JSON.parse(await readBody(req)) as { seq?: unknown; files?: unknown };
+        const of = ledger.get(Number(b.seq));
+        if (!of || !Array.isArray(b.files)) return send(res, 400, { error: "unknown entry" });
+        scriptChanged(of.seq, b.files.filter((f): f is string => typeof f === "string").slice(0, 20).map((f) => f.slice(0, 100)), of.session_id ?? null, of.cwd ?? null);
+        return send(res, 200, { ok: true });
       }
 
       // `urd undo` records what it is about to do, and gets a token for its backup snapshot.
@@ -1908,20 +1988,28 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         return send(res, 200, { from: r.from, to: r.to, upToSeq: r.upToSeq });
       }
 
+      // Where the decoys are: root only, or an agent could ask and step around them.
+      if (req.method === "POST" && url.pathname === "/baits/list") {
+        const b = JSON.parse(await readBody(req)) as { token?: string };
+        if (!tokenOk(b.token)) return send(res, 403, { error: "Only root can see where the decoys are: sudo urd bait list" });
+        return send(res, 200, { baits: baits.map((x) => ({ path: x.path, created: x.created })) });
+      }
+
       // Register a decoy planted by `urd bait add`. Adding a decoy only ever adds an alarm.
       if (req.method === "POST" && url.pathname === "/bait") {
         const b = JSON.parse(await readBody(req)) as Partial<Bait>;
-        if (typeof b.path !== "string" || !path.isAbsolute(b.path) || typeof b.marker !== "string" || !/^URDBAIT[0-9A-F]{12}$/.test(b.marker)) {
+        if (typeof b.path !== "string" || !path.isAbsolute(b.path) || !Array.isArray(b.markers) || !b.markers.length || b.markers.length > 20 || !b.markers.every((m) => typeof m === "string" && m.length <= 500 && /^[\x21-\x7e]{16,}$/.test(m) && /[0-9]/.test(m) && /[A-Za-z]/.test(m))) {
           return send(res, 400, { error: "invalid decoy" });
         }
         // A decoy, once planted, can't be swapped for another marker: that would disarm it.
         const existing = readBaits().find((x) => x.path === b.path);
-        if (existing && existing.marker !== b.marker && !tokenOk((b as { token?: string }).token)) return send(res, 409, { error: "a decoy is already planted there; replacing it needs sudo" });
-        if (existing && existing.marker === b.marker) return send(res, 200, { ok: true, already: true });
-        baits = [...readBaits().filter((x) => x.path !== b.path), { path: b.path, marker: b.marker, created: b.created ?? new Date().toISOString() }];
+        const same = !!existing && JSON.stringify(markersOf(existing)) === JSON.stringify(b.markers);
+        if (existing && !same && !tokenOk((b as { token?: string }).token)) return send(res, 409, { error: "a decoy is already planted there; replacing it needs sudo" });
+        if (same) return send(res, 200, { ok: true, already: true });
+        baits = [...readBaits().filter((x) => x.path !== b.path), { path: b.path, markers: b.markers, created: b.created ?? new Date().toISOString() }];
         writeJsonAtomic(baitFile, baits);
         baitsDamaged = null;
-        const e = ledger.appendEvent({ agent: "local", tool: "Bait", input: { path: b.path }, tier: "low", decision: "recorded", summary: `Decoy credentials planted at ${b.path}` });
+        const e = ledger.appendEvent({ agent: "local", tool: "Bait", input: { project: projectOf(path.dirname(b.path)) }, tier: "low", decision: "recorded", summary: `Decoy credentials planted in ${projectOf(path.dirname(b.path))}` });
         log(`#${e.seq} ${e.summary}`);
         return send(res, 200, { ok: true });
       }

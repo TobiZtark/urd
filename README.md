@@ -22,10 +22,11 @@ It runs on your machine, approvals can come from your phone, and if Urd can't ch
 | `rm -rf ~`, change Urd or the agent's own settings, wipe a disk | Blocks it |
 
 - **Approve from your phone.** When you're away, requests go to your phone, end-to-end encrypted. See the exact command and the file changes, then Approve (with your fingerprint or face, checked on your computer) or Deny. Approve an agent's plan once and let it work on it for a while. One button stops every agent.
-- **Fewer prompts, same safety.** Approve a kind of action for 10 minutes, or trust one agent session for a while. Secrets, sending data out, publishing and admin access always ask.
+- **Fewer prompts, same safety.** Approve one command, file or tool for 10 minutes or for good, or trust one agent session for a while. Secrets, sending data out, publishing and admin access always ask.
 - **Undo.** Urd saves a copy before changes, so `urd undo` puts files back, or rolls back everything one agent session did.
 - **Shadow mode, for a quiet start.** For the first 48 hours Urd lets everyday actions through and records them, then suggests a policy that fits how you work, so the questions that remain are worth reading. Dangerous actions are still blocked, and secrets, sending data out and pushes to protected branches still ask.
-- **Decoy credentials.** `urd bait add` plants a fake `.env` no real task needs. An agent that touches it is blocked and your phone is alerted: usually a sign of instructions hidden in a file or web page.
+- **Decoy credentials.** `urd bait add` plants what looks like forgotten production keys. An agent that opens them is blocked, and if a script prints them you're alerted: usually a sign of instructions hidden in a file or web page.
+- **A sandbox for what commands don't show.** `sudo urd sandbox on` runs Claude Code's commands in the operating system's sandbox, so even a compiled program can't change files outside your project. Leaving it asks you.
 - **Thinks like an attacker.** Once a session reads a secret, anything that could carry it out asks first. Commands hidden in quotes, escapes, variables, base64, `bash -c`, scripts or package.json scripts are read the way the shell would run them.
 - **A record you can trust.** Every action is in a hash-chained, signed record. Search it, export it, and `urd verify` shows whether anything was changed or removed. Urd checks it daily and keeps checked copies, so a damaged record can be brought back.
 - **Hard to switch off.** Urd runs as its own system user, with root-owned hooks and policy, so an agent running as you can't turn it off.

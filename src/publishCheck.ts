@@ -210,3 +210,20 @@ export function nearbySecrets(cwd: string): string[] {
   walk(cwd, 0);
   return found;
 }
+
+/**
+ * Scripts can change while you decide: the command is read, you look at your phone for a minute, and
+ * by the time you say yes deploy.sh says something else. Read them again just before it runs.
+ * Returns the files that changed, by name.
+ */
+export function changedSince(before: { urd_files?: Record<string, string> | null; urd_scripts?: Record<string, string> | null }, command: string, cwd: string): string[] {
+  const was = before.urd_files ?? {};
+  const now = scriptFiles(command, cwd);
+  const out = new Set<string>();
+  for (const f of new Set([...Object.keys(was), ...Object.keys(now)])) if (was[f] !== now[f]) out.add(path.basename(f.startsWith(IMPORTED) ? f.slice(IMPORTED.length) : f));
+  if (/\b(npm|pnpm|yarn|bun|npx|bunx)\b/.test(command) && JSON.stringify(before.urd_scripts ?? null) !== JSON.stringify(readScripts(cwd))) out.add("package.json");
+  return [...out];
+}
+
+export const changedReason = (files: string[]) =>
+  `${files.join(", ")} changed while this was waiting for an answer, so what would run isn't what was approved. Nothing was run. Ask again to have the new version checked`;

@@ -19,6 +19,7 @@ const { defaultPolicy, evaluate } = await import("../src/policy.js");
 const { suspiciousCode } = await import("../src/detectors.js");
 const { sendsOut } = await import("../src/sessionRisk.js");
 const { Approvals, noStanding } = await import("../src/daemon/approvals.js");
+const { scopeOf } = await import("../src/daemon/scope.js");
 const { LeftoverWatch, LEFTOVER_AFTER_MS } = await import("../src/daemon/leftovers.js");
 const { digestFacts, writeDigest } = await import("../src/advisor.js");
 const { startDaemon } = await import("../src/server.js");
@@ -124,10 +125,10 @@ test("what counts as sending data out", () => {
 test("sending data out or touching secrets can't be always allowed", () => {
   const dir = fs.mkdtempSync(path.join(tmp, "appr-"));
   const a = new Approvals(dir);
-  a.addAllowance({ id: "x", rules: ["network-upload"], agent: "claude-code", cwd: proj, explain: "", project: "proj", created: "", by: "" });
+  a.addAllowance({ id: "x", rules: ["network-upload"], agent: "claude-code", cwd: proj, explain: "", project: "proj", created: "", by: "", scope: scopeOf({ tool_name: "Bash", tool_input: { command: "scp notes.txt me@203.0.113.9:" }, cwd: proj }) });
   const v = evaluate({ tool_name: "Bash", tool_input: { command: "scp notes.txt me@203.0.113.9:" }, cwd: proj } as any, policy);
   assert.ok(noStanding(v));
-  assert.equal(a.allowanceFor(v, "claude-code", proj), undefined);
+  assert.equal(a.allowanceFor(v, "claude-code", scopeOf({ tool_name: "Bash", tool_input: { command: "scp notes.txt me@203.0.113.9:" }, cwd: proj })), undefined);
   const rm = evaluate({ tool_name: "Bash", tool_input: { command: "rm -rf build" }, cwd: proj } as any, policy);
   assert.equal(noStanding(rm), false, "ordinary risky work can still be always allowed");
 });

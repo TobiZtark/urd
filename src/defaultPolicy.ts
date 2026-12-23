@@ -114,6 +114,7 @@ detectors:
   sudo-password: critical          # sudo -S or an askpass helper: the agent has your password
   app-escape: high                 # making Terminal or another app run commands, where Urd can't check them
   outside-project-write: medium    # writing files outside the current project
+  outside-sandbox: high            # Claude Code running a command outside the sandbox (after: sudo urd sandbox on)
   urd-undo: high                   # an agent running "urd undo" itself
   home-folder-change: high         # moving Documents, Desktop and other whole folders of yours
   container-mount: high            # giving a container your home folder, the disk or Docker itself
@@ -141,6 +142,8 @@ snapshots:
   maxFolderMB: 2048                # skip folders bigger than this
   maxFiles: 100000
   keepDays: 14                     # delete snapshots older than this
+  maxTotalGB: 10                   # all snapshots together; the oldest are deleted first
+  keepSecrets: false               # true also copies secrets files, so undo can bring them back
 
 # Your own rules. Each rule needs an id and a tier, plus at least one of:
 #   tool:    tool name, or a regular expression such as "Write|Edit"

@@ -134,6 +134,7 @@ const WHY: Record<string, string> = {
   "mcp-delete": "It's deleted in the other service, so Urd can't undo it.",
   "mcp-send": "Other people would see it, in your name.",
   "mcp-first-use": "No agent has used this here before. If you approve it, Urd won't ask again just because it's new.",
+  "outside-sandbox": "The sandbox stops a command changing files outside your project. This one would run without it.",
   "file-empty": "What was in the file is lost.",
   "bait-touched": "These are decoy keys Urd planted: no real task uses them. Something may be trying to steal your keys.",
   "urd-undo": "It puts files back the way they were before an earlier change.",
@@ -155,7 +156,7 @@ export function explainForPerson(call: ToolCall, verdict: Verdict, copySaved: bo
   // something sent out, pushed, published or deleted in the cloud.
   const local = /^(Write|Edit|MultiEdit|NotebookEdit)$/.test(call.tool_name) || order.some((m) => CHANGES_FILES.has(m.ruleId));
   const remote = order.some((m) => !CHANGES_FILES.has(m.ruleId) && m.tier !== "low" && !/^(Write|Edit|MultiEdit|NotebookEdit)$/.test(call.tool_name));
-  const undo = verdict.decision !== "deny" && copySaved && local && !remote ? "Urd saves a copy of the files first, so you can undo it." : null;
+  const undo = verdict.decision !== "deny" && copySaved && local && !remote ? "Urd saves a copy of the files first (not secrets files), so you can undo it." : null;
   return { action, why, undo };
 }
 
@@ -226,6 +227,8 @@ function sentence(ruleId: string, reason: string, call: ToolCall): string {
       return `Send or publish something with ${mcpName(call)}`;
     case "mcp-first-use":
       return `Use ${mcpName(call)} for the first time`;
+    case "outside-sandbox":
+      return `Run ${cmd ? `"${cmd.length > 60 ? cmd.slice(0, 59) + "…" : cmd}"` : "a command"} outside the sandbox`;
     case "file-empty":
       return "Empty a file";
     case "agent-config-write":

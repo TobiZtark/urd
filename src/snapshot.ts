@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { userHome } from "./paths.js";
+import { matchesAny, userHome } from "./paths.js";
 
 /**
  * Snapshots of files before an agent changes them.
@@ -15,7 +15,10 @@ import { userHome } from "./paths.js";
  *
  * Files are copied with copy-on-write clones where the disk supports them
  * (APFS on macOS, Btrfs and XFS on Linux): near-instant, and they take no extra
- * space until the original changes.
+ * space until the original changes. A file that hasn't changed since the project's
+ * last snapshot is stored once and shared, whatever the disk.
+ *
+ * Secrets files are left out: a copy in ~/.urd would be one more place to steal them from.
  */
 
 export interface SnapshotSettings {
@@ -25,7 +28,23 @@ export interface SnapshotSettings {
   keepDays: number;
   /** Give up on a folder snapshot that takes longer than this. */
   timeBudgetMs: number;
+  /** All snapshots together may take this much; the oldest go first. */
+  maxTotalBytes: number;
+  /** Secrets files, by the policy's patterns: never copied. Unset with snapshots.keepSecrets. */
+  leaveOut?: SecretPatterns;
 }
+
+export interface SecretPatterns {
+  secrets: string[];
+  notSecrets: string[];
+}
+
+/** The settings from an older daemon may lack this. */
+const isSecretFile = (abs: string, p: SecretPatterns | undefined): boolean => {
+  if (!p) return false;
+  const home = userHome();
+  return matchesAny(abs, p.secrets, home) && !matchesAny(abs, p.notSecrets, home);
+};
 
 export const DEFAULT_SNAPSHOT_SETTINGS: SnapshotSettings = {
   exclude: ["node_modules", ".venv", "venv", "__pycache__", ".cache", ".next", ".turbo", "target", ".gradle", ".DS_Store"],
@@ -33,6 +52,7 @@ export const DEFAULT_SNAPSHOT_SETTINGS: SnapshotSettings = {
   maxFiles: 100_000,
   keepDays: 14,
   timeBudgetMs: 15_000,
+  maxTotalBytes: 10 * 1024 * 1024 * 1024,
 };
 
 /** What the daemon asks the snapshotting process to save. */
@@ -68,6 +88,10 @@ export interface Manifest {
   absent: string[];
   /** The real place of root when the snapshot was taken, with any links resolved. */
   realRoot?: string;
+  /** Secrets files that were there and weren't copied. */
+  leftOut?: string[];
+  /** The patterns they were left out by, so undo doesn't mistake one for a new file. */
+  leaveOut?: SecretPatterns;
 }
 
 /** What goes into the record. */
@@ -82,6 +106,10 @@ export interface SnapshotRecord {
   bytes: number;
   manifestHash: string | null;
   skipped?: string;
+  /** How many secrets files weren't copied. */
+  leftOut?: number;
+  /** Space this snapshot added, when files are shared with the one before. */
+  added?: number;
 }
 
 export function snapshotDir(): string {
@@ -169,7 +197,15 @@ export function takeSnapshot(req: SnapshotRequest): SnapshotRecord {
     // pruning is best effort
   }
   try {
-    return req.kind === "file" ? fileSnapshot(req) : folderSnapshot(req);
+    const full = diskFull();
+    if (full) throw new Error(full);
+    const rec = req.kind === "file" ? fileSnapshot(req) : folderSnapshot(req);
+    try {
+      trimTo(req.settings.maxTotalBytes ?? DEFAULT_SNAPSHOT_SETTINGS.maxTotalBytes, rec.id);
+    } catch {
+      // the next snapshot tries again
+    }
+    return rec;
   } catch (e) {
     return { ...base, id: null, root: req.target, files: 0, bytes: 0, manifestHash: null, skipped: (e as Error).message };
   }
@@ -181,8 +217,113 @@ function writeManifest(dir: string, manifest: Manifest): string {
   return sha256(text);
 }
 
+/** Under 1 GB free, a snapshot could be what fills the disk. */
+function diskFull(): string | null {
+  try {
+    let d = snapshotDir();
+    while (!fs.existsSync(d)) d = path.dirname(d);
+    const s = fs.statfsSync(d);
+    const free = s.bavail * s.bsize;
+    return free < 1024 * 1024 * 1024 ? `the disk is nearly full (${Math.round(free / 1048576)} MB free)` : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Beside each snapshot: the space it holds that no newer one shares. */
+const sizeFile = (dir: string) => path.join(dir, "size");
+function heldBytes(dir: string): number {
+  try {
+    return Number(fs.readFileSync(sizeFile(dir), "utf8")) || 0;
+  } catch {
+    // from before 0.28: add its files up once
+    let n = 0;
+    try {
+      const m = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8")) as Manifest;
+      for (const e of m.entries) n += e.size ?? 0;
+      fs.writeFileSync(sizeFile(dir), String(n), { mode: 0o600 });
+    } catch {
+      // not a snapshot
+    }
+    return n;
+  }
+}
+
+/** Remove the oldest snapshots until they fit in `max`. The one just taken always stays. */
+export function trimTo(max: number, keep: string | null): number {
+  const base = snapshotDir();
+  const names = fs.readdirSync(base).sort(); // they start with the time they were taken
+  const held = new Map(names.map((n) => [n, heldBytes(path.join(base, n))]));
+  let total = [...held.values()].reduce((a, b) => a + b, 0);
+  let removed = 0;
+  for (let i = 0; i < names.length && total > max; i++) {
+    const name = names[i]!;
+    if (name === keep) continue;
+    total -= removeSnapshot(name);
+    removed++;
+  }
+  return removed;
+}
+
+/** Remove one. Files a newer snapshot shares stay with it, and so does their size. Returns the space freed. */
+function removeSnapshot(name: string): number {
+  const dir = path.join(snapshotDir(), name);
+  const held = heldBytes(dir);
+  let passedOn = 0;
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8")) as Manifest;
+    for (const e of m.entries) {
+      if (e.type !== "file") continue;
+      try {
+        const st = fs.lstatSync(path.join(dir, "data", e.path));
+        if (st.nlink > 1) passedOn += st.size;
+      } catch {
+        // gone already
+      }
+    }
+    passedOn = Math.min(passedOn, held);
+    if (passedOn) {
+      const next = fs.readdirSync(snapshotDir()).sort().find((n) => n > name && rootOf(n) === m.root);
+      if (next) fs.writeFileSync(sizeFile(path.join(snapshotDir(), next)), String(heldBytes(path.join(snapshotDir(), next)) + passedOn), { mode: 0o600 });
+      else passedOn = 0;
+    }
+  } catch {
+    passedOn = 0;
+  }
+  fs.rmSync(dir, { recursive: true, force: true });
+  return held - passedOn;
+}
+
+const rootFile = (dir: string) => path.join(dir, "root");
+function rootOf(name: string): string | null {
+  try {
+    return fs.readFileSync(rootFile(path.join(snapshotDir(), name)), "utf8");
+  } catch {
+    return null;
+  }
+}
+
+/** The project's last folder snapshot, by file: what's unchanged since is shared, not copied again. */
+function previousFiles(root: string): { data: string; files: Map<string, ManifestEntry> } | null {
+  let names: string[];
+  try {
+    names = fs.readdirSync(snapshotDir()).sort().reverse();
+  } catch {
+    return null;
+  }
+  const last = names.slice(0, 500).find((n) => rootOf(n) === root);
+  if (!last) return null;
+  try {
+    const m = JSON.parse(fs.readFileSync(path.join(snapshotDir(), last, "manifest.json"), "utf8")) as Manifest;
+    return { data: path.join(snapshotDir(), last, "data"), files: new Map(m.entries.filter((e) => e.type === "file" && e.sha256).map((e) => [e.path, e])) };
+  } catch {
+    return null;
+  }
+}
+
 function fileSnapshot(req: SnapshotRequest): SnapshotRecord {
   const file = path.resolve(req.target);
+  if (isSecretFile(file, req.settings.leaveOut)) throw new Error("secrets files aren't copied");
   const root = path.dirname(file);
   const name = path.basename(file);
   const id = newId(req.for);
@@ -224,6 +365,9 @@ function folderSnapshot(req: SnapshotRequest): SnapshotRecord {
   const exclude = new Set(req.settings.exclude);
   const started = Date.now();
   let bytes = 0;
+  let added = 0;
+  const leftOut: string[] = [];
+  const before = previousFiles(root);
 
   const walk = (rel: string) => {
     const abs = path.join(root, rel);
@@ -247,15 +391,33 @@ function folderSnapshot(req: SnapshotRequest): SnapshotRecord {
       if (st.isDirectory()) {
         fs.mkdirSync(path.join(data, relPath), { recursive: true });
         walk(relPath);
+      } else if (isSecretFile(src, req.settings.leaveOut)) {
+        leftOut.push(relPath);
       } else if (st.isFile()) {
         bytes += st.size;
         if (bytes > req.settings.maxBytes) throw new Abort(`folder is over ${Math.round(req.settings.maxBytes / 1048576)} MB`);
         if (manifest.entries.length >= req.settings.maxFiles) throw new Abort(`folder has over ${req.settings.maxFiles} files`);
+        // Unchanged since the last snapshot (by its contents, read now): share that copy. If someone
+        // altered the copy, its fingerprint won't match when it's restored, and undo refuses it.
+        const old = before?.files.get(relPath);
+        if (old && old.size === st.size && st.size > 0) {
+          try {
+            const now = sha256File(src);
+            if (now === old.sha256) {
+              fs.linkSync(path.join(before!.data, relPath), path.join(data, relPath));
+              manifest.entries.push({ path: relPath, type: "file", size: st.size, mode: st.mode & 0o7777, sha256: now });
+              continue;
+            }
+          } catch {
+            // can't be shared: copy it
+          }
+        }
         try {
           fs.copyFileSync(src, path.join(data, relPath), CLONE);
         } catch {
           continue; // unreadable file: skip it
         }
+        added += st.size;
         // The fingerprint is of the saved copy, and the manifest's own fingerprint is in Urd's signed
         // record: a copy changed later, even to the same size, is noticed.
         const saved = path.join(data, relPath);
@@ -272,8 +434,12 @@ function folderSnapshot(req: SnapshotRequest): SnapshotRecord {
     fs.rmSync(dir, { recursive: true, force: true });
     throw e;
   }
+  if (leftOut.length) manifest.leftOut = leftOut;
+  if (req.settings.leaveOut) manifest.leaveOut = req.settings.leaveOut;
+  fs.writeFileSync(sizeFile(dir), String(added), { mode: 0o600 });
+  fs.writeFileSync(rootFile(dir), root, { mode: 0o600 });
   const manifestHash = writeManifest(dir, manifest);
-  return { for: req.for, id, kind: "folder", root, files: manifest.entries.length, bytes, manifestHash };
+  return { for: req.for, id, kind: "folder", root, files: manifest.entries.length, bytes, manifestHash, added, ...(leftOut.length ? { leftOut: leftOut.length } : {}) };
 }
 
 export function loadManifest(id: string): { manifest: Manifest; hash: string; dataDir: string } {
@@ -293,7 +459,7 @@ export function prune(keepDays: number): number {
     const full = path.join(dir, name);
     try {
       if (fs.statSync(full).mtimeMs < cutoff) {
-        fs.rmSync(full, { recursive: true, force: true });
+        removeSnapshot(name);
         removed++;
       }
     } catch {
@@ -321,6 +487,8 @@ export interface RestorePlan {
   linked: string[];
   /** Saved without a fingerprint (by Urd before 0.27), so a changed copy can't be noticed. */
   unchecked: string[];
+  /** Secrets files, which weren't copied: undo can't bring them back, and never removes them. */
+  leftOut: string[];
 }
 
 function sameContent(a: string, b: string, expectedSize?: number): boolean {
@@ -336,7 +504,7 @@ function sameContent(a: string, b: string, expectedSize?: number): boolean {
 }
 
 export function planRestore(manifest: Manifest, dataDir: string, exclude: string[] = DEFAULT_SNAPSHOT_SETTINGS.exclude): RestorePlan {
-  const plan: RestorePlan = { root: manifest.root, restore: [], recreate: [], remove: [], newer: [], unchanged: 0, damaged: [], linked: [], unchecked: [] };
+  const plan: RestorePlan = { root: manifest.root, restore: [], recreate: [], remove: [], newer: [], unchanged: 0, damaged: [], linked: [], unchecked: [], leftOut: manifest.leftOut ?? [] };
   const known = new Set<string>();
   // The project folder itself was replaced by a link, or moved behind one.
   const rootMoved = manifest.realRoot !== undefined && (realOrNull(manifest.root) ?? manifest.realRoot) !== manifest.realRoot;
@@ -401,7 +569,7 @@ export function planRestore(manifest: Manifest, dataDir: string, exclude: string
           continue;
         }
         if (st.isDirectory()) walk(relPath);
-        else if (!known.has(relPath)) plan.newer.push(relPath);
+        else if (!known.has(relPath) && !isSecretFile(path.join(manifest.root, relPath), manifest.leaveOut)) plan.newer.push(relPath);
       }
     };
     walk("");

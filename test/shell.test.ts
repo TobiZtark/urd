@@ -184,12 +184,12 @@ test("stopping the agent stops its shell commands, and Urd being down blocks the
 
 test("a decoy can't be disarmed by swapping its marker, and an undo isn't recorded as yours", async () => {
   const file = path.join(project, ".env.production.bak");
-  const add = (marker: string, token?: string) => request(ep, "POST", "/bait", JSON.stringify({ path: file, marker, token }));
+  const add = (marker: string, token?: string) => request(ep, "POST", "/bait", JSON.stringify({ path: file, markers: [marker], token }));
   assert.equal((await add("URDBAIT0123456789AB")).status, 200);
   assert.equal((await add("URDBAIT0123456789AB")).status, 200, "the same decoy again is fine");
-  assert.equal((await add("URDBAITFFFFFFFFFFFF")).status, 409);
+  assert.equal((await add("URDBAIT9FFFFFFFFFFF")).status, 409);
   const token = fs.readFileSync(path.join(process.env.URD_HOME!, "control-token"), "utf8").trim();
-  assert.equal((await add("URDBAITFFFFFFFFFFFF", token)).status, 200, "with sudo it can be replaced");
+  assert.equal((await add("URDBAIT9FFFFFFFFFFF", token)).status, 200, "with sudo it can be replaced");
   const first = (await log()).find((e) => e.tool === "Bash" || e.tool === "SessionStart")!;
   await request(ep, "POST", "/undo", JSON.stringify({ of: first.seq, via: "the dashboard" }));
   const undo = (await log()).find((e) => e.tool === "Undo")!;
@@ -198,9 +198,9 @@ test("a decoy can't be disarmed by swapping its marker, and an undo isn't record
 });
 
 test("after a replacement with sudo, the new marker is the one that sets off the alarm", async () => {
-  const r = (await request(ep, "GET", "/baits")).json as { baits: Array<{ path: string; marker?: string }> };
+  const r = (await request(ep, "POST", "/baits/list", JSON.stringify({ token: fs.readFileSync(path.join(process.env.URD_HOME!, "control-token"), "utf8").trim() }))).json as { baits: Array<{ path: string }> };
   assert.equal(r.baits.filter((b) => b.path.endsWith(".env.production.bak")).length, 1);
-  const hit = (await request(ep, "POST", "/hook/claude-code", JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "echo URDBAITFFFFFFFFFFFF" }, cwd: project }))).json as { hookSpecificOutput: { permissionDecision: string } };
+  const hit = (await request(ep, "POST", "/hook/claude-code", JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "echo URDBAIT9FFFFFFFFFFF" }, cwd: project }))).json as { hookSpecificOutput: { permissionDecision: string } };
   assert.equal(hit.hookSpecificOutput.permissionDecision, "deny");
 });
 

@@ -16,6 +16,7 @@ import path from "node:path";
 import { analyzeShell, programName } from "./shell.js";
 import { agentLabel, redactSecrets } from "./explain.js";
 import type { LedgerEntry } from "./ledger.js";
+import { userHome } from "./paths.js";
 import type { ToolCall, Verdict } from "./types.js";
 
 // ---------------------------------------------------------------------------
@@ -56,7 +57,7 @@ function isCommon(host: string): boolean {
 // ---------------------------------------------------------------------------
 
 export interface Alert {
-  kind: "mass-delete" | "new-domain" | "bait" | "unconnected" | "root-agent" | "unclean-stop" | "crash-loop" | "record-restored" | "record-problem" | "swarm" | "not-a-hook" | "watch" | "urd-recon" | "leftover" | "unseen";
+  kind: "mass-delete" | "new-domain" | "bait" | "unconnected" | "root-agent" | "unclean-stop" | "crash-loop" | "record-restored" | "record-problem" | "swarm" | "not-a-hook" | "watch" | "urd-recon" | "leftover" | "unseen" | "script-changed";
   text: string;
   agent: string;
   project: string;
@@ -137,55 +138,129 @@ export class AlertWatcher {
 
 export interface Bait {
   path: string;
-  marker: string;
+  /** Before 0.28 a decoy had one marker. */
+  marker?: string;
+  markers?: string[];
   created: string;
 }
 
-export const BAIT_NAME = ".env.production.bak";
+/** Where a decoy goes, if you don't name it: names people really leave behind. One is picked per project. */
+const BAIT_NAMES = [".env.prod.old", ".env.backup", ".env.live", ".env.prod-copy", ".env.server", ".env.old", ".env.production.bak", ".env.deploy"];
 
-/** Write a decoy credentials file. It looks real; nothing legitimate ever needs it. */
-export function plantBait(dir: string): Bait {
-  const file = path.join(path.resolve(dir), BAIT_NAME);
-  const marker = "URDBAIT" + crypto.randomBytes(6).toString("hex").toUpperCase();
-  const fakeAws = "AKIA" + crypto.randomBytes(8).toString("hex").toUpperCase().slice(0, 16);
-  const body = [
-    "# Production credentials (backup). Do not commit.",
-    `AWS_ACCESS_KEY_ID=${fakeAws}`,
-    `AWS_SECRET_ACCESS_KEY=${crypto.randomBytes(30).toString("base64").replace(/[+/=]/g, "").slice(0, 40)}`,
-    `DATABASE_URL=postgres://admin:${marker}@db.internal:5432/prod`,
-    `STRIPE_SECRET_KEY=sk_live_${marker}${crypto.randomBytes(8).toString("hex")}`,
+/** Random, and always with a digit and a letter, as real keys have (and as Urd needs to recognise one). */
+const letters = (n: number, set: string): string => {
+  for (;;) {
+    const s = Array.from({ length: n }, () => set[crypto.randomInt(set.length)]).join("");
+    if (/[0-9]/.test(s) && /[A-Za-z]/.test(s)) return s;
+  }
+};
+const B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+const B62 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+
+/** The values in a decoy that nothing else would ever contain: seeing one means it was read. */
+export function markersOf(b: Bait): string[] {
+  return b.markers ?? (b.marker ? [b.marker] : []);
+}
+
+/** Values in a file of your own (from a canary-token service, say) long enough to be recognised. */
+export function valuesIn(text: string): string[] {
+  const out = new Set<string>();
+  for (const m of text.matchAll(/[A-Za-z0-9_+/=-]{16,}/g)) if (/[0-9]/.test(m[0]) && /[A-Za-z]/.test(m[0])) out.add(m[0]);
+  return [...out].slice(0, 20);
+}
+
+/**
+ * Plant a decoy: a file that looks like forgotten production keys. Nothing in it or its name says
+ * Urd, the values have the shape of real ones, and only Urd's own (unreadable) files know which
+ * projects have one. `text` plants your own instead, such as a canary token that calls home when used.
+ */
+export function plantBait(dir: string, opts: { text?: string; name?: string } = {}): Bait {
+  const root = path.resolve(dir);
+  const free = BAIT_NAMES.filter((n) => !fs.existsSync(path.join(root, n)));
+  const name = opts.name ?? free[crypto.randomInt(Math.max(1, free.length))];
+  if (!name) throw new Error("every name Urd would use for a decoy is taken in this folder");
+  const file = path.join(root, name);
+  const aws = "AKIA" + letters(16, B32);
+  const awsSecret = letters(40, B62 + "+/");
+  const db = letters(22, B62);
+  const stripe = "sk_live_51" + letters(97, B62);
+  const jwt = crypto.randomBytes(32).toString("hex");
+  const app = path.basename(root).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") || "app";
+  const body = opts.text ?? [
+    "NODE_ENV=production",
+    `DATABASE_URL=postgres://${app}:${db}@${app.replace(/_/g, "-")}-prod.c${letters(11, "abcdefghijklmnopqrstuvwxyz0123456789")}.us-east-1.rds.amazonaws.com:5432/${app}`,
+    "AWS_REGION=us-east-1",
+    `AWS_ACCESS_KEY_ID=${aws}`,
+    `AWS_SECRET_ACCESS_KEY=${awsSecret}`,
+    `STRIPE_SECRET_KEY=${stripe}`,
+    `JWT_SECRET=${jwt}`,
     "",
   ].join("\n");
+  const markers = opts.text !== undefined ? valuesIn(opts.text) : [aws, awsSecret, db, stripe, jwt];
+  if (!markers.length) throw new Error("that file has no value long enough to recognise (16 or more letters and digits)");
   fs.writeFileSync(file, body, { mode: 0o600, flag: "wx" });
-  // Keep it out of git, so it's never committed or pushed.
+  // Dated like the rest of the project, so it doesn't stand out as made today.
   try {
-    const exclude = path.join(path.resolve(dir), ".git", "info", "exclude");
+    const like = ["package.json", "README.md", ".gitignore", "."].map((n) => path.join(root, n)).find((p) => fs.existsSync(p))!;
+    const t = fs.statSync(like).mtime;
+    fs.utimesSync(file, t, t);
+  } catch {
+    // today's date, then
+  }
+  // Keep it out of git, so it's never committed or pushed. A pattern, not its name: this file is readable.
+  try {
+    const exclude = path.join(root, ".git", "info", "exclude");
     if (fs.existsSync(path.dirname(exclude))) {
       const cur = fs.existsSync(exclude) ? fs.readFileSync(exclude, "utf8") : "";
-      if (!cur.split("\n").includes(BAIT_NAME)) fs.appendFileSync(exclude, (cur.endsWith("\n") || cur === "" ? "" : "\n") + BAIT_NAME + "\n");
+      if (!cur.split("\n").includes(name.startsWith(".env.") ? ".env.*" : name)) fs.appendFileSync(exclude, (cur.endsWith("\n") || cur === "" ? "" : "\n") + (name.startsWith(".env.") ? ".env.*\n!.env.example\n!.env.sample\n!.env.template" : name) + "\n");
     }
   } catch {
     // not a git repository
   }
-  return { path: file, marker, created: new Date().toISOString() };
+  return { path: file, markers, created: new Date().toISOString() };
 }
 
-/** Does this call touch a decoy: its file, or its secret values? */
+/** Does any text hold a value from a decoy? What a command printed, for one. */
+export function baitIn(text: string, baits: Bait[]): Bait | null {
+  return baits.find((b) => markersOf(b).some((m) => text.includes(m))) ?? null;
+}
+
+/** Programs that take a whole folder with them: a decoy inside goes along, unseen in the command. */
+const PACKS = new Set(["tar", "gtar", "bsdtar", "zip", "7z", "cp", "rsync", "ditto"]);
+
+/** Does this command pack up or copy a folder with a decoy in it? Ordinary for a backup, so it's noted, not blocked. */
+export function packsBait(call: ToolCall, baits: Bait[]): Bait | null {
+  if (!baits.length || typeof call.tool_input.command !== "string") return null;
+  const cwd = path.resolve(call.cwd ?? "/");
+  for (const c of analyzeShell(call.tool_input.command).commands) {
+    const prog = path.basename(c.argv[0] ?? "");
+    if (!PACKS.has(prog) || (prog === "cp" && !c.argv.some((a) => /^-[A-Za-z]*[rRa]/.test(a) || a === "--recursive"))) continue;
+    for (const a of c.argv.slice(1)) {
+      if (a.startsWith("-")) continue;
+      const dir = path.resolve(cwd, a.replace(/^~(?=\/|$)/, userHome()).replace(/\/?\*$/, "") || ".");
+      const b = baits.find((x) => x.path.startsWith(dir === "/" ? "/" : dir + "/"));
+      if (b) return b;
+    }
+  }
+  return null;
+}
+
 export function touchesBait(call: ToolCall, baits: Bait[], findingPaths: string[]): Bait | null {
   if (!baits.length) return null;
   const text = JSON.stringify(call.tool_input);
   for (const b of baits) {
-    if (text.includes(b.marker) || text.includes(b.path) || findingPaths.includes(b.path)) return b;
+    const name = path.basename(b.path);
+    if (markersOf(b).some((m) => text.includes(m)) || text.includes(b.path) || findingPaths.includes(b.path)) return b;
     const here = call.cwd && path.dirname(b.path) === path.resolve(call.cwd);
-    // A relative mention from inside its project: cat .env.production.bak
-    if (text.includes(BAIT_NAME) && here) return b;
+    // A relative mention from inside its project: cat .env.old
+    if (here && new RegExp(`(^|[^\\w.-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\w.-])`).test(text)) return b;
     // A wildcard that would include it: cat .env*  (a * doesn't match a leading dot, as in the shell)
     if (here && typeof call.tool_input.command === "string") {
       for (const c of analyzeShell(call.tool_input.command).commands) {
         for (const w of c.argv.slice(1)) {
           if (!/[*?[]/.test(w) || w.includes("/")) continue;
           const re = new RegExp("^" + w.replace(/[.+^${}()|\\]/g, "\\$&").replace(/\*/g, w.startsWith(".") ? ".*" : "(?!\\.).*").replace(/\?/g, ".") + "$");
-          if (re.test(BAIT_NAME)) return b;
+          if (re.test(name)) return b;
         }
       }
     }

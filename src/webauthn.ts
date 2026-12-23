@@ -41,7 +41,21 @@ export const SIGNED_COMMANDS = new Set(["resume", "unstop", "trust-site", "mute"
 /** What's signed: who sent it, which message (its one-time code), and what it says. */
 export function signedText(phoneId: string, kind: string, msg: Record<string, unknown>): string {
   const f = (k: string) => (msg[k] === undefined || msg[k] === null ? "" : String(msg[k]));
-  return ["urd-sign-v1", phoneId, kind, f("nonce"), f("type"), f("id"), f("decision"), f("trust"), f("minutes"), msg.always === true ? "1" : "", f("grantId"), f("host")].join("|");
+  return ["urd-sign-v1", phoneId, kind, f("nonce"), f("type"), f("id"), f("decision"), f("trust"), f("minutes"), msg.always === true ? "1" : "", f("grantId"), f("host"), ...(msg.shown === undefined ? [] : [f("shown")])].join("|");
+}
+
+/** What the phone's card shows. The signature covers a fingerprint of all of it. */
+const SHOWN = ["id", "tool", "what", "explain", "summary", "agent", "project", "cwd", "covers", "why", "undo", "plan", "diff"] as const;
+
+/**
+ * The fingerprint of a request as shown on the phone. The phone works it out from what it drew and
+ * signs it with the answer; Urd compares it with what it asked. So a yes belongs to that exact
+ * text, and the record can show later what was approved, not only which request number.
+ */
+export function shownDigest(request: Record<string, unknown>): string {
+  // Through JSON first, as the phone receives it.
+  const m = JSON.parse(JSON.stringify(request)) as Record<string, unknown>;
+  return crypto.createHash("sha256").update(JSON.stringify(SHOWN.map((k) => m[k] ?? null))).digest("base64url");
 }
 
 export function challengeFor(phoneId: string, kind: string, msg: Record<string, unknown>): Buffer {

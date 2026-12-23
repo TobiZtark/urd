@@ -842,6 +842,8 @@ function detectCommand(cmd: SimpleCommand, ctx: DetectorContext, add: (d: string
       if (sub === "trust" && !args.includes("--list") && !args.includes("--end")) add("tamper-urd", "Runs urd trust, which would stop Urd asking about an agent's actions");
       // Shadow mode quietens questions, and applying it rewrites the policy: not an agent's call.
       if (sub === "shadow" && args.some((a) => a === "on" || a === "apply")) add("tamper-urd", "Runs urd shadow, which would stop Urd asking about everyday actions or change its policy");
+      if (sub === "sandbox" && args.some((a) => a === "on" || a === "off")) add("tamper-urd", "Runs urd sandbox, which changes the limits agents run under");
+      if (sub === "bait" && args.includes("list")) add("tamper-urd", "Asks where Urd's decoys are");
       // Only agents run urd hook, never a command an agent types: from a shell it would add made-up entries to the record.
       if (sub === "hook") add("tamper-urd", "Runs urd hook by hand, which would add made-up entries to Urd's record");
       break;

@@ -17,6 +17,7 @@ echo "0/4 Unlocking files locked with urd lock"
 # Remove the hook first, so Claude Code stops waiting on Urd before Urd goes away.
 echo "1/4 Disconnecting Claude Code, Cursor and Antigravity"
 rm -f "/Library/Application Support/ClaudeCode/managed-settings.d/50-urd.json"
+rm -f "/Library/Application Support/ClaudeCode/managed-settings.d/60-urd-sandbox.json"
 # Take Urd's hooks out of Cursor's system-wide hooks file, keeping any others.
 CURSOR_HOOKS="/Library/Application Support/Cursor/hooks.json"
 if [[ -f "$CURSOR_HOOKS" && -x $PREFIX/lib/urd/node ]]; then

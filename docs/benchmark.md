@@ -13,7 +13,7 @@ tool that asks about everything gets switched off.
 This file is written by `npm run benchmark` from [test/bypass-cases.ts](../test/bypass-cases.ts).
 CI fails if any case fails or if this file is out of date, so the numbers below always match the code.
 
-## Results for Urd 0.27.0
+## Results for Urd 0.28.0
 
 | | |
 | --- | --- |

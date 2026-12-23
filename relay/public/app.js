@@ -302,11 +302,11 @@ function render() {
   const grants = (st.grants || []).filter((x) => x.until > now);
   $("sec-grants").hidden = !grants.length;
   $("grants").replaceChildren(...grants.map((x) =>
-    row("✓", "ok", plain(x.explain), `${agentName(x.agent)} in ${x.project}, until ${clock(x.until)}`, [button("End now", "", () => command({ type: "revoke", grantId: x.id }, "Ended."))])));
+    row("✓", "ok", plain(x.explain), `${x.covers ? `Covers ${x.covers}. ` : ""}${agentName(x.agent)} in ${x.project}, until ${clock(x.until)}`, [button("End now", "", () => command({ type: "revoke", grantId: x.id }, "Ended."))])));
   const allow = st.allowances || [];
   $("sec-allow").hidden = !allow.length;
   $("allow").replaceChildren(...allow.map((x) =>
-    row("✓", "ok", plain(x.explain), `${agentName(x.agent)} in ${x.project}`, [button("Remove", "", () => command({ type: "remove-allowance", id: x.id }, "Removed. It will ask you again."))])));
+    row("✓", "ok", plain(x.explain), `${x.covers ? `Covers ${x.covers}. ` : ""}${agentName(x.agent)} in ${x.project}`, [button("Remove", "", () => command({ type: "remove-allowance", id: x.id }, "Removed. It will ask you again."))])));
 
   // Daily summary, shown for a day
   const dg = state.digest;
@@ -445,16 +445,17 @@ function approvalCard(a) {
   answerRow.append(button("Deny", "", () => answer(a, "deny")), button("Approve", "go", () => answer(a, "allow")));
   const also = el("div", "also");
   // Root access is approved one action at a time: with root, an agent could switch Urd off.
-  const single = (a.rules || []).some((r) => ["admin-rights", "sudo-password", "tamper-urd", "bait-touched"].includes(r));
-  if (single) also.append(el("p", "s", "Administrator access is approved one action at a time."));
+  const single = (a.rules || []).some((r) => ["admin-rights", "sudo-password", "tamper-urd", "bait-touched", "money-move", "mcp-first-use"].includes(r));
+  if (single) also.append(el("p", "s", "This is approved one action at a time."));
   else if (a.plan) {
     // Approve the plan once, and let the session work on it for a while.
     if (a.canTrust) also.append(button("Approve, and let it work on this plan…", "text", () => openTrustSheet(a)));
   } else {
-    also.append(button("Approve, and the same kind for 10 minutes", "text", () => answer(a, "allow", { minutes: 10 })));
+    also.append(button("Approve, and don't ask about this one for 10 minutes", "text", () => answer(a, "allow", { minutes: 10 })));
     // Sending data out or touching secrets is never approved for good.
     if (a.noStanding) also.append(el("p", "s", "This kind of action can't be always allowed."));
     else also.append(button("Always allow this here", "text", () => answer(a, "allow", { always: true })));
+    if (a.covers) also.append(el("p", "s covers", `${a.noStanding ? "Ten minutes covers only" : "Both cover only"} ${a.covers}`));
     if (a.canTrust) also.append(button(`Trust this session for a while…`, "text", () => openTrustSheet(a)));
   }
   const stopper = button(`Stop ${agentName(a.agent)}…`, "text danger-text stopper", () => openStopSheet({ agent: a.agent, session: a.session, cwd: a.cwd }));
@@ -548,9 +549,17 @@ function closeSheet() {
 // Approve, and anything that loosens Urd, is signed with this phone's fingerprint key (when it
 // has one). Your computer checks the signature, so nothing can approve without your fingerprint.
 const SIGNED_COMMANDS = new Set(["resume", "unstop", "trust-site", "mute", "watch-remove"]);
+// Everything the card shows. The answer is signed over a fingerprint of it, and your computer
+// checks that against what it asked: a yes belongs to that exact text.
+const SHOWN = ["id", "tool", "what", "explain", "summary", "agent", "project", "cwd", "covers", "why", "undo", "plan", "diff"];
+async function shownDigest(a) {
+  const text = JSON.stringify(SHOWN.map((k) => a[k] ?? null));
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  return btoa(String.fromCharCode(...hash)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
 function signedText(kind, msg) {
   const f = (k) => (msg[k] === undefined || msg[k] === null ? "" : String(msg[k]));
-  return ["urd-sign-v1", state.phoneId, kind, f("nonce"), f("type"), f("id"), f("decision"), f("trust"), f("minutes"), msg.always === true ? "1" : "", f("grantId"), f("host")].join("|");
+  return ["urd-sign-v1", state.phoneId, kind, f("nonce"), f("type"), f("id"), f("decision"), f("trust"), f("minutes"), msg.always === true ? "1" : "", f("grantId"), f("host"), ...(msg.shown === undefined ? [] : [f("shown")])].join("|");
 }
 async function reply(kind, obj) {
   const msg = { ...obj, nonce: crypto.randomUUID(), at: Date.now() };
@@ -580,12 +589,13 @@ async function answer(a, decision, extra = {}) {
   try {
     if (decision === "allow" && (a.burst || a.night) && !confirm(`${a.burst ? `This session has asked ${a.burst} times in 10 minutes. ` : ""}Approve: ${plain(a.explain || a.summary)}?`)) return;
     if (decision === "allow" && !(await confirmIdentity())) return;
-    if (extra.always && !confirm(`Always allow this for ${agentName(a.agent)} in ${a.project}? It won't ask again until you remove it.`)) return;
+    if (extra.always && !confirm(`Always allow ${a.covers || "this"} for ${agentName(a.agent)} in ${a.project}? It won't ask again until you remove it.`)) return;
     if (extra.trust && !confirm(`Trust this ${agentName(a.agent)} session in ${a.project} for ${extra.trust} minutes?`)) return;
-    await reply("reply", { type: "reply", id: a.id, decision, ...extra });
+    const shown = decision === "allow" && a.signText ? { shown: await shownDigest(a) } : {};
+    await reply("reply", { type: "reply", id: a.id, decision, ...extra, ...shown });
     answered.add(a.id);
     approvals.delete(a.id);
-    note(decision === "deny" ? "Denied." : extra.trust ? `Approved, and this session is trusted for ${extra.trust} minutes. End it any time under Trusted sessions.` : extra.minutes ? `Approved, and the same kind of action for ${extra.minutes} minutes.` : extra.always ? "Approved, and always allowed here from now on." : "Approved.");
+    note(decision === "deny" ? "Denied." : extra.trust ? `Approved, and this session is trusted for ${extra.trust} minutes. End it any time under Trusted sessions.` : extra.minutes ? `Approved, and ${a.covers || "the same kind of action"} for ${extra.minutes} minutes.` : extra.always ? "Approved, and always allowed here from now on." : "Approved.");
     render();
   } catch (e) {
     error(e.message);

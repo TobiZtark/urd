@@ -7,6 +7,7 @@ import path from "node:path";
 import type { Verdict } from "../types.js";
 import { readJson, writeJsonAtomic } from "./jsonFile.js";
 import { ONE_AT_A_TIME } from "./rules.js";
+import { scopeCovers, scopeWords, type Scope } from "./scope.js";
 
 export interface Grant {
   id: string;
@@ -17,6 +18,8 @@ export interface Grant {
   until: number;
   explain: string;
   project: string;
+  /** The command, file, tool or website it covers. */
+  scope: Scope;
 }
 
 export interface Allowance {
@@ -28,6 +31,8 @@ export interface Allowance {
   project: string;
   created: string;
   by: string;
+  /** The command, file, tool or website it covers. Missing on ones from before 0.28, which covered a whole kind. */
+  scope?: Scope;
 }
 
 /** Approvals that can't cover more than the one action: getting root could switch Urd off. */
@@ -91,27 +96,32 @@ export class Approvals {
   private grants: Grant[] = [];
   private allowances: Allowance[];
   private file: string;
+  /** Standing approvals from before 0.28, which covered every action of a kind. Dropped when loaded; you're told once. */
+  tooBroad: Allowance[] = [];
 
   constructor(dataDir: string, onDamaged?: (why: string) => void) {
     this.file = path.join(dataDir, "allowances.json");
     const loaded = readJson<unknown>(this.file, [], onDamaged);
-    this.allowances = Array.isArray(loaded) ? (loaded as Allowance[]) : [];
+    const all = Array.isArray(loaded) ? (loaded as Allowance[]) : [];
+    this.allowances = all.filter((a) => a.scope);
+    this.tooBroad = all.filter((a) => !a.scope);
+    if (this.tooBroad.length) this.save();
   }
 
   private live(): Grant[] {
     return (this.grants = this.grants.filter((g) => g.until > Date.now()));
   }
 
-  grantFor(verdict: Verdict, agent: string, cwd: string | null): Grant | undefined {
+  grantFor(verdict: Verdict, agent: string, scope: Scope): Grant | undefined {
     if (oneAtATime(verdict)) return undefined;
     const needed = neededRules(verdict);
-    return this.live().find((g) => g.agent === agent && g.cwd === cwd && needed.every((r) => g.rules.includes(r)));
+    return this.live().find((g) => g.agent === agent && scopeCovers(g.scope, scope) && needed.every((r) => g.rules.includes(r)));
   }
 
-  allowanceFor(verdict: Verdict, agent: string, cwd: string | null): Allowance | undefined {
+  allowanceFor(verdict: Verdict, agent: string, scope: Scope): Allowance | undefined {
     if (noStanding(verdict)) return undefined;
     const needed = neededRules(verdict);
-    return this.allowances.find((a) => a.agent === agent && a.cwd === cwd && needed.every((r) => a.rules.includes(r)));
+    return this.allowances.find((a) => a.agent === agent && scopeCovers(a.scope, scope) && needed.every((r) => a.rules.includes(r)));
   }
 
   addGrant(g: Grant): void {
@@ -140,11 +150,11 @@ export class Approvals {
   }
 
   grantList() {
-    return this.live().map((g) => ({ id: g.id, of: g.of, explain: g.explain, project: g.project, agent: g.agent, until: g.until }));
+    return this.live().map((g) => ({ id: g.id, of: g.of, explain: g.explain, covers: scopeWords(g.scope), project: g.project, agent: g.agent, until: g.until }));
   }
 
   allowanceList() {
-    return this.allowances.map((a) => ({ id: a.id, explain: a.explain, agent: a.agent, project: a.project, created: a.created }));
+    return this.allowances.map((a) => ({ id: a.id, explain: a.explain, covers: scopeWords(a.scope!), agent: a.agent, project: a.project, created: a.created }));
   }
 
   /** Trust in place for this session that covers this action, if any. */

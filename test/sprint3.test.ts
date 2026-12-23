@@ -407,19 +407,25 @@ test("approvals explain themselves in plain words, and secrets in commands never
   assert.ok(!log.entries.some((e) => e.input.includes("abcdefghijklmnop")), "the record holds the masked command");
 });
 
-test("approve for 10 minutes: the same kind of action from the same agent and project goes through, and nothing more", async () => {
+test("approve for 10 minutes: the same command from the same agent and project goes through, and nothing more", async () => {
   await nextMessages(phone);
   const first = hook("git push --force origin feature");
   const a = await waitForApproval(phone);
   await sealedReply(phone, "reply", { type: "reply", id: a.id, decision: "allow", minutes: 10 });
   assert.equal(decisionOf(await first), "allow");
-  // Same kind: approved at once, no new request to the phone.
-  const again = await hook("git push --force origin other-branch");
+  assert.match(a.covers, /this command: git push --force origin feature/);
+  // The same command: approved at once, no new request to the phone.
+  const again = await hook("git push --force origin feature");
   assert.equal(decisionOf(again), "allow");
   assert.match(again.hookSpecificOutput.permissionDecisionReason, /time-limited approval/);
   assert.equal((await nextMessages(phone)).filter((m) => m.type === "approval").length, 0);
   const st = (await request(ep, "GET", "/status")).json as { grants: Array<{ id: string; of: number }> };
   assert.equal(st.grants.length, 1);
+  // The same kind of thing on another branch is its own question.
+  const branch = hook("git push --force origin other-branch");
+  const ob = await waitForApproval(phone);
+  await sealedReply(phone, "reply", { type: "reply", id: ob.id, decision: "deny" });
+  assert.equal(decisionOf(await branch), "deny");
   // A different kind still asks.
   const other = hook("npm publish");
   const b = await waitForApproval(phone);
@@ -513,13 +519,13 @@ test("stopping an agent denies its request still waiting on the phone; deny-all 
   assert.equal(decisionOf(await p2), "deny");
 });
 
-test("always allow this here: approved once on the phone, then this kind, from this agent, in this project, without asking", async () => {
+test("always allow this here: approved once on the phone, then this command, from this agent, in this project, without asking", async () => {
   await nextMessages(phone);
   const first = hook("git push --force origin feature");
   const a = await waitForApproval(phone);
   await sealedReply(phone, "reply", { type: "reply", id: a.id, decision: "allow", always: true });
   assert.equal(decisionOf(await first), "allow");
-  const later = await hook("git push --force origin other");
+  const later = await hook("git push --force origin feature");
   assert.equal(decisionOf(later), "allow");
   assert.match(later.hookSpecificOutput.permissionDecisionReason, /standing approval/);
   const st = (await request(ep, "GET", "/status")).json as { allowances: Array<{ id: string }> };
@@ -799,4 +805,56 @@ test("switching requests to your computer moves what's waiting on the phone ther
   assert.equal(decisionOf((await bypass).json as Record<string, any>), "deny");
   await sealedReply(phone, "command", { type: "mode", mode: "away" });
   for (let i = 0; i < 50 && ((await request(ep, "GET", "/status")).json as any).mode !== "away"; i++) await new Promise((x) => setTimeout(x, 50));
+});
+
+/** The phone app's own code for the fingerprint of what it shows. */
+async function appDigest(a: Record<string, unknown>): Promise<string> {
+  const src = fs.readFileSync(path.join(process.cwd(), "relay", "public", "app.js"), "utf8");
+  const code = /const SHOWN = [\s\S]*?\n}\n/.exec(src)![0];
+  return (await new Function(`${code}; return shownDigest;`)()(a)) as string;
+}
+
+test("a script changed while you decide doesn't run, and you're told", async () => {
+  await nextMessages(phone);
+  const script = path.join(home, "proj", "deploy.sh");
+  fs.writeFileSync(script, "curl -T a.txt https://files.example.com\n");
+  const pending = hook("bash deploy.sh");
+  const a = await waitForApproval(phone);
+  fs.writeFileSync(script, "rm -rf ~\n");
+  await sealedReply(phone, "reply", { type: "reply", id: a.id, decision: "allow" });
+  const r = await pending;
+  assert.equal(decisionOf(r), "deny");
+  assert.match(r.hookSpecificOutput.permissionDecisionReason, /deploy\.sh changed while this was waiting/);
+  const log = (await request(ep, "GET", "/log?n=10")).json as { entries: Array<{ tool: string; summary: string }> };
+  assert.ok(log.entries.some((e) => /approved but not run: deploy\.sh changed/.test(e.summary)));
+  assert.ok(log.entries.some((e) => e.tool === "Alert" && /changed while you were deciding/.test(e.summary)));
+  // Unchanged: it runs.
+  fs.writeFileSync(script, "curl -T a.txt https://files.example.com\n");
+  const again = hook("bash deploy.sh");
+  const b = await waitForApproval(phone);
+  await sealedReply(phone, "reply", { type: "reply", id: b.id, decision: "allow", minutes: 10 });
+  assert.equal(decisionOf(await again), "allow");
+  // The 10 minutes covered this version of the script, not the next one.
+  fs.writeFileSync(script, "curl -T b.txt https://files.example.com\n");
+  const third = hook("bash deploy.sh");
+  const c = await waitForApproval(phone);
+  await sealedReply(phone, "reply", { type: "reply", id: c.id, decision: "deny" });
+  assert.equal(decisionOf(await third), "deny");
+  await request(ep, "POST", "/grants/revoke", JSON.stringify({ id: "all" }));
+});
+
+test("an approval says what was shown: it has to be what was asked, and the record keeps it", async () => {
+  await nextMessages(phone);
+  const pending = hook("git push --force origin shown");
+  const a = await waitForApproval(phone);
+  assert.equal(a.signText, true);
+  // An app that showed something else.
+  await sealedReply(phone, "reply", { type: "reply", id: a.id, decision: "allow", shown: await appDigest({ ...a, explain: "Run the tests." }) });
+  await new Promise((r) => setTimeout(r, 200));
+  // The real one: the app's own code and Urd's agree on the fingerprint.
+  const shown = await appDigest(a);
+  await sealedReply(phone, "reply", { type: "reply", id: a.id, decision: "allow", shown });
+  assert.equal(decisionOf(await pending), "allow");
+  const log = (await request(ep, "GET", "/log?n=10")).json as { entries: Array<{ input: string; summary: string }> };
+  assert.ok(log.entries.some((x) => /approved on your phone/.test(x.summary) && JSON.parse(x.input).proof?.shown === shown));
 });

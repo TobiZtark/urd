@@ -140,6 +140,8 @@ snapshots:
   exclude: [node_modules, .venv, target]
   maxFolderMB: 2048
   keepDays: 14
+  maxTotalGB: 10                  # all snapshots together; the oldest go first
+  keepSecrets: false              # true also copies .env and other secrets files
 ```
 
 Undo with `urd undo <entry>` or from the dashboard.
