@@ -2,6 +2,14 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.28.2: pairing a phone again works
+
+- **Fixed: a phone that was already paired ignored a new pairing link.** The app opened its main screen instead, so a phone paired before 0.23 could never turn on fingerprint-signed approvals. The link now opens the pairing screen, with the choice to keep the current pairing.
+- **Pairing says when the fingerprint key can't be made**, and why. Before, the phone paired without it and said nothing.
+- `sudo urd pair` offers to remove an earlier pairing of the same phone, which could otherwise still approve.
+- The fingerprint switch in the phone app says when your computer can't check it, and `urd doctor` shows when each unsigned phone was paired.
+- Fixed: reloading the phone's "same six digits" screen showed the wrong digits, and a second yes/no question in Terminal never got its answer.
+
 ## 0.28.1: snapshots no longer hold up the agent
 
 - **Fixed: a check could hang until Claude Code gave up and blocked the command.** 0.28 deleted old snapshots to stay under the new size limit while the agent waited, with no time limit. That now happens in the background.

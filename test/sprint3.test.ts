@@ -746,6 +746,13 @@ test("the phone can end a trusted session and shadow mode", async () => {
   assert.equal(((await request(ep, "GET", "/status")).json as any).shadow, null);
 });
 
+test("the phone app opens a pairing link even when it's already paired", async () => {
+  const app = await (await fetch(RELAY + "/app.js")).text();
+  const boot = app.slice(app.indexOf("const m = /^"));
+  const link = boot.indexOf("if (m) {");
+  assert.ok(link > 0 && link < boot.indexOf("return start()"), "the link is handled before the paired screen");
+});
+
 test("the relay passes the phone's fingerprint key to the computer at pairing", async () => {
   const p = await relayFetch(RELAY, String(reg.deviceToken), "POST", "/v1/device/pairings", {});
   const kp = await uc.generateKeyPair(false);

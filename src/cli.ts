@@ -1412,9 +1412,15 @@ async function doctor(args: string[]): Promise<number> {
     }
     if (st.frozen) warn("All agents are stopped (frozen). Resume with: sudo urd resume");
     if (st.phones?.length) ok(`${st.phones.length} phone(s) paired through ${st.relay}; Urd waits ${st.approvalWaitSeconds ?? 120}s for an answer`);
-    for (const p of (st.phones ?? []) as Array<{ name: string; signed?: boolean; signsText?: boolean }>) {
+    for (const p of (st.phones ?? []) as Array<{ id?: string; name: string; paired?: string; signed?: boolean; signsText?: boolean }>) {
       if (p.signed) ok(`${p.name}: every Approve is signed with its fingerprint key${p.signsText ? ", over the exact text it showed," : ""} and checked here`);
-      else warn(`${p.name}: its answers aren't fingerprint-signed, so a changed relay could answer for it. Pair it again (sudo urd pair) to turn that on`);
+      else {
+        const twin = (st.phones as Array<{ name: string; signed?: boolean }>).some((x) => x.signed && x.name === p.name);
+        const when = p.paired ? `, paired ${p.paired.slice(0, 10)}` : "";
+        warn(twin
+          ? `${p.name}${when}: an earlier pairing that can still approve, without a fingerprint signature. If it's the phone you paired again, remove it: sudo urd unpair ${p.id ?? ""}`
+          : `${p.name}${when}: its answers aren't fingerprint-signed, so a changed relay could answer for it. Pair it again (sudo urd pair) to turn that on. (The fingerprint switch in the phone app only checks on the phone)`);
+      }
     }
     if ((st.phones ?? []).length === 1) warn("Only one phone is paired. If you lose it, you can still use sudo urd resume, but pairing a second device keeps approvals working");
     for (const p of st.phonePush ?? []) {
@@ -1586,9 +1592,17 @@ async function pairCommand(args: string[]): Promise<number> {
     console.log("Not paired. If the codes differed, someone may have tried to get in between; the phone was not trusted.");
     return 1;
   }
+  // Each pairing is a new entry. Pairing the same phone again would leave its old one trusted, and
+  // unsigned if that's what you're fixing.
+  const older = (readRelayConfig(dir) ?? cfg).phones.filter((x) => x.id !== joined.phoneId && x.name === (joined.phoneName || "Phone"));
+  let replace = false;
+  if (older.length) {
+    replace = await confirm(`\n${older.length === 1 ? "An earlier pairing" : `${older.length} earlier pairings`} of "${older[0]!.name}" (${older.map((x) => x.paired.slice(0, 10)).join(", ")}) can still approve. Is this the same phone? Yes removes the earlier one. [y/N] `);
+    if (!replace) console.log("Kept. If you don't use it any more, remove it: sudo urd unpair");
+  }
   const fresh = readRelayConfig(dir) ?? cfg;
   fresh.phones = [
-    ...fresh.phones.filter((x) => x.id !== joined.phoneId),
+    ...fresh.phones.filter((x) => x.id !== joined.phoneId && !(replace && older.some((o) => o.id === x.id))),
     { id: joined.phoneId, pubkey: joined.phonePubkey, name: joined.phoneName || "Phone", paired: new Date().toISOString(), ...(fp ? { fp } : {}) },
   ];
   writeRelayConfig(dir, fresh);
@@ -1596,7 +1610,7 @@ async function pairCommand(args: string[]): Promise<number> {
   console.log(`Paired. On your phone, tap "They match", then turn on notifications.`);
   console.log(fp
     ? "Every Approve from this phone needs your fingerprint or face, and Urd checks the signature here."
-    : "This phone's browser couldn't make a fingerprint key, so its answers aren't fingerprint-signed.");
+    : "This phone paired without a fingerprint key, so its answers aren't fingerprint-signed. The phone's screen said why.");
   console.log("Approvals go to your phone when you're away (see: urd status).");
   return 0;
 }
@@ -1919,6 +1933,7 @@ async function confirm(question: string): Promise<boolean> {
       process.stdin.pause();
       resolve(/^y(es)?$/i.test(String(d).trim()));
     });
+    process.stdin.resume(); // a second question: the first one left input paused
   });
 }
 

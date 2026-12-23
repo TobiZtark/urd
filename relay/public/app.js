@@ -92,19 +92,28 @@ async function api(path, opts = {}) {
 }
 
 // --- Pairing ---
-async function pair(code) {
+async function pair(code, without = false) {
   error("");
+  $("btn-pair-without").hidden = true;
   $("btn-pair").disabled = true;
   try {
     // First, while the tap still counts: a key held by this phone's fingerprint or face reader.
     // Every Approve will be signed with it, and your computer checks the signature.
-    const fp = await makeSigningKey();
+    const made = without ? {} : await makeSigningKey();
+    if (made.problem) {
+      // Say so: a phone paired without it looks the same, but your computer can't check its answers.
+      error(`${made.problem} Nothing is paired yet: tap Pair to try again.`);
+      $("btn-pair").disabled = false;
+      $("btn-pair-without").hidden = false;
+      return;
+    }
+    const fp = made.id ? made : null;
     const kp = await uc.generateKeyPair(false);
     const myPub = await uc.exportPublic(kp.publicKey);
     const name = /iPhone|iPad/.test(navigator.userAgent) ? "iPhone" : /Android/.test(navigator.userAgent) ? "Android phone" : "Phone";
     const r = await api(`/v1/pair/${code}`, { method: "POST", body: JSON.stringify({ pubkey: myPub, name, ...(fp ? { fp } : {}) }) });
     await set("privateKey", kp.privateKey);
-    state = { phoneId: r.phoneId, phoneToken: r.phoneToken, deviceId: r.deviceId, devicePubkey: r.devicePubkey, myPub, confirmed: false, lastId: 0, signKey: fp ? fp.id : null };
+    state = { phoneId: r.phoneId, phoneToken: r.phoneToken, deviceId: r.deviceId, devicePubkey: r.devicePubkey, myPub, confirmed: false, lastId: 0, signKey: fp ? fp.id : null, signPub: fp ? fp.key : "" };
     await set("state", state);
     $("verify-code").textContent = await uc.verificationCode(myPub, r.devicePubkey, fp ? fp.key : "");
     history.replaceState(null, "", "/");
@@ -680,7 +689,7 @@ async function setupFingerprint() {
     $("fp-note").textContent = "This phone's browser can't check a fingerprint or face here.";
     return;
   }
-  $("fp-note").textContent = box.checked ? "Approvals and letting agents run again need your fingerprint or face. Approve buttons on notifications are hidden." : "";
+  $("fp-note").textContent = (box.checked ? "This phone asks for your fingerprint or face before approving. Approve buttons on notifications are hidden. " : "") + "Your computer can't check it, because this phone was paired without a fingerprint key. To fix that, run sudo urd pair on your computer and pair again.";
   box.onchange = async () => {
     try {
       if (box.checked) {
@@ -712,7 +721,7 @@ async function setupFingerprint() {
 }
 /** Make the fingerprint key used to sign approvals. Null where the browser can't. */
 async function makeSigningKey() {
-  if (!window.PublicKeyCredential || !navigator.credentials?.create) return null;
+  if (!window.PublicKeyCredential || !navigator.credentials?.create) return { problem: "This browser can't make a fingerprint key. Open this page in Chrome, and turn on a screen lock with a fingerprint or face." };
   try {
     const cred = await navigator.credentials.create({
       publicKey: {
@@ -727,10 +736,10 @@ async function makeSigningKey() {
     });
     const spki = cred.response.getPublicKey?.();
     const alg = cred.response.getPublicKeyAlgorithm?.();
-    if (!spki || (alg !== -7 && alg !== -257)) return null;
+    if (!spki || (alg !== -7 && alg !== -257)) return { problem: "This browser made a fingerprint key Urd can't use. Try Chrome." };
     return { id: b64(cred.rawId), key: b64(spki), alg };
-  } catch {
-    return null;
+  } catch (e) {
+    return { problem: e.name === "NotAllowedError" ? "The fingerprint check was cancelled or timed out." : `The phone couldn't make a fingerprint key (${e.message}).` };
   }
 }
 
@@ -830,14 +839,21 @@ async function boot() {
 
   state = (await get("state")) || null;
   const m = /^\/pair\/([A-Z0-9]{10})$/.exec(location.pathname);
-  if (state && state.confirmed) return start();
-  if (state && !state.confirmed) {
-    $("verify-code").textContent = await uc.verificationCode(state.myPub, state.devicePubkey);
-    return show("verify");
-  }
+  // A pairing link comes first, even on a phone that's already paired: otherwise pairing again does nothing.
   if (m) {
+    if (state && state.confirmed) {
+      $("pair-again").hidden = false;
+      $("btn-pair-keep").hidden = false;
+      $("btn-pair-keep").onclick = () => (location.href = "/");
+    }
     $("btn-pair").onclick = () => pair(m[1]);
+    $("btn-pair-without").onclick = () => pair(m[1], true);
     return show("pairing");
+  }
+  if (state && state.confirmed) return start();
+  if (state) {
+    $("verify-code").textContent = await uc.verificationCode(state.myPub, state.devicePubkey, state.signPub || "");
+    return show("verify");
   }
   show("unpaired");
 }
