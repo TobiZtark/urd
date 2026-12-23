@@ -118,7 +118,7 @@ function withoutUrd(groups: MatcherGroup[]): MatcherGroup[] {
 }
 
 /** The hook events Urd listens to. PreToolUse decides; the others record. */
-export const URD_EVENTS = ["PreToolUse", "PostToolUse", "SessionStart", "UserPromptSubmit"] as const;
+export const URD_EVENTS = ["PreToolUse", "PostToolUse", "PostToolUseFailure", "SessionStart", "UserPromptSubmit"] as const;
 
 function groupsFor(handler: HookHandler): Record<string, MatcherGroup[]> {
   // Only the deciding hook blocks on failure; the recording hooks must never get in the way.
@@ -130,6 +130,8 @@ function groupsFor(handler: HookHandler): Record<string, MatcherGroup[]> {
   return {
     PreToolUse: [{ matcher: "*", hooks: [handler] }],
     PostToolUse: [{ matcher: "*", hooks: [background] }],
+    // A command that failed can still have shown a secret, or shown that it didn't.
+    PostToolUseFailure: [{ matcher: "*", hooks: [background] }],
     SessionStart: [{ hooks: [recorder] }],
     // Tells Urd you're at the computer. Only the time is kept, never what you typed.
     UserPromptSubmit: [{ hooks: [recorder] }],

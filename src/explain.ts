@@ -97,6 +97,7 @@ const WHY: Record<string, string> = {
   "secret-dump": "The agent would see any keys kept in your settings.",
   "protected-path-write": "It's on your list of files agents shouldn't change.",
   "network-upload": "Your files would leave this computer.",
+  "secret-outbound": "A password or key the agent read would leave your computer.",
   "after-secret-outbound": "Whatever was read could go out with it.",
   "plan-approval": "Read the plan first: approving it lets the agent start work on it.",
   "pipe-to-shell": "Nobody sees what the script does before it runs.",
@@ -277,6 +278,8 @@ function sentence(ruleId: string, reason: string, call: ToolCall): string {
       return "List every environment variable, which can include your keys";
     case "plan-approval":
       return "Start working on the plan it made";
+    case "secret-outbound":
+      return `Send ${/ has (.+?) in it/.exec(reason)?.[1] ?? "a password or key"}, which it read earlier, out of this computer`;
     case "after-secret-outbound":
       return `Send something out of this computer after reading ${/ read (.+?) \(#/.exec(reason)?.[1] ?? "a password or key"}`;
     case "suspicious-code":

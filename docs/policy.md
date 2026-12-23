@@ -131,6 +131,16 @@ rules:
 
 `tool` is a regular expression matched against the tool name: `Bash`, `Read`, `Write`, `Edit`, `MultiEdit`, or `mcp__<server>__<tool>` for MCP tools. `command` is a regular expression matched against the whole shell command. In YAML, write a backslash as `\\`.
 
+## After a secret is read
+
+```yaml
+afterSecret:
+  web: check     # block web addresses and searches with the secret in them, let ordinary ones go ahead
+                 # ask: ask about every one, for two hours after each read
+```
+
+[What Urd compares, and what it can miss](how-it-works.md#after-an-agent-reads-a-secret).
+
 ## Snapshots
 
 ```yaml

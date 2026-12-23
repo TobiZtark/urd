@@ -57,7 +57,7 @@ function isCommon(host: string): boolean {
 // ---------------------------------------------------------------------------
 
 export interface Alert {
-  kind: "mass-delete" | "new-domain" | "bait" | "unconnected" | "root-agent" | "unclean-stop" | "crash-loop" | "record-restored" | "record-problem" | "swarm" | "not-a-hook" | "watch" | "urd-recon" | "leftover" | "unseen" | "script-changed";
+  kind: "mass-delete" | "new-domain" | "bait" | "unconnected" | "root-agent" | "unclean-stop" | "crash-loop" | "record-restored" | "record-problem" | "swarm" | "not-a-hook" | "watch" | "urd-recon" | "leftover" | "unseen" | "script-changed" | "secret-out";
   text: string;
   agent: string;
   project: string;
@@ -108,7 +108,8 @@ export class AlertWatcher {
     const cmd = typeof call.tool_input.command === "string" ? call.tool_input.command : "";
     const url = typeof call.tool_input.url === "string" ? call.tool_input.url : "";
     let changed = false;
-    for (const host of [...hostsIn(cmd), ...hostsIn(url)]) {
+    // Blocked: it never got there.
+    if (verdict.decision !== "deny") for (const host of [...hostsIn(cmd), ...hostsIn(url)]) {
       if (isCommon(host) || this.known.has(host)) continue;
       this.known.add(host);
       changed = true;
@@ -282,6 +283,8 @@ export interface DigestFacts {
   mayHaveRun: number;
   notable: Array<{ when: string; agent: string; project: string; what: string; outcome: string }>;
   alerts: string[];
+  /** What sessions that read a secret did on the web afterwards. */
+  secrets?: string[];
   /** Action text that reads like instructions to an AI: someone may be trying to steer the digest. */
   steering?: number;
 }
@@ -329,6 +332,7 @@ export function digestFacts(entries: Array<LedgerEntry & { explain?: string | nu
     mayHaveRun,
     notable: notable.slice(-30),
     alerts: recent.filter((e) => e.tool === "Alert").map((e) => tame(redactSecrets(e.summary), 300)).slice(-10),
+    secrets: recent.filter((e) => e.tool === "Secrets").map((e) => tame(redactSecrets(e.summary), 400)).slice(-5),
     ...(steering ? { steering } : {}),
   };
 }
@@ -354,6 +358,7 @@ export function localDigest(f: DigestFacts): string {
   lines.push(d.length ? d.join(", ").replace(/^./, (c) => c.toUpperCase()) + "." : "Nothing needed you.");
   if (f.mayHaveRun) lines.push(`${f.mayHaveRun} may have run because an agent stopped waiting: check them in the dashboard.`);
   if (f.alerts.length) lines.push(`Alerts: ${f.alerts.join(" ")}`);
+  if (f.secrets?.length) lines.push(...f.secrets);
   if (f.steering) lines.push(`${f.steering} action${f.steering === 1 ? "" : "s"} contained text written like instructions to an AI, which is worth a look.`);
   const blocked = f.notable.filter((n) => n.outcome === "blocked by Urd").slice(-2);
   for (const b of blocked) lines.push(`Blocked: ${b.what}`);

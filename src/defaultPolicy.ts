@@ -94,6 +94,7 @@ detectors:
   keychain-read: high              # security find-generic-password and other keychain reads
   secret-dump: medium              # env or printenv on their own: every environment variable at once
   after-secret-outbound: high      # sending data out after reading a secret in the same session (can't be set lower)
+  secret-outbound: critical        # a web address, search or MCP call with a secret the agent read in it (high to be asked instead)
   suspicious-code: high            # writing code that decodes and runs text, collects every key, or opens a remote shell
   urd-recon: medium                # an agent reading Urd's own files: you get an alert
   pipe-to-shell: high              # curl ... | sh
@@ -133,6 +134,11 @@ detectors:
   cloud-access-change: high        # changing cloud access: IAM roles and policies, access keys, bucket policies, role bindings
   infra-apply: medium              # terraform apply, pulumi up: shows its plan and asks before changing anything
   infra-apply-unattended: high     # terraform apply -auto-approve, pulumi up --yes: changes infrastructure with no plan shown
+
+# After an agent reads a secret, web pages and searches go ahead unless Urd finds the secret in them,
+# or the address looks odd. Set to ask to be asked about every one, for two hours after each read.
+afterSecret:
+  web: check                       # check or ask
 
 # Snapshots let you undo what an agent did with: urd undo <entry number>
 snapshots:

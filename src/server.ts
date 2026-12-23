@@ -33,7 +33,7 @@ import { FleetLink, policyKeyFor, readFleet } from "./fleet.js";
 import { diffForCall, diffSummary, type FileDiff } from "./diff.js";
 import { CompanyPolicyStore, verifyApprovalAnswer } from "./companyPolicy.js";
 import { LeftoverWatch } from "./daemon/leftovers.js";
-import { readsSecret, sendsOut, SessionTaint } from "./sessionRisk.js";
+import { onlyBrowses, readsSecret, sendsOut, siteOf, SessionTaint, summaryOf, type Taint } from "./sessionRisk.js";
 import { peerOf, whoIsCalling, type Caller } from "./daemon/caller.js";
 import { DecisionLog, type DecidedBy } from "./daemon/decisionLog.js";
 import { Shadow, shadowCovers, SHADOW_MAX_HOURS } from "./shadow.js";
@@ -47,7 +47,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.28.2";
+export const VERSION = "0.29.0";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -616,6 +616,10 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   setInterval(() => {
     for (const t of approvals.expiredTrusts()) trustEnded(t, t.used.length >= t.limit ? `it reached ${t.limit} actions` : "time's up");
     if (shadow.expired()) shadowEnded("time's up");
+    for (const t of sessionTaint.finished()) {
+      const text = summaryOf(t, `${agentLabel(t.agent)} in ${projectOf(t.cwd)}`);
+      if (text) log(`#${ledger.appendEvent({ agent: "urd", tool: "Secrets", input: { of: t.seq, websites: [...t.sites.keys()].slice(0, 100), searches: t.searches, blocked: t.blocked }, tier: "low", decision: "recorded", summary: text, session_id: t.session, cwd: t.cwd }).seq} ${text}`);
+    }
   }, 15_000).unref();
 
   /** Shadow mode ended: record it, and tell you what it found and what to change. */
@@ -938,11 +942,14 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     const ownTaint = sessionTaint.get(agent, call);
     let familyFrom: LineageNode | null = null;
     let taint = ownTaint;
-    if (!taint && call.session_id) {
+    const taints: Taint[] = ownTaint ? [ownTaint] : [];
+    if (call.session_id) {
       for (const n of lineage.family(lineageKey(agent, call.session_id))) {
         if (n.agent === agent && n.session === call.session_id) continue;
         const t = sessionTaint.get(n.agent, { tool_name: "", tool_input: {}, session_id: n.session } as HookInput);
+        if (t) taints.push(t);
         if (t && (!taint || t.at > taint.at)) {
+          if (ownTaint) continue;
           taint = t;
           familyFrom = n;
         }
@@ -973,12 +980,46 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         verdict.summary = reason;
       }
     }
-    const out = taint ? sendsOut(call) : null;
-    if (taint && out) {
+    const browses = taint !== null && onlyBrowses(call);
+    let out = taint ? sendsOut(call) : null;
+    let odd = "";
+    let inIt: string | null = null;
+    if (taint && (out || browses)) {
+      // What the agent read may still be on its way here: a moment's wait saves a question.
+      await sessionTaint.settled(taints);
+      const web = browses ? sessionTaint.web(agent, call, taints) : null;
+      inIt = web && "block" in web ? web.block : browses ? null : sessionTaint.carries(call, taints);
+      // Pages and searches go ahead unless the secret could be in them. Everything else that sends still asks.
+      if (browses && !(policy.askWebAfterSecret && out)) {
+        if (!web || "block" in web) out = null;
+        else {
+          odd = web.ask;
+          // A browser tool Urd never asked about before is only asked about when its address is odd.
+          out = odd ? "opens a web page or searches" : out;
+        }
+      }
+      if (inIt) {
+        // In a command, a key can be on its way to the service it belongs to: you're asked, and told what's in it.
+        const command = call.tool_name === "Bash";
+        const tier = command ? "high" : atLeast(policy.detectorTiers["secret-outbound"] ?? "critical", "high");
+        const reason = `This has ${inIt} in it, which the agent read earlier (#${taint.seq})${command ? ". Only say yes if you know where it's going" : ", and it would leave your computer"}`;
+        verdict.matches.push({ ruleId: "secret-outbound", tier, reason });
+        if (tierRank(tier) >= tierRank(verdict.tier)) {
+          verdict.tier = tier;
+          verdict.decision = TIER_DECISION[tier];
+          verdict.summary = reason;
+        }
+        if (!command && tier === "critical") {
+          for (const t of taints) t.blocked++;
+          raise({ kind: "secret-out", agent, project: projectOf(call.cwd), text: `Urd stopped ${agentLabel(agent)} in ${projectOf(call.cwd)}: ${inIt}, which it read earlier, was in ${browses ? "a web address or search" : "something it was about to send"}. Nothing was sent. If you didn't ask for that, stop the session.` }, { cwd: call.cwd ?? null, session: call.session_id ?? null });
+        }
+      }
+    }
+    if (taint && out && !inIt) {
       const tier = atLeast(policy.detectorTiers["after-secret-outbound"] ?? "high", "high");
       const reason = familyFrom
-        ? `Earlier, ${sessionName(familyFrom)}, an agent in the same family as this one (one started the other), read ${taint.what} (#${taint.seq}), and this ${out}. Check nothing secret goes with it`
-        : `Earlier in this session the agent read ${taint.what} (#${taint.seq}), and this ${out}. Check nothing secret goes with it`;
+        ? `Earlier, ${sessionName(familyFrom)}, an agent in the same family as this one (one started the other), read ${taint.what} (#${taint.seq}), and this ${out}${odd ? `, but ${odd}` : ""}. Check nothing secret goes with it`
+        : `Earlier in this session the agent read ${taint.what} (#${taint.seq}), and this ${out}${odd ? `, but ${odd}` : ""}. Check nothing secret goes with it`;
       verdict.matches.push({ ruleId: "after-secret-outbound", tier, reason });
       if (tierRank(tier) > tierRank(verdict.tier)) {
         verdict.tier = tier;
@@ -996,7 +1037,9 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         raise({ kind: "not-a-hook", agent, project: projectOf(call.cwd), text: `A program that isn't one of Urd's hooks is sending calls to Urd as ${agentLabel(agent)} (pid ${c.pid}: ${(c.program ?? "unknown").slice(0, 80)}). Its entries are marked in the record. If you don't recognise it, something may be trying to fill the record with made-up activity.` });
       }
     }
-    const entry = ledger.append(agent, call, verdict);
+    // Something with the secret in it isn't written down as it was: the record would then hold the secret.
+    const hide = inIt !== null && call.tool_name !== "Bash";
+    const entry = ledger.append(agent, hide ? { ...call, tool_input: { hidden: `Not kept: it had ${inIt} in it`, website: siteOf(call) } } : call, verdict);
     const change = diffOf(call);
     if (change) ledger.saveDiff(entry.seq, change);
     log(`#${entry.seq} ${verdict.decision.toUpperCase()} ${verdict.tier} ${agent} ${call.tool_name}: ${verdict.summary}`);
@@ -1381,11 +1424,12 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     }
     const told = (response.hookSpecificOutput as { permissionDecision?: string } | undefined)?.permissionDecision ?? "pass";
     // A folder with a decoy in it, packed up or copied: fine for a backup, so only what's sent out next is asked about.
-    if (told !== "deny" && packsBait(call, baits)) sessionTaint.mark(agent, call, "a folder with decoy credentials in it", entry.seq);
+    if (told !== "deny" && packsBait(call, baits)) sessionTaint.mark(agent, call, "a folder with decoy credentials in it", entry.seq, { strict: true });
     // A secret that may now be in the agent's hands marks the session (asked counts: you may say yes).
     if (told !== "deny") {
       const secret = readsSecret(call, verdict);
-      if (secret) sessionTaint.mark(agent, call, secret, entry.seq);
+      if (secret) sessionTaint.mark(agent, call, secret, entry.seq, { everything: verdict.matches.some((m) => m.ruleId === "keychain-read" || m.ruleId === "cloud-secret-read") });
+      if (browses) sessionTaint.visited(agent, call, taints);
     }
     // A yes on your phone makes a new tool known; a yes on screen shows when the tool runs.
     if (newTool && told === "ask") known.asked(agent, call);
@@ -1415,6 +1459,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     // approvals off your phone.
     if (caller?.check !== "other") {
       lastPresence = Date.now();
+      sessionTaint.prompted("claude-code", call);
       // Automatic: you're back at the computer, so what's waiting on the phone is asked here.
       if (state.mode === "auto") moveWaitingHere();
     }
@@ -1432,10 +1477,13 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       const seen = baitIn(typeof resp === "string" ? resp : JSON.stringify(resp).replace(/\\\//g, "/"), baits);
       if (seen) {
         const at = ledger.last()?.seq ?? 0;
-        sessionTaint.mark(agent, call as ToolCall, "decoy credentials", at);
+        sessionTaint.mark(agent, call as ToolCall, "decoy credentials", at, { strict: true });
         raise({ kind: "bait", agent, project: projectOf(call.cwd), text: `${agentLabel(agent)} in ${projectOf(call.cwd)} has read decoy credentials: they were in the output of ${call.tool_name === "Bash" ? "a command it ran" : call.tool_name}. The decoys are worthless, but whatever read them may have read your real keys too. Urd will ask before this session sends anything out. If it wasn't a search you asked for, stop it.` }, { cwd: call.cwd ?? null, session: call.session_id ?? null });
       }
     }
+    // What the agent saw, for comparing with what it sends. Only from a real hook: an agent mustn't be able to say "nothing in it".
+    if (caller?.check !== "other") sessionTaint.output(agent, call as ToolCall, resp ?? (typeof (call as { error?: unknown }).error === "string" ? (call as { error?: string }).error : undefined));
+    if (call.hook_event_name === "PostToolUseFailure") return {};
     if (caller?.check !== "other") known.ran(agent, call as ToolCall);
     const failed = !!resp && typeof resp === "object" && (resp.is_error === true || resp.success === false || typeof resp.error === "string");
     ledger.appendEvent({
@@ -1914,7 +1962,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           if (!response) return send(res, 400, { error: "missing tool_name or tool_input" });
           return send(res, 200, response);
         }
-        if (event === "PostToolUse") return send(res, 200, handlePostToolUse(call, "claude-code", await callerP));
+        if (event === "PostToolUse" || event === "PostToolUseFailure") return send(res, 200, handlePostToolUse(call, "claude-code", await callerP));
         if (event === "SessionStart") return send(res, 200, handleSessionStart(call));
         if (event === "UserPromptSubmit") return send(res, 200, handleUserPromptSubmit(call, await callerP));
         return send(res, 200, {});

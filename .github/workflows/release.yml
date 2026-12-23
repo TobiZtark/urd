@@ -1,5 +1,4 @@
-# Publishes a release. Either publish a release on GitHub (Releases, Draft a new release, a new tag
-# such as v0.10.1, Publish release), or push a version tag: git tag v0.10.1 && git push --tags
+# Publishes a release: on GitHub, Releases, Draft a new release, a new tag such as v0.10.1, Publish release.
 #
 # Needs one repository secret:
 #   RELEASE_SIGNING_KEY  the SSH private key used only for signing releases (see docs/releases.md)
@@ -7,12 +6,9 @@
 # npmjs.com after the first version is published by hand).
 name: release
 on:
-  push:
-    tags: ["v*"]
   release:
     types: [published]
 
-# Publishing a release on GitHub can also count as pushing its tag; run one release at a time.
 concurrency:
   group: release-${{ github.ref_name }}
   cancel-in-progress: false
@@ -39,6 +35,14 @@ jobs:
       id-token: write   # npm trusted publishing (and provenance, once the repository is public)
     steps:
       - uses: actions/checkout@v5
+      - name: Stop if this release already has signed files
+        # Someone may have downloaded and checked them: they're never replaced.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" --json assets -q '.assets[].name' | grep -qx SHA256SUMS.sig; then
+            echo "::error::$GITHUB_REF_NAME already has signed files. Make a new version instead."; exit 1
+          fi
       - uses: actions/setup-node@v5
         with:
           node-version: 24   # comes with npm 11, which trusted publishing needs
@@ -62,12 +66,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Published on GitHub: the release exists, so add the files. Pushed as a tag: create it.
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" release/$GITHUB_REF_NAME/* --clobber
-          else
-            gh release create "$GITHUB_REF_NAME" release/$GITHUB_REF_NAME/* --title "Urd ${GITHUB_REF_NAME#v}" --notes "Check this release before installing: see docs/releases.md."
-          fi
+          # The signature goes last: with it there, the release is complete.
+          cd "release/$GITHUB_REF_NAME"
+          gh release upload "$GITHUB_REF_NAME" $(ls | grep -vx SHA256SUMS.sig) --clobber
+          gh release upload "$GITHUB_REF_NAME" SHA256SUMS.sig
       - name: Publish to npm
         # Provenance needs a public repository; until then the package is published without it.
         run: |

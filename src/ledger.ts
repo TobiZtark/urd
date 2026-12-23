@@ -602,7 +602,7 @@ export class Ledger {
    *  approvals and alerts around them, and a count of everything per agent and project. */
   digestSource(sinceIso: string): { entries: LedgerEntry[]; counts: Array<{ agent: string; cwd: string | null; calls: number }> } {
     const entries = this.db
-      .prepare(`SELECT * FROM entries WHERE ts >= ? AND (decision IN ('ask', 'deny') OR tool IN ('Approval', 'Alert')) ORDER BY seq DESC LIMIT 5000`)
+      .prepare(`SELECT * FROM entries WHERE ts >= ? AND (decision IN ('ask', 'deny') OR tool IN ('Approval', 'Alert', 'Secrets')) ORDER BY seq DESC LIMIT 5000`)
       .all(sinceIso) as unknown as LedgerEntry[];
     const counts = this.db
       .prepare(`SELECT agent, cwd, COUNT(*) AS calls FROM entries WHERE ts >= ? AND ${Ledger.CALLS} GROUP BY agent, cwd`)

@@ -27,7 +27,7 @@ It runs on your machine, approvals can come from your phone, and if Urd can't ch
 - **Shadow mode, for a quiet start.** For the first 48 hours Urd doesn't ask about everyday actions, only records them, then suggests a policy that fits how you work, so the questions that remain are worth reading. Dangerous actions are still blocked, and secrets, sending data out and pushes to protected branches still ask.
 - **Decoy credentials.** `urd bait add` plants what looks like forgotten production keys. An agent that opens them is blocked, and if a script prints them you're alerted: usually a sign of instructions hidden in a file or web page.
 - **A sandbox for what commands don't show.** `sudo urd sandbox on` runs Claude Code's commands in the operating system's sandbox, so even a compiled program can't change files outside your project. Leaving it asks you.
-- **Thinks like an attacker.** Once a session reads a secret, anything that could carry it out asks first. Commands hidden in quotes, escapes, variables, base64, `bash -c`, scripts or package.json scripts are read the way the shell would run them.
+- **Thinks like an attacker.** Once Claude Code reads a secret, Urd looks for it in every web address and search, even disguised, and blocks it. Commands and tools that send data out ask first. Commands hidden in quotes, escapes, variables, base64, `bash -c`, scripts or package.json scripts are read the way the shell would run them.
 - **A record you can trust.** Every action is in a hash-chained, signed record. Search it, export it, and `urd verify` shows whether anything was changed or removed. Urd checks it daily and keeps checked copies, so a damaged record can be brought back.
 - **Hard to switch off.** Urd runs as its own system user, with root-owned hooks and policy, so an agent running as you can't turn it off.
 - **Agents without hooks** (Codex, Aider, Gemini CLI…) run through `urd run`, with the operating system's sandbox around them.
@@ -83,7 +83,7 @@ sudo urd sandbox on     Run Claude Code's commands in the system's sandbox
 
 ## Status
 
-Version 0.28, in beta. Used daily with Claude Code, Cursor and Antigravity on macOS, and tested on Linux. Found a way around Urd? Please report it privately; see [SECURITY.md](SECURITY.md).
+Version 0.29, in beta. Used daily with Claude Code, Cursor and Antigravity on macOS, and tested on Linux. Found a way around Urd? Please report it privately; see [SECURITY.md](SECURITY.md).
 
 ## License
 

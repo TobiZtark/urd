@@ -65,10 +65,34 @@ urd stop --family --agent claude-code --session ID  # that session and every age
 ```
 
 - **Stopping a family** covers the session and everything under it, including agents it starts after the stop. On your phone it's **Stop**, then **This session and every agent it started**.
-- **A secret read by one agent counts for its whole family.** If one agent reads a `.env` and another it started (or that started it) then sends something out, Urd asks, the same as it would within one session.
+- **A secret read by one agent counts for its whole family.** If one agent reads a `.env` and another it started (or that started it) then sends something out, Urd asks or blocks, the same as it would within one session.
 - **One agent starting many others quickly** (5 in 10 minutes) raises one alert, with how to stop them all.
 - The record notes each "started by", and the dashboard shows it under each session.
 - Only agents Urd checks are in the tree. An editor app running several chats in one process can't say which chat started a child, so Urd doesn't guess: that child starts its own tree.
+
+## After an agent reads a secret
+
+For two hours after a session reads a secrets file, Urd watches what leaves your computer:
+
+| What the agent does | What Urd does |
+| --- | --- |
+| Opens a web page or searches | Nothing, unless one of the next two applies |
+| ...with the secret in it, disguised or not | **Blocks it**, and alerts you |
+| ...with a machine-made or very long address, or over 25 new addresses on one site | Asks you |
+| Runs `curl`, `git push`, `scp` and other commands that send, or an MCP tool that sends | Asks you, and says if the secret is in it. For an MCP tool with the secret in it: blocks it |
+
+- **How it recognises the secret.** Claude Code tells Urd what each command and file read showed the agent. Urd takes the passwords and keys out of that and keeps fingerprints of them, in memory only, never the values. Everything on its way out is compared with those: as it is, in pieces of ten characters or more, and in base64, hex, web encoding or backwards.
+- **When Urd can't tell, it asks**, as it always did: if the output hasn't arrived, was cut short, or is still running in the background, and after a decoy is touched. Cursor and Antigravity don't send Urd that output, so there it asks about each page.
+- **Links from search results and pages** the agent opened don't count as new addresses.
+- **Afterwards you get one line** in the record and the daily digest: what was read, which websites were opened, and whether Urd found anything.
+- **What it can miss:** a disguise it doesn't know (encryption, for example), and a secret sent a few characters at a time. Weak passwords that are ordinary words aren't compared, because they'd match ordinary text.
+
+To be asked about every page and search instead, put this in your policy:
+
+```yaml
+afterSecret:
+  web: ask
+```
 
 ## Shadow mode: a quiet start
 

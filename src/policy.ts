@@ -27,6 +27,8 @@ export interface SnapshotPolicy {
 }
 
 export interface Policy {
+  /** After reading a secret, ask about every web page and search, instead of only those the secret could be in. */
+  askWebAfterSecret?: boolean;
   snapshots: SnapshotPolicy;
   protectedPaths: string[];
   secretPaths: string[];
@@ -162,8 +164,12 @@ export function parsePolicy(text: string, source = "policy"): Policy {
     },
   };
 
+  const after = (d.afterSecret ?? {}) as Record<string, unknown>;
+  if (after.web !== undefined && after.web !== "check" && after.web !== "ask") throw new PolicyError(`${source}: afterSecret.web must be check or ask`);
+
   const policy: Policy = {
     snapshots,
+    askWebAfterSecret: after.web === "ask",
     protectedPaths: asStringList(paths.protected, `${source}: paths.protected`),
     secretPaths: [...new Set([...asStringList(paths.secrets, `${source}: paths.secrets`), ...HOSTING_LOGINS])],
     notSecretPaths: asStringList(paths.notSecrets, `${source}: paths.notSecrets`),
@@ -185,7 +191,7 @@ let shippedTiers: Record<string, Tier> | null = null;
  * Checks a policy file can't rate lower than this. Getting root or switching Urd off would let
  * an agent undo every other protection, so these hold whatever an older or edited policy says.
  */
-export const FLOORS: Record<string, Tier> = { "after-secret-outbound": "high", "too-long": "high", "check-timeout": "high", "check-failed": "high", "app-escape": "high", "admin-rights": "high", "sudo-password": "critical", "tamper-urd": "critical", "bait-touched": "critical" };
+export const FLOORS: Record<string, Tier> = { "after-secret-outbound": "high", "secret-outbound": "high", "too-long": "high", "check-timeout": "high", "check-failed": "high", "app-escape": "high", "admin-rights": "high", "sudo-password": "critical", "tamper-urd": "critical", "bait-touched": "critical" };
 const ORDER: Tier[] = ["low", "medium", "high", "critical"];
 export function atLeast(t: Tier, floor: Tier | undefined): Tier {
   return floor && ORDER.indexOf(floor) > ORDER.indexOf(t) ? floor : t;

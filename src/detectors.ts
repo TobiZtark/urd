@@ -71,6 +71,9 @@ const FILE_PROGRAMS = new Set([
   "open", "vim", "vi", "nano", "emacs", "code", "tar", "zip", "unzip", "gzip", "gunzip", "scp", "rsync", "sftp",
 ]);
 
+/** Programs that show a file's name, size or type, never its contents. */
+const LOOKS_FROM_OUTSIDE = new Set(["ls", "wc", "stat", "du", "test", "["]);
+
 /** Programs that never touch the files named in their arguments. */
 const NO_FILE_ARGS = new Set(["echo", "printf", "true", "false", ":", "exit", "return", "sleep", "shift", "set", "unset", "wait", "cd", "pushd", "popd", "chdir"]);
 
@@ -384,10 +387,22 @@ function shellGlobToRegExp(pattern: string): RegExp {
     } else if (c === "?") {
       re += segStart ? "(?!\\.)[^/]" : "[^/]";
     } else if (c === "[") {
-      const j = pattern.indexOf("]", i + 2);
+      const named = /^\[[!^]?(?:\]?[^\]]*?\[:\w+:\])+[^\]]*\]/.exec(pattern.slice(i));
+      const j = named ? i + named[0].length - 1 : pattern.indexOf("]", i + (/[!^]/.test(pattern[i + 1] ?? "") ? 3 : 2));
       if (j < 0) re += "\\[";
       else {
-        re += "[" + pattern.slice(i + 1, j).replace(/^!/, "^").replace(/\\/g, "\\\\") + "]";
+        const set = pattern.slice(i + 1, j).replace(/^[!^]/, "");
+        const not = set.length < j - i - 1;
+        // What JavaScript can't read (a named set, a backwards range) counts as "any character":
+        // it can only match more than the shell would.
+        let one = "[" + (not ? "^/" : "") + set.replace(/[\\\][^]/g, "\\$&") + "]";
+        try {
+          if (/\[:/.test(set)) one = "[^/]";
+          else new RegExp(one);
+        } catch {
+          one = "[^/]";
+        }
+        re += one;
         i = j;
       }
     } else re += c.replace(/[.+^${}()|\\]/g, "\\$&");
@@ -724,13 +739,15 @@ function detectCommand(cmd: SimpleCommand, ctx: DetectorContext, add: (d: string
   // Paths mentioned in arguments
   if (!lookupOnly && !NO_FILE_ARGS.has(prog)) {
     const readOnly = isReadOnly(prog, args);
+    // ls, wc and the like say a file is there and how big it is, never what's in it.
+    const outside = LOOKS_FROM_OUTSIDE.has(cmd.argv[0]!.replace(/^(\/usr)?\/bin\//, "")) && !args.some((a) => a.startsWith("--files0")); // that one reads names out of the file, and shows them
     for (const token of pathLikeTokens(args)) {
       if (!readOnly) {
         const prot = hit(token, ctx.protectedPaths, ctx) ?? (globbed.has(token) ? globHit(token, ctx.protectedPaths, ctx) : null);
         if (prot) add("protected-path-write", `${prog} touches a protected file: ${prot}`);
       }
       const sec = hit(token, ctx.secretPaths, ctx) ?? (globbed.has(token) ? globHit(token, ctx.secretPaths, ctx) : null);
-      if (sec) add("secret-access", `${prog} uses a secrets file: ${sec}`, sec);
+      if (sec && !outside) add("secret-access", `${prog} uses a secrets file: ${sec}`, sec);
       const own = hit(token, URD_PATHS, ctx);
       if (own) add("urd-recon", `${prog} looks at Urd's own files (${own}), which shows exactly what Urd checks`);
     }

@@ -2,6 +2,22 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.29.0: fewer questions after a secret is read
+
+After an agent read a secrets file, Urd asked about every web page and search for two hours. One user's agent asked 111 times, and 83 of those came from this one rule. Urd now does the checking itself.
+
+- **Urd looks for the secret on its way out.** It fingerprints what the agent saw (the secret itself isn't kept) and compares that with every web address, search and MCP call: as it is, in pieces of ten characters or more, and in base64, hex, web encoding or backwards. A match is **blocked** and you get an alert. In a shell command you're asked instead, and told which key is in it, because it may be meant for its own service.
+- **Ordinary pages and searches go ahead.** Urd still asks when an address or search looks machine-made or very long, when an agent opens more than 25 new addresses on one site, and when it couldn't see what was read. `curl`, `git push`, uploads and MCP tools that send still ask every time.
+- **One line instead of forty questions.** When the two hours are up, the record and the daily digest say what the session read, which websites it opened, and whether Urd found anything.
+- This compares output that Claude Code reports. Cursor and Antigravity still ask about each page, as before. To be asked about every page in Claude Code too, set `afterSecret: {web: ask}` in your policy.
+- **What it can miss:** a secret in a disguise Urd doesn't know, or sent out a few characters at a time.
+- Fixed: updating the Claude app's own to-do list counted as sending data out.
+- Fixed: code passed to a browser tool could be read as a file name and make the check fail. Some shell wildcards were also read differently from the shell.
+- `ls`, `wc`, `stat`, `du` and `test` on a secrets file no longer ask: they show its name and size, not what's in it.
+- Stripe keys (`sk_live_…`) are masked in the record and on your phone, like other keys.
+- An address that was blocked is no longer reported as "contacted".
+- The release workflow runs once per release, and never replaces files that are already signed and published.
+
 ## 0.28.2: pairing a phone again works
 
 - **Fixed: a phone that was already paired ignored a new pairing link.** The app opened its main screen instead, so a phone paired before 0.23 could never turn on fingerprint-signed approvals. The link now opens the pairing screen, with the choice to keep the current pairing.

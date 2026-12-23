@@ -315,7 +315,7 @@ async function main(argv: string[]): Promise<number> {
           Object.values(input).find((v) => typeof v === "string") ?? "") as string;
         const label = DECISION_LABEL[r.decision] ?? r.decision;
         const ran = typeof input._tool_use_id === "string" && ranIds.has(input._tool_use_id) && r.decision !== "ran" ? " (ran)" : "";
-        const isEvent = ["Snapshot", "SessionStart", "Undo", "Approval", "Freeze", "Resume", "Pairing", "Mode"].includes(r.tool);
+        const isEvent = ["Snapshot", "SessionStart", "Undo", "Approval", "Freeze", "Resume", "Pairing", "Mode", "Secrets"].includes(r.tool);
         const detail = isEvent ? r.summary : `${String(what).slice(0, 80)}${ran}`;
         // Who sent it, according to the operating system: only worth showing when it wasn't an agent's hook.
         const caller = input._caller as { check?: string; pid?: number; program?: string } | null | undefined;
@@ -989,7 +989,7 @@ async function hookCommand(args: string[]): Promise<number> {
   if (event !== "PreToolUse") {
     // Recording events must never get in the way of the user's work.
     try {
-      if (event === "PostToolUse") {
+      if (event === "PostToolUse" || event === "PostToolUseFailure") {
         // Urd looks through the output for decoy keys. Very long output: the start and the end.
         const t = input.tool_response === undefined ? "" : JSON.stringify(input.tool_response);
         if (t.length > 600_000) input.tool_response = { cut: true, start: t.slice(0, 300_000), end: t.slice(-300_000) };
