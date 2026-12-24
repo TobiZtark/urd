@@ -21,7 +21,7 @@ body:
     attributes:
       label: Agent
       multiple: true
-      options: [Claude Code, Cursor, Antigravity, Codex, Aider, Gemini CLI, Other, Not related to an agent]
+      options: [Claude Code, Cursor, Antigravity, OpenCode, Codex, GitHub Copilot CLI, Gemini CLI, Aider, Other, Not related to an agent]
   - type: input
     id: system
     attributes:

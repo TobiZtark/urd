@@ -18,6 +18,7 @@ import { backupDue, backupRecord, listBackups, restoredMark, type RestoredNote }
 import { AlertWatcher, digestFacts, readAdvisorConfig, baitIn, markersOf, packsBait, touchesBait, writeDigest, type Alert, type Bait } from "./advisor.js";
 import { antigravityResponse, antigravityToCall, type AntigravityInput } from "./antigravity.js";
 import { CURSOR_PERMISSION_EVENTS, cursorResponse, cursorToCall, type CursorInput } from "./cursor.js";
+import { isMoreAgent, MORE_AGENTS } from "./moreAgents.js";
 import { agentsAsRoot, findUnconnected, listProcessesAsync, processInfo, runHint, unconnectedText, type Proc, type Unconnected } from "./agents.js";
 import { TIER_DECISION, tierRank, type ToolCall, type Verdict } from "./types.js";
 
@@ -48,7 +49,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.29.0";
+export const VERSION = "0.30.0";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -1915,6 +1916,35 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           log(`#${e.seq} ${e.summary}`);
           scanAgents();
           return send(res, 200, {});
+        }
+        return send(res, 200, {});
+      }
+
+      // OpenCode, Codex, Copilot CLI and Gemini CLI: their hook has already put the call in Urd's words.
+      if (req.method === "POST" && url.pathname === "/hook/more") {
+        const b = JSON.parse(await readBody(req)) as { agent?: string; event?: string; call?: HookInput; session?: string; cwd?: string; response?: unknown };
+        if (!isMoreAgent(b.agent)) return send(res, 400, { error: "unknown agent" });
+        const agent = b.agent;
+        const { label, canAsk } = MORE_AGENTS[agent];
+        void callerP.then((c) => (c?.check === "other" ? undefined : sawHook(agent)), () => {});
+        anchorSoon();
+        if (b.event === "PreToolUse") {
+          if (!b.call) return send(res, 400, { error: "missing call" });
+          const r = await handlePreToolUse(b.call, agent, { phoneEvenIfHere: !canAsk, phoneBecause: `${label} can't ask you about this on your computer.`, deadlineMs: deadlineOf(b.call, url), signal: gone.signal, caller: callerP });
+          if (!r) return send(res, 400, { error: "invalid call" });
+          return send(res, 200, r);
+        }
+        const caller = await callerP;
+        if (b.event === "PostToolUse" && b.call) return send(res, 200, handlePostToolUse({ ...b.call, hook_event_name: "PostToolUse", tool_input: {}, tool_response: b.response } as HookInput, agent, caller));
+        if (b.event === "UserPromptSubmit" && caller?.check !== "other") {
+          lastPresence = Date.now();
+          sessionTaint.prompted(agent, { session_id: b.session, cwd: b.cwd });
+          if (state.mode === "auto") moveWaitingHere();
+        }
+        if (b.event === "SessionStart") {
+          const e = ledger.appendEvent({ agent, tool: "SessionStart", input: {}, tier: "low", decision: "recorded", summary: `${label} session started`, session_id: b.session ?? null, cwd: b.cwd ?? null });
+          log(`#${e.seq} ${e.summary}`);
+          scanAgents();
         }
         return send(res, 200, {});
       }

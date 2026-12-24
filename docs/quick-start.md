@@ -17,7 +17,7 @@ Or [download the signed release and check it](releases.md#checking-a-release-bef
 The installer:
 
 - creates a separate system user for Urd, so agents running as you can't change its record or switch it off;
-- connects **Claude Code**, **Cursor** and **Antigravity** through their hooks;
+- connects **Claude Code**, **Cursor**, **Antigravity**, **OpenCode**, **Codex**, **GitHub Copilot CLI** and **Gemini CLI** through their hooks, whether you have them yet or not;
 - starts Urd in the background, and again after every restart;
 - on a first install, asks how Urd should start:
   - **Shadow mode** (recommended): for 48 hours Urd doesn't ask about everyday actions. It records and
@@ -42,7 +42,7 @@ Every line should say `ok`. If one doesn't, it says how to fix it.
 
 ## 2. Try it
 
-Open Claude Code, Cursor or Antigravity in a test project and ask it to:
+Open one of your agents in a test project and ask it to:
 
 - run `ls` (allowed, and recorded);
 - delete a test `.env` file (it asks you first);
@@ -104,10 +104,10 @@ Claude Code's commands then can't change files outside your project (apart from 
 
 ## 6. Agents without hooks
 
-Codex, Aider, Gemini CLI and others have no hooks. Start them through Urd so their shell commands are checked:
+Aider, Goose and others have no hooks Urd can use. Start them through Urd so their shell commands are checked:
 
 ```sh
-urd run codex
+urd run aider
 ```
 
 `urd agents` lists anything running that Urd isn't checking.

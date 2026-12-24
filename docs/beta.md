@@ -8,7 +8,7 @@ The beta has one question to answer: **once you've seen what your agents do, do 
 
 - A Mac with macOS 13 or later (Linux works too, with fewer people testing it).
 - Node.js 22.13 or later.
-- At least one of Claude Code, Cursor or Antigravity. Codex, Aider and others work through `urd run`.
+- At least one of Claude Code, Cursor, Antigravity, OpenCode, Codex, GitHub Copilot CLI or Gemini CLI. Aider and others work through `urd run`.
 - About 15 minutes for setup.
 
 Urd is beta software that sits in the path of your agents. Keep backups and use git as usual. If Urd itself fails, agents are blocked rather than let through, so the worst case is an agent that can't work until you fix or remove Urd.

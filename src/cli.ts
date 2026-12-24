@@ -12,6 +12,7 @@ import { DEFAULT_PORT, ledgerPath, policyPath, urdHome, userHome } from "./paths
 import { evaluate, loadPolicy, parsePolicy } from "./policy.js";
 import { applySuggestions, SHADOW_DEFAULT_HOURS, type ShadowReport } from "./shadow.js";
 import { agentsAsRoot, findUnconnected, listProcesses, runHint } from "./agents.js";
+import { answerFor, installMore, isMoreAgent, MORE_AGENTS, moreInstalled, normalize, uninstallMore, type MoreAgent, type Normal } from "./moreAgents.js";
 import { antigravityHookStatus, antigravityHooksPath, installAntigravityHooks, uninstallAntigravityHooks } from "./antigravity.js";
 import { runMain, shellMain, writeShims } from "./urdShell.js";
 import { lockFiles, lockStatus, secretsIn, unlockFiles } from "./lock.js";
@@ -218,6 +219,19 @@ async function main(argv: string[]): Promise<number> {
 
     case "install-hook": {
       const command = flag(args, "--command");
+      if (args.includes("--system")) {
+        // OpenCode, Codex, Copilot CLI and Gemini CLI, in the files only root can change.
+        let failed = 0;
+        for (const a of Object.keys(MORE_AGENTS) as MoreAgent[]) {
+          try {
+            console.log(`${MORE_AGENTS[a].label} now checks with Urd: ${installMore(a, command ?? defaultHookCommand(args))}`);
+          } catch (e) {
+            failed++;
+            console.error(`${MORE_AGENTS[a].label} isn't connected: ${(e as Error).message}`);
+          }
+        }
+        return failed ? 1 : 0;
+      }
       if (args.includes("--antigravity")) {
         const r = installAntigravityHooks(command ?? defaultHookCommand(args));
         console.log(`Antigravity now checks commands, file reads, edits and MCP calls with Urd: ${r.file}`);
@@ -258,6 +272,10 @@ async function main(argv: string[]): Promise<number> {
       return hookCommand(args);
 
     case "uninstall-hook": {
+      if (args.includes("--system")) {
+        for (const a of Object.keys(MORE_AGENTS) as MoreAgent[]) if (uninstallMore(a)) console.log(`Removed Urd from ${MORE_AGENTS[a].label}'s system settings`);
+        return 0;
+      }
       if (args.includes("--antigravity")) {
         const f = antigravityHooksPath();
         console.log(uninstallAntigravityHooks(f) ? `Removed Urd's hooks from ${f}` : `Urd's hooks were not in ${f}`);
@@ -1005,6 +1023,8 @@ function hookDeadlineMs(args: string[]): number {
 async function hookCommand(args: string[]): Promise<number> {
   if (flag(args, "--agent") === "cursor") return cursorHookCommand(args);
   if (flag(args, "--agent") === "antigravity") return antigravityHookCommand(args);
+  const more = flag(args, "--agent");
+  if (isMoreAgent(more)) return moreHookCommand(more, args);
   const ep = endpointFrom(args);
   const chunks: Buffer[] = [];
   for await (const c of process.stdin) chunks.push(c as Buffer);
@@ -1142,6 +1162,80 @@ async function antigravityHookCommand(args: string[]): Promise<number> {
   if (hidden && response.decision === "deny") response.reason = hidden;
   if (f.stop && response.decision === "auto_approve") response = { decision: "deny", reason: f.stop };
   if (checks) process.stdout.write(JSON.stringify(response.decision ? response : { decision: "deny", reason: "Urd gave no answer" }));
+  return 0;
+}
+
+/** What OpenCode, Codex, Copilot CLI and Gemini CLI run for each event. Anything that goes wrong before a call is a no. */
+async function moreHookCommand(agent: MoreAgent, args: string[]): Promise<number> {
+  const ep = endpointFrom(args);
+  const chunks: Buffer[] = [];
+  for await (const c of process.stdin) chunks.push(c as Buffer);
+  const startedAt = Date.now();
+  const deadline = hookDeadlineMs(args);
+  const say = (decision: string | undefined, reason: string) => process.stdout.write(JSON.stringify(answerFor(agent, decision, reason)));
+  let n: Normal;
+  try {
+    n = normalize(agent, JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>, flag(args, "--event"));
+  } catch {
+    n = { event: "PreToolUse", calls: [] };
+  }
+  if (n.event !== "PreToolUse") {
+    if (n.event) await request(ep, "POST", "/hook/more", JSON.stringify({ agent, event: n.event, session: n.session, cwd: n.cwd, call: n.calls[0], response: n.response }), 10_000).catch(() => {});
+    say(undefined, "");
+    return 0;
+  }
+  if (!n.calls.length) {
+    say("deny", "Blocked: Urd couldn't read what this would do");
+    return 0;
+  }
+  // Several files in one patch: every one has to be fine.
+  let allowed: string | null = null;
+  for (const call of n.calls) {
+    const cwd = call.cwd ?? process.cwd();
+    const command = call.tool_name === "Bash" && typeof call.tool_input.command === "string" ? call.tool_input.command : undefined;
+    const body = call as unknown as Record<string, unknown>;
+    if (command !== undefined) Object.assign(body, projectFacts(command, cwd));
+    const target = call.tool_input.file_path;
+    if (typeof target === "string" && /^(Write|Edit)$/.test(call.tool_name)) {
+      const abs = path.resolve(cwd, target);
+      try {
+        const st = fs.statSync(abs);
+        const text = st.isFile() && st.size <= 256 * 1024 ? fs.readFileSync(abs, "utf8") : null;
+        if (call.tool_name === "Write" && text !== null && !text.includes("\u0000")) body.urd_before = text;
+        if (path.basename(abs) === "package.json" && text !== null) body.urd_existing_scripts = (JSON.parse(text) as { scripts?: Record<string, string> }).scripts ?? {};
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code === "ENOENT") {
+          if (call.tool_name === "Write") body.urd_before = null;
+          if (path.basename(abs) === "package.json") body.urd_existing_scripts = {};
+        } else if (path.basename(abs) === "package.json") body.urd_existing_scripts = null;
+      }
+    }
+    body.urd_deadline_ms = deadline - (Date.now() - startedAt) - 2000;
+    let response: Record<string, unknown>;
+    try {
+      const r = await request(ep, "POST", "/hook/more", JSON.stringify({ agent, event: "PreToolUse", call: body }), Math.max(1000, deadline - (Date.now() - startedAt) - 1000));
+      if (r.status !== 200) throw new Error(`Urd answered ${r.status}`);
+      response = (r.json ?? {}) as Record<string, unknown>;
+    } catch (e) {
+      say("deny", `Blocked: Urd could not check this (${(e as Error).message}). Is the Urd daemon running? Check with: urd doctor`);
+      return 0;
+    }
+    const extra = response.urd as Extra | undefined;
+    const f = await finishCall(ep, extra, { ...(body as object), cwd, command }, (l) => process.stderr.write(l + "\n"));
+    const out = response.hookSpecificOutput as { permissionDecision?: string; permissionDecisionReason?: string } | undefined;
+    let decision = response.continue === false ? "deny" : out?.permissionDecision;
+    let reason = out?.permissionDecisionReason ?? (typeof response.stopReason === "string" ? response.stopReason : "");
+    if (decision === "deny") reason = hiddenText(extra) ?? reason;
+    if (decision === "allow" && f.stop) [decision, reason] = ["deny", f.stop];
+    else if (decision === "ask" && f.noCopy) reason += ` But Urd couldn't save the copy (${f.noCopy}), so it can't be undone.`;
+    if (decision === "deny" || decision === "ask") {
+      say(decision, reason);
+      return 0;
+    }
+    if (decision === "allow") allowed = reason;
+    else if (n.calls.length > 1) allowed = null;
+  }
+  say(allowed === null ? undefined : "allow", allowed ?? "");
   return 0;
 }
 
@@ -1530,7 +1624,9 @@ async function doctor(args: string[]): Promise<number> {
   if (ag.installed && ag.enabled) ok(`Antigravity is connected through its hooks (${ag.file})`);
   else if (ag.outdated) bad(`Urd's Antigravity hook in ${ag.file} is in a format Antigravity ignores; run the install script again, or: urd install-hook --antigravity`);
   else if (ag.installed) bad(`Urd's Antigravity hook is switched off in ${ag.file}; run: urd install-hook --antigravity`);
-  const unchecked = findUnconnected(listProcesses(), new Set(runsNow)).filter((u) => !(u.agent === "antigravity" && ag.installed && ag.enabled));
+  const more = (Object.keys(MORE_AGENTS) as MoreAgent[]).filter(moreInstalled).map((a) => MORE_AGENTS[a].label);
+  if (more.length) ok(`Connected through system settings that agents can't change: ${more.join(", ")}`);
+  const unchecked = findUnconnected(listProcesses(), new Set(runsNow)).filter((u) => !(u.agent === "antigravity" && ag.installed && ag.enabled) && !(isMoreAgent(u.agent) && moreInstalled(u.agent)));
   for (const r of agentsAsRoot(listProcesses())) bad(`${r.label} is running as root (pid ${r.pid}). With root, an agent can switch Urd off; start it as yourself, without sudo`);
   if (!unchecked.length) ok("No agent is running without Urd checking it");
   for (const u of unchecked) warn(`${u.label} is running, and Urd isn't checking it. Quit it and start it with: ${runHint(u)}`);

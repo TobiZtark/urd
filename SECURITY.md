@@ -18,6 +18,7 @@ Please report security problems privately, not in a public issue: email **tobist
 | The program and its copy of Node.js | root (`/usr/local/lib/urd`, or `/Library/Urd` where `/usr/local` belongs to you) | No. The installer checks that every folder above it belongs to root too, so it can't be swapped. |
 | The policy | root (`/usr/local/etc/urd/policy.yaml`) | No. |
 | Claude Code's and Cursor's hook settings | root (managed settings) | No. |
+| OpenCode's, Codex's, Copilot CLI's and Gemini CLI's system settings | root | Agents running as you can't change them. Starting one of them without Urd's hooks is blocked when another checked agent does it. |
 | Antigravity's hook settings | you (`~/.gemini/config/hooks.json`) | Blocked by policy for every agent Urd checks; Antigravity's own sandbox also keeps its agent out of that folder. |
 | The relay | your own server | Only sees encrypted messages and fingerprints. Changing it from an agent (Fly.io deploys, SSH, machine changes, its API) is blocked as tampering, and hosting logins like `~/.fly` are secrets. |
 | Your phone | you | Holds the key that approves; pairing needs root and a matching code. Phones paired since 0.23 (with a fingerprint or face reader) sign every Approve with a fingerprint key, checked on the computer. |
@@ -26,7 +27,7 @@ Agents run as you. Everything that loosens protection (letting stopped agents ru
 
 ## What Urd protects against
 
-- **Destructive and risky commands** from agents connected through hooks (Claude Code, Cursor, Antigravity) or started with `urd run`: deleting your home folder, wiping a database (`DROP TABLE`, `prisma migrate reset`, Rails `db:drop` and the like), force pushes, publishing, reading secrets files, sending files out, changing startup files, scheduled jobs.
+- **Destructive and risky commands** from agents connected through hooks (Claude Code, Cursor, Antigravity, OpenCode, Codex, GitHub Copilot CLI, Gemini CLI) or started with `urd run`: deleting your home folder, wiping a database (`DROP TABLE`, `prisma migrate reset`, Rails `db:drop` and the like), force pushes, publishing, reading secrets files, sending files out, changing startup files, scheduled jobs.
 - **Indirect routes** to the same actions: variables, `eval`, subshells, wrappers like `env` and `xargs`, inline Python and Node, scripts the command runs (read just before they run), npm scripts, recursive searches over a folder holding secrets, git history, brace expansion like `{rm,-rf,~}`. The ones found so far are tested on every change and published with their results in the [bypass benchmark](docs/benchmark.md).
 - **Switching Urd off from the agent's side:** the hooks, the policy, the daemon and the record belong to other users; commands that try to stop or edit them are blocked.
 - **Getting root:** `sudo`, `su` and `doas` always ask you, one action at a time, and a password handed to sudo by a program is blocked. Your policy can't rate these lower.
@@ -73,6 +74,8 @@ So never run agents with `sudo`, and don't give your user passwordless sudo.
 **A changed phone app that fools you.** If someone took over your relay, the phone app they serve could show you one request while asking your fingerprint for another waiting request. It can't approve without your fingerprint, and the record keeps what the app claimed it showed, but it could mislead you into giving it. Keeping the relay out of agents' reach is the first defence; turn on two-factor sign-in for your Fly.io account too.
 
 **The relay's metadata.** It can't read messages, but it knows when your computer asks for approval and when your phone answers.
+
+**What's typed into a running program.** Codex can start a program and then type into it, and its hooks don't report the typing. Urd asks before it opens a shell or a console, but a program that takes commands in some other way isn't caught.
 
 **Agents' own behaviour.** Some agents may answer an "ask" without you in some modes; Urd sends those requests to your phone, or denies them, in Claude Code's auto, bypassPermissions and dontAsk modes. Antigravity's documentation doesn't say how it treats a failed hook, so Urd's hook always answers, and the answer is no when Urd can't be reached.
 

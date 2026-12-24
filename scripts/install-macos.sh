@@ -120,6 +120,8 @@ echo "4/6 Connecting Claude Code, Cursor and Antigravity"
 "$LIB/bin/urd" install-hook --managed --command "$LIB/bin/urd hook --socket $SOCK"
 # Cursor: its system-wide hooks file, so agents can't remove Urd's hooks.
 "$LIB/bin/urd" install-hook --cursor --managed --command "$LIB/bin/urd hook --socket $SOCK"
+# OpenCode, Codex, GitHub Copilot CLI and Gemini CLI: system-wide settings only root can change.
+"$LIB/bin/urd" install-hook --system --command "$LIB/bin/urd hook --socket $SOCK" || echo "  (The agents named above aren't connected; the others are)"
 # Antigravity: its hooks file is in your home folder; Urd blocks agents from changing it.
 sudo -u "$TARGET_USER" URD_USER_HOME="$TARGET_HOME" "$LIB/bin/urd" install-hook --antigravity --command "$LIB/bin/urd hook --socket $SOCK" || echo "  (Antigravity hooks not installed; run: urd install-hook --antigravity)"
 sudo -u "$TARGET_USER" URD_USER_HOME="$TARGET_HOME" "$LIB/bin/urd" uninstall-hook --cursor >/dev/null 2>&1 || true

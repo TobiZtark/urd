@@ -206,7 +206,7 @@ function handle(msg) {
 }
 
 // --- Rendering ---
-const AGENTS = { "claude-code": "Claude Code", cursor: "Cursor" };
+const AGENTS = { "claude-code": "Claude Code", cursor: "Cursor", antigravity: "Antigravity", opencode: "OpenCode", codex: "Codex", copilot: "GitHub Copilot CLI", gemini: "Gemini CLI" };
 const agentName = (a) => AGENTS[a] || (a && a.startsWith("mcp:") ? `MCP server "${a.slice(4)}"` : a || "An agent");
 const projectOf = (cwd) => (cwd ? cwd.split("/").filter(Boolean).pop() : "a project");
 const plain = (t) => (t || "").replace(/\.$/, "");

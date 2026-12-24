@@ -15,18 +15,18 @@ export interface KnownAgent {
 }
 
 /**
- * Agents people run on their own computer that have no hooks Urd can use (or none yet).
+ * Agents people run on their own computer. Those with `hook` can be connected; the rest have no hooks Urd can use (or none yet).
  * Claude Code and Cursor are connected through their hooks, so they aren't here.
  */
 export const KNOWN_AGENTS: KnownAgent[] = [
-  { id: "codex", label: "Codex", names: ["codex"], pattern: /@openai\/codex\b/ },
+  { id: "codex", label: "Codex", hook: "sudo urd install-hook --system", names: ["codex"], pattern: /@openai\/codex\b/ },
   { id: "aider", label: "Aider", names: ["aider"], pattern: /\s-m\s+aider\b/ },
-  { id: "gemini", label: "Gemini CLI", names: ["gemini"], pattern: /@google\/gemini-cli\b/ },
+  { id: "gemini", label: "Gemini CLI", hook: "sudo urd install-hook --system", names: ["gemini"], pattern: /@google\/gemini-cli\b/ },
   { id: "antigravity", label: "Antigravity", hook: "urd install-hook --antigravity", names: ["antigravity"], pattern: /Antigravity\.app\/Contents\/MacOS\/[^/\s]+(\s|$)/ },
   { id: "windsurf", label: "Windsurf", names: ["windsurf"], pattern: /Windsurf\.app\/Contents\/MacOS\/[^/\s]+(\s|$)/ },
   { id: "goose", label: "Goose", names: ["goose"] },
-  { id: "opencode", label: "OpenCode", names: ["opencode"], pattern: /\bopencode-ai\b/ },
-  { id: "copilot", label: "GitHub Copilot CLI", pattern: /@github\/copilot\b/ },
+  { id: "opencode", label: "OpenCode", hook: "sudo urd install-hook --system", names: ["opencode"], pattern: /\bopencode-ai\b/ },
+  { id: "copilot", label: "GitHub Copilot CLI", hook: "sudo urd install-hook --system", pattern: /@github\/copilot\b/ },
   { id: "amp", label: "Amp", pattern: /@sourcegraph\/amp\b/ },
   { id: "qwen", label: "Qwen Code", names: ["qwen"], pattern: /@qwen-code\/qwen-code\b/ },
   { id: "cline", label: "Cline", pattern: /\bcline-core\b|@cline\/cli\b/ },

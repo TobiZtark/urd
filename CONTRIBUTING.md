@@ -23,7 +23,7 @@ You need Node.js 22.13 or later. Urd has three runtime dependencies on purpose; 
 ```sh
 npm install
 npm run build
-npm test          # about 285 tests, a few minutes
+npm test          # about 290 tests, a few minutes
 ```
 
 - `src/` is TypeScript, compiled to `dist/`. The daemon is `server.ts`, the checks are `detectors.ts` and `shell.ts`, the policy is `policy.ts`.

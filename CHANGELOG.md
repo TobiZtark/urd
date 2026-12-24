@@ -2,6 +2,15 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.30.0: OpenCode, Codex, GitHub Copilot CLI and Gemini CLI
+
+- **Four more agents, checked like Claude Code**: commands, file reads, edits, patches, web pages and MCP tools, with the same policy, record, undo, phone approvals and hidden secrets. The installer connects them through system settings that only root can change. [How each one behaves](docs/how-it-works.md#opencode-codex-copilot-cli-and-gemini-cli).
+- If Urd isn't running, or its hook crashes, their actions are blocked. (Codex and Gemini CLI let an action through when a hook crashes, so Urd's hook turns a crash into a no.)
+- OpenCode, Codex and Gemini CLI can't show Urd's questions, so those go to your phone. Without a paired phone, the action is stopped.
+- Codex can type into a shell it opened without its hooks seeing it, so opening one asks.
+- An agent that starts one of these with Urd's hooks left out is blocked.
+- Tested with the real programs on Linux, with a stand-in for the AI model. Codex and Gemini CLI no longer need `urd run`.
+
 ## 0.29.0: agents see secrets files without the secrets
 
 **Reading a secrets file no longer asks you, because the agent doesn't get the secrets.** When an agent opens `.env` (or prints it with `cat`, `grep` and the like), Urd turns the real read down and answers with the same file, values hidden: `STRIPE_KEY=(hidden, starts with sk_live_)`. Agents mostly want to know which settings exist. Your programs still read the real file.

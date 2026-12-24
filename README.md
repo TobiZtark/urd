@@ -9,7 +9,7 @@
 
 <p align="center"><a href="docs/benchmark.md"><img alt="Bypass regression tests" src="https://img.shields.io/badge/bypass%20regression%20tests-213%20of%20213%20passing-1e5cf7"></a> <a href="LICENSE"><img alt="Apache 2.0" src="https://img.shields.io/badge/licence-Apache%202.0-0a1a3c"></a></p>
 
-Urd sits between your AI agents (Claude Code, Cursor, Antigravity, MCP servers and others) and your computer. It checks every action before it runs, asks you before anything risky, blocks what should never happen, keeps a signed record of everything, and can put your files back.
+Urd sits between your AI agents (Claude Code, Cursor, OpenCode, Codex, GitHub Copilot CLI, Gemini CLI, Antigravity, MCP servers and others) and your computer. It checks every action before it runs, asks you before anything risky, blocks what should never happen, keeps a signed record of everything, and can put your files back.
 
 It runs on your machine, approvals can come from your phone, and if Urd can't check something, the answer is no.
 
@@ -31,7 +31,7 @@ It runs on your machine, approvals can come from your phone, and if Urd can't ch
 - **Thinks like an attacker.** Once Claude Code has seen a real secret, Urd looks for it in every web address and search, even disguised, and blocks it. Commands and tools that send data out ask first. Commands hidden in quotes, escapes, variables, base64, `bash -c`, scripts or package.json scripts are read the way the shell would run them.
 - **A record you can trust.** Every action is in a hash-chained, signed record. Search it, export it, and `urd verify` shows whether anything was changed or removed. Urd checks it daily and keeps checked copies, so a damaged record can be brought back.
 - **Hard to switch off.** Urd runs as its own system user, with root-owned hooks and policy, so an agent running as you can't turn it off.
-- **Agents without hooks** (Codex, Aider, Gemini CLI…) run through `urd run`, with the operating system's sandbox around them.
+- **Agents without hooks** (Aider, Goose…) run through `urd run`, with the operating system's sandbox around them.
 
 **Regression tests you can read.** Every change is checked against a [published list of ways around Urd that were found and closed](docs/benchmark.md), from `r''m -rf` to switching Urd off, along with ordinary commands that must not be stopped. It shows closed holes stay closed, not that there are no others: see the [known limits](docs/how-it-works.md#known-limits). Found one that gets through? [Tell us privately](docs/benchmark.md#found-a-way-around-it).
 
@@ -84,7 +84,7 @@ sudo urd sandbox on     Run Claude Code's commands in the system's sandbox
 
 ## Status
 
-Version 0.29, in beta. Used daily with Claude Code, Cursor and Antigravity on macOS, and tested on Linux. Found a way around Urd? Please report it privately; see [SECURITY.md](SECURITY.md).
+Version 0.30, in beta. Used daily with Claude Code, Cursor and Antigravity on macOS, and tested on Linux. OpenCode, Codex, GitHub Copilot CLI and Gemini CLI are new in this version. Found a way around Urd? Please report it privately; see [SECURITY.md](SECURITY.md).
 
 ## License
 

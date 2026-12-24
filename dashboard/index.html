@@ -353,7 +353,7 @@ const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
 const btn = (label, cls, onclick) => { const b = el("button", "btn " + (cls || ""), label); b.type = "button"; b.onclick = onclick; return b; };
 const NOTES = new Set(["Snapshot", "SessionStart", "Undo", "Approval", "Freeze", "Resume", "Pairing", "Mode", "Alert", "Bait", "Digest", "Daemon"]);
-const AGENTS = { "claude-code": "Claude Code", cursor: "Cursor" };
+const AGENTS = { "claude-code": "Claude Code", cursor: "Cursor", antigravity: "Antigravity", opencode: "OpenCode", codex: "Codex", copilot: "GitHub Copilot CLI", gemini: "Gemini CLI" };
 const agentName = (a) => AGENTS[a] || (a.startsWith("mcp:") ? `MCP server "${a.slice(4)}"` : a === "user" ? "You" : a === "local" ? "A program on this computer" : a === "urd" ? "Urd" : a);
 
 // The record can hold millions of entries, so the page never loads it whole. The daemon sums,

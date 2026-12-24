@@ -73,10 +73,10 @@ test("an agent running without Urd is reported once, with how to connect it", as
   const st = await status();
   assert.equal(st.unconnected.length, 1);
   assert.equal(st.unconnected[0]!.agent, "codex");
-  assert.equal(st.unconnected[0]!.hint, "urd run codex");
+  assert.equal(st.unconnected[0]!.hint, "sudo urd install-hook --system");
   const alerts = (await log()).filter((e) => e.tool === "Alert");
   assert.equal(alerts.length, 1);
-  assert.match(alerts[0]!.summary, /Codex is running, and Urd isn't checking what it does\. .*urd run codex/);
+  assert.match(alerts[0]!.summary, /Codex is running, and Urd isn't checking what it does\. .*urd install-hook --system/);
   assert.equal(JSON.parse(alerts[0]!.input).kind, "unconnected");
 });
 

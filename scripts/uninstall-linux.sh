@@ -18,6 +18,7 @@ echo "2/5 Disconnecting Claude Code, Cursor and Antigravity"
 rm -f /etc/claude-code/managed-settings.d/50-urd.json /etc/claude-code/managed-settings.d/60-urd-sandbox.json
 if [[ -x "$LIB/bin/urd" ]]; then
   "$LIB/bin/urd" uninstall-hook --cursor --managed >/dev/null 2>&1 || true
+  "$LIB/bin/urd" uninstall-hook --system || true
   if [[ -n "${SUDO_USER:-}" ]]; then
     TARGET_HOME=$(getent passwd "$SUDO_USER" | cut -d: -f6)
     sudo -u "$SUDO_USER" URD_USER_HOME="$TARGET_HOME" "$LIB/bin/urd" uninstall-hook >/dev/null 2>&1 || true

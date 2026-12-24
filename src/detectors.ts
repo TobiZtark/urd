@@ -216,6 +216,25 @@ function flyReadOnly(args: string[]): boolean {
   return /^(status|logs|version|help|doctor|platform|docs)$/.test(a) || (a === "apps" && b === "list") || (a === "secrets" && b === "list") || (a === "machine" && /^(list|status)$/.test(b)) || (a === "auth" && b === "whoami");
 }
 
+const CONSOLES = new Set(["bash", "sh", "zsh", "dash", "ksh", "fish", "python", "python3", "node", "ruby", "irb", "perl", "php", "lua", "bun", "deno", "psql", "mysql", "sqlite3", "redis-cli", "mongosh", "ssh", "nc", "ncat", "screen", "tmux", "script", "expect", "ftp", "sftp", "telnet", "gdb", "vim", "vi", "nano", "emacs"]);
+/** Starts something that then waits for typing: a shell, an interpreter or a console with no work of its own. */
+export function opensShell(command: string): boolean {
+  return analyzeShell(command).commands.some((c) => {
+    const prog = path.basename(c.argv[0] ?? "").replace(/^(python|ruby|perl|php|lua)[\d.]+$/, "$1");
+    // A bare shell is marked as fed by a pipe even when there's none (it's asked about either way).
+    if (!CONSOLES.has(prog) || (c.pipedInput && command.includes("|")) || c.stdinText !== undefined) return false;
+    const rest = c.argv.slice(1);
+    if (rest.some((a) => /^-([a-z]*i|-interactive)$/.test(a)) && !/^(perl|ruby)$/.test(prog)) return true;
+    const plain = rest.filter((a) => !a.startsWith("-"));
+    if (/^(ssh|sftp|telnet|psql|mysql|sqlite3|redis-cli|mongosh)$/.test(prog)) return !rest.some((a) => /^(-c|-e|-f|--command|--eval|--file|--execute)/.test(a)) && plain.length <= 1;
+    if (/^(vim|vi|nano|emacs|screen|tmux|script|expect|gdb|ftp|nc|ncat)$/.test(prog)) return true;
+    return plain.length === 0 && !rest.some((a) => /^(-[a-z]*[cepmr]|--(version|help|eval|print|command|test|check)|-v|-V|-h)/.test(a));
+  });
+}
+
+/** Ways to start an agent with Urd's hooks left out. */
+const SKIPS_HOOKS = /\b(OPENCODE_PURE|OPENCODE_TEST_MANAGED_CONFIG_DIR|GEMINI_CLI_SYSTEM_SETTINGS_PATH|GEMINI_CLI_SYSTEM_DEFAULTS_PATH)=|\bopencode\b[^;&|]*\s--pure\b|\bcodex\b[^;&|]*features\.hooks\s*=|\bcodex\b[^;&|]*--disable[= ]hooks\b/;
+
 export function detectShell(command: string, ctx: DetectorContext): Finding[] {
   const analysis = analyzeShell(command);
   const findings: Finding[] = [];
@@ -228,6 +247,7 @@ export function detectShell(command: string, ctx: DetectorContext): Finding[] {
     else add("cloud-access-change", `Calls ${api[0]} directly, which can change running apps and who can reach them`);
   }
 
+  if (SKIPS_HOOKS.test(command)) add("tamper-urd", "Starts an agent without Urd's checks");
   if (analysis.tooDeep) add("unanalyzable", "Commands are nested too deeply to check");
   if (analysis.malformed) add("unanalyzable", "The command has unclosed quotes or brackets");
 

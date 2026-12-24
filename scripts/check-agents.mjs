@@ -21,6 +21,12 @@ const DOCS = [
     // What src/antigravity.ts installs and answers.
     needs: ["PreToolUse", "PostToolUse", "SessionStart", "decision", "deny", "run_command", "call_mcp_tool", "hooks.json", "~/.gemini/config/hooks.json"],
   },
+  {
+    agent: "Gemini CLI",
+    url: "https://geminicli.com/docs/hooks/reference.md",
+    // What src/moreAgents.ts installs and answers.
+    needs: ["BeforeTool", "AfterTool", "SessionStart", "BeforeAgent", "tool_input", "decision", "deny", "reason"],
+  },
 ];
 
 const problems = [];
@@ -39,7 +45,7 @@ for (const d of DOCS) {
   else console.log(`ok    ${d.agent}: hook documentation still describes everything Urd uses`);
 }
 
-for (const pkg of ["@anthropic-ai/claude-code"]) {
+for (const pkg of ["@anthropic-ai/claude-code", "opencode-ai", "@openai/codex", "@github/copilot", "@google/gemini-cli"]) {
   try {
     console.log(`info  newest ${pkg}: ${execFileSync("npm", ["view", pkg, "version"], { encoding: "utf8" }).trim()}`);
   } catch {

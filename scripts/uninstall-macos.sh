@@ -23,6 +23,8 @@ CURSOR_HOOKS="/Library/Application Support/Cursor/hooks.json"
 if [[ -f "$CURSOR_HOOKS" && -x $PREFIX/lib/urd/node ]]; then
   $PREFIX/lib/urd/node --no-warnings $PREFIX/lib/urd/dist/src/cli.js uninstall-hook --cursor --managed || true
 fi
+# OpenCode, Codex, GitHub Copilot CLI and Gemini CLI: only Urd's part of their system settings.
+[[ -x $PREFIX/lib/urd/bin/urd ]] && { $PREFIX/lib/urd/bin/urd uninstall-hook --system || true; }
 if [[ -n "${SUDO_USER:-}" && -x $PREFIX/lib/urd/bin/urd ]]; then
   TARGET_HOME=$(dscl . -read "/Users/$SUDO_USER" NFSHomeDirectory | awk '{print $2}')
   sudo -u "$SUDO_USER" URD_USER_HOME="$TARGET_HOME" $PREFIX/lib/urd/bin/urd uninstall-hook >/dev/null 2>&1 || true

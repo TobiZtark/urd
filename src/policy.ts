@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { DEFAULT_POLICY_YAML } from "./defaultPolicy.js";
-import { dataInUrl, detectFileTool, detectMcpTool, detectShell, type DetectorContext, type Finding } from "./detectors.js";
+import { opensShell, dataInUrl, detectFileTool, detectMcpTool, detectShell, type DetectorContext, type Finding } from "./detectors.js";
 import { matchesAny, policyPath, resolveFrom, urdHome, userHome } from "./paths.js";
 import { TIER_DECISION, TIER_ORDER, tierRank, type RuleMatch, type Tier, type ToolCall, type Verdict } from "./types.js";
 import { DEFAULT_SNAPSHOT_SETTINGS, type SnapshotSettings } from "./snapshot.js";
@@ -186,7 +186,7 @@ export function parsePolicy(text: string, source = "policy"): Policy {
   // Urd's own files are always protected, whatever the file says.
   // Always protected, whatever an older policy file lists: Urd itself and the hook files that connect agents to it.
   if (snap.keepSecrets !== true) snapshots.settings.leaveOut = { secrets: policy.secretPaths, notSecrets: policy.notSecretPaths };
-  policy.protectedPaths.push(path.join(urdHome(), "**"), "/Library/Urd/**", policyPath(), "~/.gemini/config/hooks.json", "~/.cursor/hooks.json", "~/.claude/settings.json");
+  policy.protectedPaths.push(path.join(urdHome(), "**"), "/Library/Urd/**", policyPath(), "~/.gemini/config/hooks.json", "~/.cursor/hooks.json", "~/.claude/settings.json", "/etc/opencode/**", "/etc/codex/**", "/etc/github-copilot/**", "/etc/gemini-cli/**", "/Library/Application Support/opencode/**", "/Library/Application Support/GeminiCli/**");
   return policy;
 }
 
@@ -272,6 +272,9 @@ export function evaluate(call: ToolCall, policy: Policy, cwdOverride?: string): 
   } else if (tool.startsWith("mcp__")) {
     findings = detectMcpTool(tool, input, ctx);
   }
+  // Codex can type into a program it started, unseen by hooks: a shell opened with nothing to do is for that.
+  if (tool === "Bash" && input._typed === true && typeof input.command === "string" && opensShell(input.command)) findings.push({ detector: "unanalyzable", detail: "Opens a shell or a console, and what's typed into it afterwards can't be checked" });
+  if (tool === "Bash" && typeof input._unread === "string") findings.push({ detector: "unanalyzable", detail: `Applies ${input._unread} Urd can't read` });
   // Only when Urd set the sandbox up: otherwise there's no sandbox to leave.
   if (policy.sandboxOn && input.dangerouslyDisableSandbox === true) findings.push({ detector: "outside-sandbox", detail: "Runs outside the sandbox, with everything your account can reach" });
   if (/^(WebFetch|web_fetch|browse|read_url_content)$/i.test(tool) && typeof input.url === "string") {

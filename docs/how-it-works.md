@@ -85,7 +85,7 @@ PORT=3000
 - **A real value asks you.** The agent is told to run `urd reveal .env STRIPE_KEY`. That question names the value it wants.
 - **What's covered:** the agent's own file reading, and commands that only print the file (`cat`, `head`, `grep`, `cut` and the like). Loading it into a program, copying, changing, encoding or sending it still asks. So does a wildcard such as `cat .e*`.
 - **When in doubt, it's hidden.** Lines Urd can't read, comments with a value in them, private keys and anything over 256 KB show as hidden. Of a well-known kind of key, only the start is shown, so the agent can tell a test key from a live one.
-- **Works in** Claude Code, Antigravity, agents started with `urd run`, and Cursor's commands. Cursor's own file reads still ask, because Cursor passes Urd's answer to you there, not to the agent.
+- **Works in** every agent Urd connects to, and Cursor's commands. Cursor's own file reads still ask, because Cursor passes Urd's answer to you there, not to the agent.
 - **What it doesn't cover:** a program that prints your secrets by itself, such as a script that logs its settings.
 
 To be asked about every read instead, put `secretReads: ask` in your policy.
@@ -102,7 +102,7 @@ When an agent does see a real secret, Urd watches what leaves your computer for 
 | Runs `curl`, `git push`, `scp` and other commands that send, or an MCP tool that sends | Asks you, and says if the secret is in it. For an MCP tool with the secret in it: blocks it |
 
 - **How it recognises the secret.** Claude Code tells Urd what each command and file read showed the agent. Urd takes the passwords and keys out of that and keeps fingerprints of them, in memory only, never the values. Everything on its way out is compared with those: as it is, in pieces of ten characters or more, and in base64, hex, web encoding or backwards.
-- **When Urd can't tell, it asks**, as it always did: if the output hasn't arrived, was cut short, or is still running in the background, and after a decoy is touched. Cursor and Antigravity don't send Urd that output, so there it asks about each page.
+- **When Urd can't tell, it asks**, as it always did: if the output hasn't arrived, was cut short, or is still running in the background, and after a decoy is touched. Cursor and Antigravity don't send Urd that output, so there it asks about each page. The other connected agents do.
 - **Links from search results and pages** the agent opened don't count as new addresses.
 - **Afterwards you get one line** in the record and the daily digest: what was read, which websites were opened, and whether Urd found anything.
 - **What it can miss:** a disguise it doesn't know (encryption, for example), and a secret sent a few characters at a time. Weak passwords that are ordinary words aren't compared, because they'd match ordinary text.
@@ -113,6 +113,23 @@ To be asked about every page and search instead, put this in your policy:
 afterSecret:
   web: ask
 ```
+
+## OpenCode, Codex, Copilot CLI and Gemini CLI
+
+These four are connected through system-wide settings that belong to root, so an agent running as you can't take Urd out. Their commands, file reads, edits, patches, web pages and MCP tools are checked by the same policy and written to the same record.
+
+| | Where Urd's questions appear | If Urd isn't running, or its hook crashes |
+| --- | --- | --- |
+| GitHub Copilot CLI | In Copilot, or on your phone when you're away | Blocked |
+| OpenCode, Codex, Gemini CLI | On your phone. They can't show a hook's question, so without a paired phone the action is stopped and the agent is told to ask you | Blocked |
+
+- **Pair a phone** if you use OpenCode, Codex or Gemini CLI. Everyday work isn't asked about, but anything that is has nowhere else to go.
+- **Codex can type into a program it has started, and its hooks don't show that.** So Urd asks before Codex opens a bare shell, a Python or Node prompt, or a remote login. Commands it runs directly are all checked.
+- **Agents they start** are checked too, in OpenCode. Starting one of the four in a way that leaves Urd's hooks out (`opencode --pure`, for example) is blocked.
+- **OpenCode's first start after installing takes longer**, because it downloads its own plugin helpers.
+- **Tested with** OpenCode 1.19.6, Codex 0.180.0, Copilot CLI 1.0.129 and Gemini CLI 0.74.1 on Linux: the real programs, with a stand-in for the AI model. Not yet used for daily work on a Mac, and not tested in the Codex or Copilot apps and editor extensions. OpenCode's next plugin system will need a new version of Urd's plugin.
+
+`sudo urd install-hook --system` connects them again, and `sudo urd uninstall-hook --system` takes Urd out.
 
 ## Shadow mode: a quiet start
 
@@ -253,6 +270,10 @@ Every file and setting, so you can check before running it with sudo (the script
 | Claude Code hook | `/Library/Application Support/ClaudeCode/managed-settings.d/` | `/etc/claude-code/managed-settings.d/` |
 | Cursor hook | `/Library/Application Support/Cursor/hooks.json` | `/etc/cursor/hooks.json` |
 | Antigravity hook | `~/.gemini/config/hooks.json` | `~/.gemini/config/hooks.json` |
+| OpenCode plugin | `/Library/Application Support/opencode/` | `/etc/opencode/` |
+| Codex hook | `/etc/codex/requirements.toml` | `/etc/codex/requirements.toml` |
+| GitHub Copilot CLI hook | `/etc/github-copilot/policy.d/50-urd.json` | `/etc/github-copilot/policy.d/50-urd.json` |
+| Gemini CLI hook | `/Library/Application Support/GeminiCli/settings.json` | `/etc/gemini-cli/settings.json` |
 | Notifications | "Urd Notifications" app in `/usr/local/lib/urd`, started by `~/Library/LaunchAgents/dev.urd.notify.plist` | |
 
 Where Homebrew owns `/usr/local` (Intel Macs), the `/usr/local/…` folders in this table are under `/Library/Urd/` instead, except the `urd` link.
