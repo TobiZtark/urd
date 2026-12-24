@@ -70,7 +70,7 @@ const daemon = await startDaemon({
   host: "127.0.0.1",
   port: 0,
   ledgerFile,
-  policyFile: path.join(tmp, "none.yaml"),
+  policyFile: (await import("./ask-policy.js")).askPolicy(path.join(tmp, "ask.yaml")),
   log: () => {},
   callerOf: async (req) => {
     const h = req.headers["x-test-caller"];

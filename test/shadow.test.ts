@@ -22,7 +22,7 @@ const { DEFAULT_POLICY_YAML } = await import("../src/defaultPolicy.js");
 const { detectShell } = await import("../src/detectors.js");
 
 fs.writeFileSync(path.join(urdDir, "state.json"), JSON.stringify({ mode: "here", frozen: false }));
-const daemon = await startDaemon({ host: "127.0.0.1", port: 0, ledgerFile: path.join(urdDir, "ledger.db"), policyFile: path.join(tmp, "no-policy.yaml"), log: () => {} });
+const daemon = await startDaemon({ host: "127.0.0.1", port: 0, ledgerFile: path.join(urdDir, "ledger.db"), policyFile: (await import("./ask-policy.js")).askPolicy(path.join(tmp, "ask.yaml")), log: () => {} });
 const ep = { port: daemon.port };
 after(() => daemon.close());
 

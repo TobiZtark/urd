@@ -648,7 +648,7 @@ export function detectFileTool(toolName: string, input: Record<string, unknown>,
 type Vars = Map<string, { values: string[]; unknown: boolean }>;
 
 /** urd subcommands that only look things up; their arguments are text, not files. */
-const URD_LOOKUPS = new Set(["check", "log", "verify", "status", "snapshots", "doctor", "help", "version", "--help", "-h", "--version"]);
+const URD_LOOKUPS = new Set(["reveal", "check", "log", "verify", "status", "snapshots", "doctor", "help", "version", "--help", "-h", "--version"]);
 
 /** Files a shell command writes: redirections, tee, cp/mv destinations, touch, sed -i, dd of=. */
 function writeTargets(prog: string, args: string[], redirects: string[]): string[] {
@@ -853,6 +853,11 @@ function detectCommand(cmd: SimpleCommand, ctx: DetectorContext, add: (d: string
     case "urd":
     case "urd.js": {
       const sub = args.find((a) => !a.startsWith("-"));
+      if (sub === "reveal") {
+        const [f, ...names] = args.filter((a) => !a.startsWith("-") && a !== "reveal");
+        const abs = f ? path.resolve(cmdCwd(ctx), f.replace(/^~(?=\/|$)/, ctx.home)) : "a secrets file";
+        add("secret-access", `Shows the agent the real value${names.length > 1 ? "s" : ""} of ${names.length ? names.join(", ").slice(0, 200) : "everything"} in a secrets file: ${abs}`, abs);
+      }
       if (sub === "undo") add("urd-undo", "Runs urd undo, which rewrites files");
       if (sub && ["uninstall-hook", "install-hook", "install-shims", "install", "init", "pair", "unpair", "resume", "here", "auto", "advisor", "unlock", "enroll", "unenroll", "restore-record", "rotate-keys"].includes(sub)) add("tamper-urd", `Runs urd ${sub}, which changes Urd itself`);
       // An agent trusting its own session would switch off the questions about it.

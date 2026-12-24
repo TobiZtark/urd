@@ -91,7 +91,7 @@ test("odd addresses and searches, and ordinary ones", () => {
   assert.ok(forms("a".repeat(300_000)).length >= 1, "long text is handled");
 });
 
-const d = await startDaemon({ host: "127.0.0.1", port: 0, ledgerFile: path.join(tmp, "l.db"), policyFile: path.join(tmp, "none.yaml"), dataDir: process.env.URD_HOME, log: () => {}, agentScan: false });
+const d = await startDaemon({ host: "127.0.0.1", port: 0, ledgerFile: path.join(tmp, "l.db"), policyFile: (await import("./ask-policy.js")).askPolicy(path.join(tmp, "ask.yaml")), dataDir: process.env.URD_HOME, log: () => {}, agentScan: false });
 after(() => d.close());
 let n = 0;
 const send = async (body: Record<string, unknown>, headers: Record<string, string> = {}) =>

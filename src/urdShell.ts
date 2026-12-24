@@ -12,7 +12,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { request, type Endpoint } from "./client.js";
 import { projectFacts } from "./publishCheck.js";
-import { finishCall, type Extra } from "./finish.js";
+import { finishCall, hiddenText, type Extra } from "./finish.js";
 import { agentOf, findUnconnected, listProcesses } from "./agents.js";
 import { loadPolicy } from "./policy.js";
 import { userHome, userNodeOptions } from "./paths.js";
@@ -103,7 +103,7 @@ export async function checkCommand(ep: Endpoint, command: string, cwd: string, e
   }
   const j = (r.json ?? {}) as { decision?: string; reason?: string; error?: string; urd?: Extra };
   if (r.status !== 200) return { allowed: false, reason: `Urd could not check this command (${j.error ?? `it answered ${r.status}`})` };
-  if (j.decision !== "allow") return { allowed: false, reason: j.reason || "Blocked by Urd" };
+  if (j.decision !== "allow") return { allowed: false, reason: hiddenText(j.urd) ?? (j.reason || "Blocked by Urd") };
   // Save the files, and if you were asked, read its scripts again: they may have changed meanwhile.
   const f = await finishCall(ep, j.urd, body, () => {});
   if (f.stop) return { allowed: false, reason: f.stop };

@@ -196,6 +196,8 @@ function sentence(ruleId: string, reason: string, call: ToolCall): string {
     case "publish-unchecked":
       return "Publish a package without Urd being able to check which files go in it";
     case "secret-access":
+      if (reason.startsWith("Shown to the agent with")) return `See the names in ${file(reason)}, with the values hidden`;
+      if (reason.startsWith("Shows the agent the real value")) return `Show the agent the real value of ${/ of (.+?) in a secrets file/.exec(reason)?.[1] ?? "a secret"}, from ${file(reason)}`;
       return `${call.tool_name === "Write" || /Writes|Changes/.test(reason) ? "Change" : "Read"} a file with passwords or keys (${file(reason)})`;
     case "protected-path-write":
       return `Change a protected file (${file(reason)})`;

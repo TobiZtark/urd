@@ -33,6 +33,7 @@ import { FleetLink, policyKeyFor, readFleet } from "./fleet.js";
 import { diffForCall, diffSummary, type FileDiff } from "./diff.js";
 import { CompanyPolicyStore, verifyApprovalAnswer } from "./companyPolicy.js";
 import { LeftoverWatch } from "./daemon/leftovers.js";
+import { canHide, hiddenAnswer } from "./hiddenValues.js";
 import { onlyBrowses, readsSecret, sendsOut, siteOf, SessionTaint, summaryOf, type Taint } from "./sessionRisk.js";
 import { peerOf, whoIsCalling, type Caller } from "./daemon/caller.js";
 import { DecisionLog, type DecidedBy } from "./daemon/decisionLog.js";
@@ -1037,6 +1038,18 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         raise({ kind: "not-a-hook", agent, project: projectOf(call.cwd), text: `A program that isn't one of Urd's hooks is sending calls to Urd as ${agentLabel(agent)} (pid ${c.pid}: ${(c.program ?? "unknown").slice(0, 80)}). Its entries are marked in the record. If you don't recognise it, something may be trying to fill the record with made-up activity.` });
       }
     }
+    // Only the names in a secrets file, with every value hidden: nothing to ask you. Not where the answer
+    // can't reach the agent (Cursor's file reads), where a company's approvers decide, or where you already said yes.
+    const hiding =
+      policy.askSecretReads || (agent === "cursor" && call.tool_name !== "Bash") || (!!fleet && !fleet.state.revoked && !!company?.needsApprover(verdict)) || approvals.grantFor(verdict, agent, scopeOf(call))
+        ? null
+        : canHide(call, verdict);
+    if (hiding) {
+      verdict.decision = "pass";
+      verdict.tier = "medium";
+      verdict.summary = `Shown to the agent with the values hidden: ${hiding.files.join(", ")}`;
+      for (const m of verdict.matches) if (m.ruleId === "secret-access") Object.assign(m, { tier: "medium", reason: verdict.summary });
+    }
     // Something with the secret in it isn't written down as it was: the record would then hold the secret.
     const hide = inIt !== null && call.tool_name !== "Bash";
     const entry = ledger.append(agent, hide ? { ...call, tool_input: { hidden: `Not kept: it had ${inIt} in it`, website: siteOf(call) } } : call, verdict);
@@ -1056,7 +1069,14 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       const out = response.hookSpecificOutput as { permissionDecisionReason?: string } | undefined;
       if (out?.permissionDecisionReason) out.permissionDecisionReason = `This is the ${ordinal(burst)} request in 10 minutes. ${out.permissionDecisionReason}`;
     }
-    let allowedToRun = verdict.decision !== "deny";
+    let allowedToRun = verdict.decision !== "deny" && !hiding;
+    if (hiding) {
+      // The hook reads the file, as you. If it can't, this is what's left: a no, and nothing shown.
+      response = {
+        ...(snapshotsInDaemon ? {} : { urd: { seq: entry.seq, hide: hiding } }),
+        hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: snapshotsInDaemon ? hiddenAnswer(hiding) : "Urd shows secrets files with their values hidden, but couldn't show this one. For a real value, run: urd reveal FILE NAME (the user is asked first)" },
+      };
+    }
     const where = { cwd: call.cwd ?? null, session: call.session_id ?? null };
     if (bait) raise({ kind: "bait", agent, project: projectOf(call.cwd), text: `${agentLabel(agent)} in ${projectOf(call.cwd)} tried to use decoy credentials, and Urd blocked it. No real task needs them, so the agent may be following instructions hidden in a file or web page.` }, where);
     else for (const a of watcher.observe(call, verdict, agent, projectOf(call.cwd))) raise(a, where);
@@ -1834,7 +1854,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         const d = r.continue === false ? "deny" : out?.permissionDecision;
         const reason = out?.permissionDecisionReason ?? (r.stopReason as string | undefined) ?? "";
         const urd = r.urd;
-        if (d === "deny") return send(res, 200, { decision: "deny", reason });
+        if (d === "deny") return send(res, 200, { decision: "deny", reason, ...((urd as { hide?: unknown } | undefined)?.hide ? { urd } : {}) });
         if (d === "ask") return send(res, 200, { decision: "deny", reason: `${reason}. This needs your approval, and a shell can't ask for it, so it was blocked. Pair a phone with Urd to approve these.` });
         return send(res, 200, { decision: "allow", reason, urd });
       }

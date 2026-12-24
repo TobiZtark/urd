@@ -35,7 +35,7 @@ paths:
   protected:            # never changed by an agent (critical)
     - "~/.claude/settings.json"
     - "**/infra/prod/**"
-  secrets:              # reading or changing them asks you (high)
+  secrets:              # agents see them with the values hidden; real values and changes ask you (high)
     - "**/.env"
     - "**/.env.*"
     - "~/.aws/**"
@@ -130,6 +130,15 @@ rules:
 ```
 
 `tool` is a regular expression matched against the tool name: `Bash`, `Read`, `Write`, `Edit`, `MultiEdit`, or `mcp__<server>__<tool>` for MCP tools. `command` is a regular expression matched against the whole shell command. In YAML, write a backslash as `\\`.
+
+## Reading secrets files
+
+```yaml
+secretReads: hide    # show agents the names with the values hidden, without asking you
+                     # ask: ask about every read
+```
+
+[What's shown and what isn't](how-it-works.md#secrets-files-without-the-secrets).
 
 ## After a secret is read
 

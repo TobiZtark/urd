@@ -70,9 +70,29 @@ urd stop --family --agent claude-code --session ID  # that session and every age
 - The record notes each "started by", and the dashboard shows it under each session.
 - Only agents Urd checks are in the tree. An editor app running several chats in one process can't say which chat started a child, so Urd doesn't guess: that child starts its own tree.
 
+## Secrets files, without the secrets
+
+An agent usually opens `.env` to learn which settings there are. So Urd doesn't ask you whether it may read the real file. It turns that read down, and gives the agent the same file with its values hidden:
+
+```
+STRIPE_KEY=(hidden, starts with sk_live_)
+DB_PASSWORD=(hidden)
+NODE_ENV=production
+PORT=3000
+```
+
+- **Your programs aren't affected.** They read the real file when they run.
+- **A real value asks you.** The agent is told to run `urd reveal .env STRIPE_KEY`. That question names the value it wants.
+- **What's covered:** the agent's own file reading, and commands that only print the file (`cat`, `head`, `grep`, `cut` and the like). Loading it into a program, copying, changing, encoding or sending it still asks. So does a wildcard such as `cat .e*`.
+- **When in doubt, it's hidden.** Lines Urd can't read, comments with a value in them, private keys and anything over 256 KB show as hidden. Of a well-known kind of key, only the start is shown, so the agent can tell a test key from a live one.
+- **Works in** Claude Code, Antigravity, agents started with `urd run`, and Cursor's commands. Cursor's own file reads still ask, because Cursor passes Urd's answer to you there, not to the agent.
+- **What it doesn't cover:** a program that prints your secrets by itself, such as a script that logs its settings.
+
+To be asked about every read instead, put `secretReads: ask` in your policy.
+
 ## After an agent reads a secret
 
-For two hours after a session reads a secrets file, Urd watches what leaves your computer:
+When an agent does see a real secret, Urd watches what leaves your computer for the next two hours:
 
 | What the agent does | What Urd does |
 | --- | --- |

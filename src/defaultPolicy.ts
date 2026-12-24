@@ -90,7 +90,7 @@ detectors:
   package-publish: high            # npm publish, docker push
   publish-unchecked: high          # a publish whose file list Urd couldn't check
   network-upload: high             # sending local files to another machine
-  secret-access: high              # reading or changing secrets files
+  secret-access: high              # reading real values from secrets files, or changing them
   keychain-read: high              # security find-generic-password and other keychain reads
   secret-dump: medium              # env or printenv on their own: every environment variable at once
   after-secret-outbound: high      # sending data out after reading a secret in the same session (can't be set lower)
@@ -134,6 +134,10 @@ detectors:
   cloud-access-change: high        # changing cloud access: IAM roles and policies, access keys, bucket policies, role bindings
   infra-apply: medium              # terraform apply, pulumi up: shows its plan and asks before changing anything
   infra-apply-unattended: high     # terraform apply -auto-approve, pulumi up --yes: changes infrastructure with no plan shown
+
+# When an agent opens a secrets file, it's shown the names with the values hidden, and you aren't asked.
+# A real value (urd reveal) still asks you. Set to ask to be asked about every read instead.
+secretReads: hide                  # hide or ask
 
 # After an agent reads a secret, web pages and searches go ahead unless Urd finds the secret in them,
 # or the address looks odd. Set to ask to be asked about every one, for two hours after each read.

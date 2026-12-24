@@ -25,7 +25,8 @@ import { parseFingerprintKey } from "./webauthn.js";
 import { projectFacts } from "./publishCheck.js";
 import { agentLabel } from "./explain.js";
 import { localCalls } from "./sessions.js";
-import { finishCall, type Extra } from "./finish.js";
+import { finishCall, hiddenText, type Extra } from "./finish.js";
+import { revealValue } from "./hiddenValues.js";
 import { sandboxMissing, sandboxStatus, turnSandboxOff, turnSandboxOn } from "./claudeSandbox.js";
 import { CHECK_TIME_LIMIT_MS } from "./limits.js";
 import { RotatingFile } from "./daemon/rotatingFile.js";
@@ -75,6 +76,7 @@ Usage:
   urd verify                    Check that the record hasn't been altered
   urd dashboard [--no-open]     Open a live view of what your agents did, in your browser
   urd bait add [FOLDER]         Plant decoy credentials; any agent touching them sets off an alarm
+  urd reveal FILE NAME          Print a real value from a secrets file (agents see them hidden, and you're asked first)
   sudo urd sandbox on|off       Run Claude Code's commands in the operating system's sandbox (--strict: nothing leaves it)
   urd digest [--send]           What your agents did in the last 24 hours, in plain words
   urd advisor [--key-file F] [--hour H] [--off]
@@ -652,6 +654,35 @@ async function main(argv: string[]): Promise<number> {
       tidySnapshots(Number(args[0]) || 14, Number(args[1]) || Infinity);
       return 0;
 
+    case "reveal": {
+      // An agent that runs this is asked about by its hook, like reading the file itself.
+      const [file, ...names] = args.filter((a) => !a.startsWith("--"));
+      if (!file) {
+        console.error("Usage: urd reveal FILE NAME [NAME...]   Print a real value from a secrets file. When an agent runs it, you're asked first.");
+        return 1;
+      }
+      let text: string;
+      try {
+        text = fs.readFileSync(path.resolve(file), "utf8");
+      } catch (e) {
+        console.error(`Can't read ${file}: ${(e as Error).message}`);
+        return 1;
+      }
+      if (!names.length) {
+        process.stdout.write(text);
+        return 0;
+      }
+      let missing = 0;
+      for (const n of names) {
+        const v = revealValue(text, n);
+        if (v === null) {
+          missing++;
+          console.error(`${n} isn't in ${file}`);
+        } else console.log(v);
+      }
+      return missing ? 1 : 0;
+    }
+
     case "sandbox": {
       const want = args[0] ?? "status";
       const st = sandboxStatus();
@@ -1060,6 +1091,8 @@ async function hookCommand(args: string[]): Promise<number> {
   const cwd = typeof input.cwd === "string" ? input.cwd : process.cwd();
   const f = await finishCall(ep, extra, { ...(input as object), cwd, command: typeof command === "string" ? command : undefined }, (l) => process.stderr.write(l + "\n"));
   const out = response.hookSpecificOutput as { permissionDecision?: string; permissionDecisionReason?: string } | undefined;
+  const hidden = hiddenText(extra);
+  if (hidden && out?.permissionDecision === "deny") out.permissionDecisionReason = hidden;
   if (f.stop && out?.permissionDecision === "allow") {
     response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: f.stop } };
   } else if (f.noCopy && out?.permissionDecision === "ask") {
@@ -1105,6 +1138,8 @@ async function antigravityHookCommand(args: string[]): Promise<number> {
   const extra = response.urd as Extra | undefined;
   delete response.urd;
   const f = await finishCall(ep, extra, { ...(input as object), cwd, command: tc?.name === "run_command" && typeof tc.args?.CommandLine === "string" ? tc.args.CommandLine : undefined }, (l) => process.stderr.write(l + "\n"));
+  const hidden = hiddenText(extra);
+  if (hidden && response.decision === "deny") response.reason = hidden;
   if (f.stop && response.decision === "auto_approve") response = { decision: "deny", reason: f.stop };
   if (checks) process.stdout.write(JSON.stringify(response.decision ? response : { decision: "deny", reason: "Urd gave no answer" }));
   return 0;
@@ -1144,6 +1179,8 @@ async function cursorHookCommand(args: string[]): Promise<number> {
   const extra = response.urd as Extra | undefined;
   delete response.urd;
   const f = await finishCall(ep, extra, { ...(input as object), cwd, command: event === "beforeShellExecution" && typeof input.command === "string" ? input.command : undefined }, (l) => process.stderr.write(l + "\n"));
+  const hidden = hiddenText(extra);
+  if (hidden && response.permission === "deny") response.agent_message = hidden;
   if (f.stop && response.permission === "allow") response = { permission: "deny", user_message: f.stop, agent_message: f.stop };
   // Cursor treats empty output from a fail-closed hook as a failure, so always answer with JSON.
   process.stdout.write(JSON.stringify(response));

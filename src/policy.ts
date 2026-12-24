@@ -29,6 +29,8 @@ export interface SnapshotPolicy {
 export interface Policy {
   /** After reading a secret, ask about every web page and search, instead of only those the secret could be in. */
   askWebAfterSecret?: boolean;
+  /** Ask before an agent reads a secrets file, instead of showing it with the values hidden. */
+  askSecretReads?: boolean;
   snapshots: SnapshotPolicy;
   protectedPaths: string[];
   secretPaths: string[];
@@ -167,8 +169,11 @@ export function parsePolicy(text: string, source = "policy"): Policy {
   const after = (d.afterSecret ?? {}) as Record<string, unknown>;
   if (after.web !== undefined && after.web !== "check" && after.web !== "ask") throw new PolicyError(`${source}: afterSecret.web must be check or ask`);
 
+  if (d.secretReads !== undefined && d.secretReads !== "hide" && d.secretReads !== "ask") throw new PolicyError(`${source}: secretReads must be hide or ask`);
+
   const policy: Policy = {
     snapshots,
+    askSecretReads: d.secretReads === "ask",
     askWebAfterSecret: after.web === "ask",
     protectedPaths: asStringList(paths.protected, `${source}: paths.protected`),
     secretPaths: [...new Set([...asStringList(paths.secrets, `${source}: paths.secrets`), ...HOSTING_LOGINS])],

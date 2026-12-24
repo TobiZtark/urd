@@ -4,11 +4,14 @@
  * files. Either can turn a yes into a no, never the other way round.
  */
 import { request, type Endpoint } from "./client.js";
+import { hiddenAnswer, type HideRequest } from "./hiddenValues.js";
 import { noCopyReason } from "./daemon/calls.js";
 import { changedReason, changedSince } from "./publishCheck.js";
 import { takeSnapshot, type SnapshotRequest } from "./snapshot.js";
 
 export interface Extra {
+  /** Show these files with their values hidden, instead of running the call. */
+  hide?: HideRequest;
   seq?: number;
   snapshot?: SnapshotRequest;
   /** The question said it could be undone, so without the copy it doesn't run. */
@@ -23,6 +26,9 @@ export interface Checked {
   urd_files?: Record<string, string> | null;
   urd_scripts?: Record<string, string> | null;
 }
+
+/** The answer for the agent when Urd shows it a secrets file with the values hidden, or null. Only ever goes with a no. */
+export const hiddenText = (extra: Extra | undefined): string | null => (extra?.hide ? hiddenAnswer(extra.hide) : null);
 
 /** Returns why it mustn't run after all, or null. `noCopy` says the copy failed, for a question still to be asked. */
 export async function finishCall(ep: Endpoint, extra: Extra | undefined, call: Checked, warn: (line: string) => void): Promise<{ stop: string | null; noCopy: string | null }> {

@@ -2,7 +2,17 @@
 
 What changed in each version of Urd, newest first.
 
-## 0.29.0: fewer questions after a secret is read
+## 0.29.0: agents see secrets files without the secrets
+
+**Reading a secrets file no longer asks you, because the agent doesn't get the secrets.** When an agent opens `.env` (or prints it with `cat`, `grep` and the like), Urd turns the real read down and answers with the same file, values hidden: `STRIPE_KEY=(hidden, starts with sk_live_)`. Agents mostly want to know which settings exist. Your programs still read the real file.
+
+- Settings that say nothing secret stay visible, such as `NODE_ENV=production` and `PORT=3000`. Anything Urd isn't sure about is hidden, comments that hold values included.
+- **A real value still asks you**: the agent is told to run `urd reveal .env STRIPE_KEY`, and you see which one it wants.
+- Loading, copying, changing or sending the file still asks, as before.
+- Works in Claude Code, Antigravity, agents started with `urd run`, and Cursor's commands. Cursor's own file reads still ask, because Cursor gives Urd no way to answer the agent there.
+- To be asked about every read instead, set `secretReads: ask` in your policy.
+
+### After an agent has seen a real secret
 
 After an agent read a secrets file, Urd asked about every web page and search for two hours. One user's agent asked 111 times, and 83 of those came from this one rule. Urd now does the checking itself.
 

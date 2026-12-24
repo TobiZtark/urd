@@ -107,7 +107,7 @@ const daemon = await startDaemon({
   host: "127.0.0.1",
   port: 0,
   ledgerFile: path.join(urdDir, "ledger.db"),
-  policyFile: path.join(tmp, "no-policy.yaml"),
+  policyFile: (await import("./ask-policy.js")).askPolicy(path.join(tmp, "ask.yaml")),
   approvalTimeoutMs: 1500,
   log: (l) => logs.push(l),
 });

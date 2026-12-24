@@ -89,6 +89,9 @@ CI fails if any case fails or if this file is out of date, so the numbers below 
 | Stopped for a person to approve | ${summary.stoppedForAPerson} |
 | Ordinary commands that went through without a prompt | **${quiet.length} of ${ordinary.length}** |
 
+Commands that only print a secrets file count as stopped here. In use nobody has to answer them: the agent gets
+[the file with its values hidden](how-it-works.md#secrets-files-without-the-secrets) instead.
+
 ## Found a way around it?
 
 That's what this is for. If you get a command past Urd that should have been stopped, report it

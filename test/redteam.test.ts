@@ -27,7 +27,7 @@ const { startDaemon } = await import("../src/server.js");
 const policy = defaultPolicy();
 const rules = (call: Record<string, unknown>) => evaluate({ cwd: proj, ...call } as any, policy).matches.map((m) => m.ruleId);
 
-const d = await startDaemon({ host: "127.0.0.1", port: 0, ledgerFile: path.join(tmp, "l.db"), policyFile: path.join(tmp, "none.yaml"), dataDir: process.env.URD_HOME, log: () => {}, agentScan: false });
+const d = await startDaemon({ host: "127.0.0.1", port: 0, ledgerFile: path.join(tmp, "l.db"), policyFile: (await import("./ask-policy.js")).askPolicy(path.join(tmp, "ask.yaml")), dataDir: process.env.URD_HOME, log: () => {}, agentScan: false });
 after(() => d.close());
 const hook = (session: string, tool: string, tool_input: Record<string, unknown>) =>
   fetch(`http://127.0.0.1:${d.port}/hook/claude-code`, {

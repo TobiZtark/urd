@@ -84,7 +84,7 @@ From then on:
 
 ## 4. Protect your secrets files
 
-Urd asks before any agent reads or changes a `.env` file. To make sure nothing at all can change or delete them, lock them:
+Agents see a `.env` file with its values hidden, and Urd asks you before one gets a real value or changes the file. To make sure nothing at all can change or delete them, lock them:
 
 ```sh
 sudo urd lock ~/code/my-project
