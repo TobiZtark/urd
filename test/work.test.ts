@@ -193,7 +193,7 @@ test("a delete goes ahead only when its copy could bring everything back", async
   assert.equal((await hook("rm -rf link", { session: "s7" })).decision, "allow", "the link itself is copied");
   await saved("rm -rf conf", /\.env, and secrets files aren't copied/);
   await saved("rm -rf link/precious", /outside the project/);
-  await saved("rm -rf link/", /outside the project|link to another folder/);
+  await saved("rm -rf link/", /outside the project|a link to another folder/);
   await saved("git clean -fdx", /\.env: secrets files aren't copied/);
   fs.rmSync(path.join(proj, "conf"), { recursive: true });
   assert.equal((await hook("git clean -fdx", { session: "s7" })).decision, "allow", "with no secrets file to lose");

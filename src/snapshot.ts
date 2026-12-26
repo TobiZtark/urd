@@ -432,10 +432,10 @@ function missing(must: NonNullable<SnapshotRequest["mustHave"]>, root: string, c
     const place = pattern ? parent : path.join(parent, path.basename(plain));
     // Named as something in the temporary folder, and really there. Not a path in the project that leads there.
     if (/^(\/private)?\/tmp\//.test(place) && /^(\/private)?\/tmp\//.test(plain) && !inside(plain, root) && !inside(plain, real)) continue;
-    if (!inside(place, real)) return `${plain} is really in ${parent}, outside the project`;
+    if (!inside(place, real)) return `it's outside the project: ${path.relative(root, plain)} leads to ${parent}`;
     if (t.endsWith("/")) {
       try {
-        if (fs.lstatSync(plain).isSymbolicLink()) return `${plain} is a link to another folder`;
+        if (fs.lstatSync(plain).isSymbolicLink()) return `it's a link to another folder: ${path.relative(root, plain)}`;
       } catch {
         // nothing there
       }
