@@ -882,6 +882,8 @@ function detectCommand(cmd: SimpleCommand, ctx: DetectorContext, add: (d: string
       if (sub && ["uninstall-hook", "install-hook", "install-shims", "install", "init", "pair", "unpair", "resume", "here", "auto", "advisor", "unlock", "enroll", "unenroll", "restore-record", "rotate-keys"].includes(sub)) add("tamper-urd", `Runs urd ${sub}, which changes Urd itself`);
       // An agent trusting its own session would switch off the questions about it.
       if (sub === "trust" && !args.includes("--list") && !args.includes("--end")) add("tamper-urd", "Runs urd trust, which would stop Urd asking about an agent's actions");
+      // Work time and what's saved for you are yours to decide: an agent can only look.
+      if ((sub === "work" && args.length > 1 && !args.includes("--list")) || (sub === "skipped" && args.some((a) => a === "allow" || a === "clear"))) add("tamper-urd", `Runs urd ${sub}, which decides what agents may do without asking you`);
       // Shadow mode quietens questions, and applying it rewrites the policy: not an agent's call.
       if (sub === "shadow" && args.some((a) => a === "on" || a === "apply")) add("tamper-urd", "Runs urd shadow, which would stop Urd asking about everyday actions or change its policy");
       if (sub === "sandbox" && args.some((a) => a === "on" || a === "off")) add("tamper-urd", "Runs urd sandbox, which changes the limits agents run under");

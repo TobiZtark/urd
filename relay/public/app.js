@@ -295,6 +295,31 @@ function render() {
       }),
     ])));
 
+  // Working without asking: where it's on, and where it could be.
+  const work = (st.work || []).filter((x) => x.until > now);
+  const could = (st.workable || []).filter((r) => !work.some((w) => w.agent === r.agent && (r.cwd === w.cwd || r.cwd.startsWith(w.cwd + "/")))).slice(0, 4);
+  $("sec-work").hidden = !(work.length || could.length) || !!state.frozen;
+  $("work").replaceChildren(
+    ...work.map((x) =>
+      row("✓", "ok", `${agentName(x.agent)} in ${x.project}`, `Working without asking until ${clock(x.until)}${x.push ? ", and it may push to main" : ""}. ${x.approved} approved so far, ${x.waiting} saved for you.`, [button("End now", "", () => command({ type: "work-end", id: x.id }, "Ended. A summary is on its way."))])),
+    ...could.map((r) =>
+      row("·", "ok", `${agentName(r.agent)} in ${r.project}`, "Asks you about risky actions.", [button("Let it work…", "", () => openWorkSheet(r, r.cwd))])));
+
+  // What was saved for you while an agent worked. Nothing here runs by itself.
+  const saved = st.skipped || [];
+  $("sec-skipped").hidden = !saved.length;
+  $("skipped").replaceChildren(...saved.map((x) => {
+    const r = row("?", "waits", plain(x.explain), `${agentName(x.agent)} in ${x.project}, ${ago(x.at).toLowerCase()}${x.times > 1 ? `, tried ${x.times} times` : ""}. ${x.why}.${x.canApprove ? "" : " It has to be asked about when it happens."}`, [
+      ...(x.canApprove ? [button("Approve", "", async () => {
+        if (!(await confirmIdentity())) return;
+        await command({ type: "work-allow", id: String(x.seq) }, "Approved. Tell the agent to try it again.");
+      })] : []),
+      button("Remove", "", () => command({ type: "work-dismiss", id: String(x.seq) }, "Removed. It stays in the record.")),
+    ]);
+    if (x.what) r.querySelector(".line > div").append(el("code", "", x.what));
+    return r;
+  }));
+
   // Trusted sessions: what they've approved so far, and a way to end each one.
   const trusts = (st.trusts || []).filter((x) => x.until > now);
   $("sec-trusts").hidden = !trusts.length;
@@ -450,9 +475,15 @@ function approvalCard(a) {
   const bar = el("div");
   timer.append(bar);
   const tl = el("div", "timeleft");
+  const working = a.canWork ? button("Approve, and let it work without asking…", a.askHour ? "" : "text", () => openWorkSheet(a, a.canWork, a)) : null;
   const answerRow = el("div", "answer");
   answerRow.append(button("Deny", "", () => answer(a, "deny")), button("Approve", "go", () => answer(a, "allow")));
   const also = el("div", "also");
+  // Asked again and again: one broader yes is the better offer, so it goes first.
+  if (working) {
+    if (a.askHour) also.append(el("p", "s", `That's ${a.askHour} questions from ${a.project || "this project"} in an hour.`));
+    also.append(working);
+  }
   // Root access is approved one action at a time: with root, an agent could switch Urd off.
   const single = (a.rules || []).some((r) => ["admin-rights", "sudo-password", "tamper-urd", "bait-touched", "money-move", "mcp-first-use"].includes(r));
   if (single) also.append(el("p", "s", "This is approved one action at a time."));
@@ -465,7 +496,8 @@ function approvalCard(a) {
     if (a.noStanding) also.append(el("p", "s", "This kind of action can't be always allowed."));
     else also.append(button("Always allow this here", "text", () => answer(a, "allow", { always: true })));
     if (a.covers) also.append(el("p", "s covers", `${a.noStanding ? "Ten minutes covers only" : "Both cover only"} ${a.covers}`));
-    if (a.canTrust) also.append(button(`Trust this session for a while…`, "text", () => openTrustSheet(a)));
+    // An older Urd on the computer has no work time to offer.
+    if (a.canTrust && !a.canWork) also.append(button(`Trust this session for a while…`, "text", () => openTrustSheet(a)));
   }
   const stopper = button(`Stop ${agentName(a.agent)}…`, "text danger-text stopper", () => openStopSheet({ agent: a.agent, session: a.session, cwd: a.cwd }));
   card.append(...parts, timer, tl, answerRow, also, stopper);
@@ -525,6 +557,47 @@ function openTrustSheet(a) {
   $("sheet").hidden = $("sheet-scrim").hidden = false;
 }
 
+// --- Work sheet: one yes for a stretch of work, from a request or from the home screen ---
+function openWorkSheet(who, folder, request) {
+  $("sheet-title").textContent = `Let ${agentName(who.agent)} work in ${who.project || projectOf(folder)}`;
+  const intro = el("div", "sheet-intro");
+  intro.append(
+    el("p", "", `${request ? "This request is approved, and Urd" : "Urd"} won't ask you about ${agentName(who.agent)} in this folder until then. It covers every session there and the helpers they start.`),
+    el("code", "", folder),
+    el("p", "small muted", "Goes ahead: deleting files inside the project (Urd copies it first), running outside the sandbox and stopping programs. Saved for you instead: passwords and keys, sending data out, publishing, administrator access, wiping databases and force pushes. The agent carries on without those, and you decide later."),
+  );
+  const label = el("label", "small");
+  const push = el("input");
+  push.type = "checkbox";
+  label.append(push, " It may also push to main");
+  intro.append(label);
+  const opts = [intro];
+  const morning = new Date();
+  morning.setHours(8, 0, 0, 0);
+  if (morning.getTime() - Date.now() < 3_600_000) morning.setDate(morning.getDate() + 1);
+  const toMorning = Math.round((morning.getTime() - Date.now()) / 60000);
+  const choices = [[120, "For 2 hours"], [480, "For 8 hours"], ...(toMorning <= 960 ? [[toMorning, "Until 8 in the morning"]] : [])];
+  for (const [m, title] of choices) {
+    const b = el("button", "option");
+    b.type = "button";
+    b.append(el("b", "", title), el("span", "", `Until ${clock(Date.now() + m * 60000)}. End it any time.`));
+    b.onclick = async () => {
+      closeSheet();
+      const trust = `work:${m}${push.checked ? ":push" : ""}`;
+      if (request) return void answer(request, "allow", { trust });
+      try {
+        if (!(await confirmIdentity())) return;
+        await command({ type: "work", agent: who.agent, cwd: folder, id: `${who.agent}|${folder}`, trust }, "Sent. It shows under Let it work once your computer confirms.");
+      } catch (e) {
+        error(e.message);
+      }
+    };
+    opts.push(b);
+  }
+  $("sheet-options").replaceChildren(...opts);
+  $("sheet").hidden = $("sheet-scrim").hidden = false;
+}
+
 // --- Stop sheet: how much to stop ---
 function openStopSheet(ref) {
   $("sheet-title").textContent = `Stop ${agentName(ref.agent)}`;
@@ -557,7 +630,7 @@ function closeSheet() {
 // --- Actions ---
 // Approve, and anything that loosens Urd, is signed with this phone's fingerprint key (when it
 // has one). Your computer checks the signature, so nothing can approve without your fingerprint.
-const SIGNED_COMMANDS = new Set(["resume", "unstop", "trust-site", "mute", "watch-remove"]);
+const SIGNED_COMMANDS = new Set(["resume", "unstop", "trust-site", "mute", "watch-remove", "work", "work-allow"]);
 // Everything the card shows. The answer is signed over a fingerprint of it, and your computer
 // checks that against what it asked: a yes belongs to that exact text.
 const SHOWN = ["id", "tool", "what", "explain", "summary", "agent", "project", "cwd", "covers", "why", "undo", "plan", "diff"];
@@ -599,12 +672,13 @@ async function answer(a, decision, extra = {}) {
     if (decision === "allow" && (a.burst || a.night) && !confirm(`${a.burst ? `This session has asked ${a.burst} times in 10 minutes. ` : ""}Approve: ${plain(a.explain || a.summary)}?`)) return;
     if (decision === "allow" && !(await confirmIdentity())) return;
     if (extra.always && !confirm(`Always allow ${a.covers || "this"} for ${agentName(a.agent)} in ${a.project}? It won't ask again until you remove it.`)) return;
-    if (extra.trust && !confirm(`Trust this ${agentName(a.agent)} session in ${a.project} for ${extra.trust} minutes?`)) return;
+    const works = String(extra.trust || "").startsWith("work:");
+    if (extra.trust && !works && !confirm(`Trust this ${agentName(a.agent)} session in ${a.project} for ${extra.trust} minutes?`)) return;
     const shown = decision === "allow" && a.signText ? { shown: await shownDigest(a) } : {};
     await reply("reply", { type: "reply", id: a.id, decision, ...extra, ...shown });
     answered.add(a.id);
     approvals.delete(a.id);
-    note(decision === "deny" ? "Denied." : extra.trust ? `Approved, and this session is trusted for ${extra.trust} minutes. End it any time under Trusted sessions.` : extra.minutes ? `Approved, and ${a.covers || "the same kind of action"} for ${extra.minutes} minutes.` : extra.always ? "Approved, and always allowed here from now on." : "Approved.");
+    note(decision === "deny" ? "Denied." : works ? "Approved, and it can work without asking. What needs you is saved under Saved for you." : extra.trust ? `Approved, and this session is trusted for ${extra.trust} minutes. End it any time under Trusted sessions.` : extra.minutes ? `Approved, and ${a.covers || "the same kind of action"} for ${extra.minutes} minutes.` : extra.always ? "Approved, and always allowed here from now on." : "Approved.");
     render();
   } catch (e) {
     error(e.message);

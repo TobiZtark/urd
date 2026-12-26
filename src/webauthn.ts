@@ -36,7 +36,7 @@ export interface Assertion {
 const b64u = (b: Buffer | Uint8Array) => Buffer.from(b).toString("base64url");
 
 /** Commands from the phone that loosen Urd, so they need your fingerprint like an Approve. */
-export const SIGNED_COMMANDS = new Set(["resume", "unstop", "trust-site", "mute", "watch-remove"]);
+export const SIGNED_COMMANDS = new Set(["resume", "unstop", "trust-site", "mute", "watch-remove", "work", "work-allow"]);
 
 /** What's signed: who sent it, which message (its one-time code), and what it says. */
 export function signedText(phoneId: string, kind: string, msg: Record<string, unknown>): string {

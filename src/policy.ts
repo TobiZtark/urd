@@ -29,6 +29,10 @@ export interface SnapshotPolicy {
 export interface Policy {
   /** After reading a secret, ask about every web page and search, instead of only those the secret could be in. */
   askWebAfterSecret?: boolean;
+  /** Ask about a command Urd can't read straight away, instead of having the agent write it plainly first. */
+  askUnclear?: boolean;
+  /** Ask every time a command leaves the sandbox, instead of once a day for each project. */
+  askEverySandboxExit?: boolean;
   /** Ask before an agent reads a secrets file, instead of showing it with the values hidden. */
   askSecretReads?: boolean;
   snapshots: SnapshotPolicy;
@@ -171,7 +175,12 @@ export function parsePolicy(text: string, source = "policy"): Policy {
 
   if (d.secretReads !== undefined && d.secretReads !== "hide" && d.secretReads !== "ask") throw new PolicyError(`${source}: secretReads must be hide or ask`);
 
+  if (d.unclear !== undefined && d.unclear !== "rewrite" && d.unclear !== "ask") throw new PolicyError(`${source}: unclear must be rewrite or ask`);
+  if (d.leavingSandbox !== undefined && d.leavingSandbox !== "daily" && d.leavingSandbox !== "ask") throw new PolicyError(`${source}: leavingSandbox must be daily or ask`);
+
   const policy: Policy = {
+    askUnclear: d.unclear === "ask",
+    askEverySandboxExit: d.leavingSandbox === "ask",
     snapshots,
     askSecretReads: d.secretReads === "ask",
     askWebAfterSecret: after.web === "ask",

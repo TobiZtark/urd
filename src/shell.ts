@@ -70,13 +70,67 @@ interface Collector {
   tooDeep: boolean;
   malformed: boolean;
   elevated: string[];
+  /** Variables that can only have one value here: see knownVars. */
+  vars: Map<string, string>;
+  /** `mktemp` and `pwd` are the real ones: the script doesn't define its own. */
+  plainTools: boolean;
+  /** Something here could change a variable in a way that can't be followed. */
+  unsure: boolean;
+}
+
+/** Set by the system or by you before the command starts, so "it's set here" may not be the whole story. */
+const FROM_OUTSIDE = /^(SHELL|EDITOR|VISUAL|PAGER|BROWSER|HOME|PWD|OLDPWD|PATH|TMPDIR|USER|LOGNAME|TERM|LANG|IFS|ENV|_|BASH\w*|ZSH\w*|LC_\w+|GIT_\w+|NODE_\w+|PYTHON\w*|LD_\w+|DYLD_\w+)$/;
+const LEADING_ASSIGN = /^(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=(?:"([^"`\\]*)"|'([^'`$\\]*)'|([^\s;&|()<>`'"\\{}*?[\]]*))[ \t]*(;(?!;)|\n|&&)\s*/;
+
+/**
+ * ADB=~/sdk/adb; $ADB devices: what $ADB runs isn't a mystery. Only where there's no doubt: the
+ * variable is set to plain text at the very start, before anything that could fail or be skipped,
+ * and its name appears nowhere else except to use it. Anything less and it stays unknown.
+ */
+function knownVars(script: string): Map<string, string> {
+  const found = new Map<string, string>();
+  if (!script.includes("$") || /\b(eval|source|IFS|alias)\b|(^|[;&|\s])\.\s/.test(script)) return found;
+  let rest = script.trimStart();
+  // `cd x && A=b; $A` still runs $A when the cd fails, with $A empty. With && all the way, nothing after it runs.
+  const allAnd = !/[;\n]|\|\||[^&]&[^&]/.test(script);
+  for (let i = 0; i < 50; i++) {
+    const skip = /^#[^\n]*\n\s*/.exec(rest) ?? /^cd[ \t]+(?:"[^"`$\\]*"|'[^']*'|[\w@%+=:,.\/~-]+)[ \t]*(;(?!;)|\n|&&)\s*/.exec(rest);
+    if (skip) {
+      if (skip[1] === "&&" && !allAnd) break;
+      rest = rest.slice(skip[0].length);
+      continue;
+    }
+    const m = LEADING_ASSIGN.exec(rest);
+    if (!m) break;
+    rest = rest.slice(m[0].length);
+    const name = m[1]!;
+    const value = (m[2] ?? m[3] ?? m[4] ?? "").replace(/^\$(?:HOME|\{HOME\})(?=\/)/, "~");
+    if (FROM_OUTSIDE.test(name) || !/^[\w@%+=:,.\/~-]+$/.test(value) || value.startsWith("-")) continue;
+    const mentions = script.match(new RegExp(`(?<![A-Za-z0-9_])${name}(?![A-Za-z0-9_])`, "g"))?.length ?? 0;
+    const uses = script.match(new RegExp(`\\$(?:${name}(?![A-Za-z0-9_])|\\{${name}\\})`, "g"))?.length ?? 0;
+    if (mentions === uses + 1) found.set(name, value);
+  }
+  return found;
 }
 
 export function analyzeShell(script: string): ShellAnalysis {
-  const out: Collector = { commands: [], inlineCode: [], tooDeep: false, malformed: false, elevated: [] };
+  const start = (vars: Map<string, string>): Collector => ({ commands: [], inlineCode: [], tooDeep: false, malformed: false, elevated: [], unsure: false, vars, plainTools: !/\b(mktemp|pwd)\s*\(|\bfunction\b|\balias\b/.test(script) });
+  let out = start(knownVars(script));
   parseInto(script, 0, out);
-  return out;
+  if (out.vars.size) {
+    const sets = out.commands.flatMap((c) => c.assigns ?? []);
+    const again = [...out.vars.keys()].some((n) => sets.filter((a) => a.name === n).length !== 1);
+    if (again || out.unsure || out.malformed || out.tooDeep) {
+      out = start(new Map());
+      parseInto(script, 0, out);
+    }
+  }
+  const { commands, inlineCode, tooDeep, malformed, elevated } = out;
+  return { commands, inlineCode, tooDeep, malformed, elevated };
 }
+
+const ALWAYS_UNSURE = new Set(["mapfile", "readarray", "getopts", "unset", "let", "source", ".", "eval", "trap", "shopt", "setopt", "emulate"]);
+const SETS_VARIABLES = new Set([...ALWAYS_UNSURE, "printf", "read", "declare", "typeset", "local", "export", "readonly"]);
 
 function parseInto(script: string, depth: number, out: Collector): void {
   if (depth > MAX_DEPTH) {
@@ -85,6 +139,16 @@ function parseInto(script: string, depth: number, out: Collector): void {
   }
   const raws = tokenize(script, depth, out);
   for (const raw of raws) {
+    const k = raw.words.findIndex((w) => SETS_VARIABLES.has(basename(w)));
+    if (k >= 0 && (ALWAYS_UNSURE.has(basename(raw.words[k]!)) || (basename(raw.words[k]!) === "printf" ? raw.words.some((w) => w.startsWith("-v")) : raw.words.slice(k + 1).some((w, j) => raw.dynamic[k + 1 + j] && !/^[A-Za-z_]\w*=/.test(w))))) out.unsure = true;
+    raw.words.forEach((w, i) => {
+      if (!raw.dynamic[i] || !out.vars.size) return;
+      const m = /^\$(?:([A-Za-z_][A-Za-z0-9_]*)|\{([A-Za-z_][A-Za-z0-9_]*)\})(\/[\w@%+=:,.\/~-]*)?$/.exec(w);
+      const value = m ? out.vars.get((m[1] ?? m[2])!) : undefined;
+      if (value === undefined) return;
+      raw.words[i] = value + (m![3] ?? "");
+      raw.dynamic[i] = false;
+    });
     unwrap(raw, depth, out);
   }
 }
@@ -198,7 +262,9 @@ function tokenize(s: string, depth: number, out: Collector): RawCommand[] {
   const substitute = (inner: string) => {
     // Commands inside $(...) or backticks run too.
     parseInto(inner, depth + 1, out);
-    word += "$(…)";
+    const plain = out.plainTools ? inner.trim() : "";
+    // A new temporary folder, and the folder it's in: known well enough.
+    word += /^mktemp( -d)?( -t [\w.-]+)?$/.test(plain) ? "$TMPDIR/new-temporary" : plain === "pwd" ? "$PWD" : "$(…)";
     wordStarted = true;
     wordDynamic = true;
   };

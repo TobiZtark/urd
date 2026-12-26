@@ -713,6 +713,47 @@ test("trusting a session: its requests go through for a while, but secrets and s
   assert.equal(decisionOf(await again), "deny");
 });
 
+test("let it work, from a request on the phone: no more questions, and what's saved can be approved there", async () => {
+  await nextMessages(phone);
+  const first = hook("git push --force origin feature");
+  const a = await waitForApproval(phone);
+  assert.equal(a.canWork, path.join(home, "proj"));
+  await sealedReply(phone, "reply", { type: "reply", id: a.id, decision: "allow", trust: "work:480" });
+  assert.equal(decisionOf(await first), "allow", "this one was approved");
+  assert.equal(decisionOf(await hook("pkill node")), "allow");
+  assert.match((await hook("git push --force origin feature")).hookSpecificOutput.permissionDecisionReason, /^Not now/);
+  const status = async () => (await request(ep, "GET", "/status")).json as any;
+  const until = async (test: (s: any) => boolean) => {
+    for (let i = 0; i < 60; i++) {
+      const s = await status();
+      if (test(s)) return s;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    throw new Error("never happened");
+  };
+  const s = await status();
+  assert.equal(s.work.length, 1);
+  assert.ok(!(await nextMessages(phone)).some((m) => m.type === "approval"), "the phone stayed quiet");
+  await sealedReply(phone, "command", { type: "work-allow", id: String(s.skipped[0].seq) });
+  await until((x) => x.skipped.length === 0);
+  assert.equal(decisionOf(await hook("git push --force origin feature")), "allow");
+  await sealedReply(phone, "command", { type: "work-end", id: s.work[0].id });
+  await until((x) => x.work.length === 0);
+  let summary;
+  for (let i = 0; i < 40 && !summary; i++) {
+    summary = (await nextMessages(phone)).find((m) => m.type === "alert" && m.kind === "work");
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  assert.match(summary!.text, /1 action went ahead without asking/);
+  // From the home screen, with no request open. The signed id names the agent and the folder.
+  await sealedReply(phone, "command", { type: "work", agent: "claude-code", cwd: "/elsewhere", id: `claude-code|${path.join(home, "proj")}`, trust: "work:120" });
+  await sealedReply(phone, "command", { type: "work", agent: "claude-code", cwd: path.join(home, "proj"), id: `claude-code|${path.join(home, "proj")}`, trust: "work:120:push" });
+  const w = await until((x) => x.work.length > 0);
+  assert.equal(w.work.length, 1, "not where the id doesn't match");
+  assert.equal(w.work[0].push, true);
+  await request(ep, "POST", "/work/end", JSON.stringify({}));
+});
+
 test("stopping agents ends trust, and an agent can't trust its own session", async () => {
   await nextMessages(phone);
   const first = hook("git push --force origin feature");

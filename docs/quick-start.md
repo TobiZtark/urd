@@ -102,6 +102,12 @@ sudo urd sandbox on        # then restart Claude Code; urd sandbox shows its sta
 
 Claude Code's commands then can't change files outside your project (apart from temporary folders, package caches and any your Claude Code settings add), or read your SSH keys and cloud logins. Leaving the sandbox asks you. It's off until you turn it on, because a few things, such as git over SSH, have to ask to run outside it. [More about it](how-it-works.md#claude-codes-sandbox).
 
+Some commands have to run outside the sandbox (Android tools and git over SSH, for example). Urd asks once a day in each project.
+
+### When you don't want to be asked
+
+Before a long task, open the Urd app on your phone and tap **Let it work…** next to the project, or run `sudo urd work 8` in Terminal. For that long, what can be undone goes ahead. What needs you is saved in a list instead of stopping the agent. [What goes ahead and what doesn't](how-it-works.md#let-it-work).
+
 ## 6. Agents without hooks
 
 Aider, Goose and others have no hooks Urd can use. Start them through Urd so their shell commands are checked:

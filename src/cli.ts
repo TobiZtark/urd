@@ -99,6 +99,10 @@ Usage:
   urd watch [add WORDS]         Saved searches: get an alert whenever an agent does this (sudo urd watch remove ID)
   sudo urd shadow on [--hours=48]  Quiet start: let everyday actions through and record them, then suggest a
                                 policy that fits how you work. urd shadow (report), urd shadow off, sudo urd shadow apply
+  sudo urd work [HOURS|morning] Let an agent work in a project without asking you, until then. What can't be undone,
+                                secrets, sending data out and publishing are saved for you, not run. --push lets it
+                                push to main. urd work --list, urd work --end
+  urd skipped                   What was saved for you. sudo urd skipped allow NUMBER, urd skipped clear
   sudo urd trust [15|30|60]     Stop asking about the agent session that asked last, for a while (secrets, sending
                                 data out, publishing and admin access still ask). urd trust --list, urd trust --end
   urd diff ENTRY                What a file change changed (entry number from the record)
@@ -949,6 +953,12 @@ If something you need stops working: sudo urd sandbox off`);
 
     case "trust":
       return trustCommand(args);
+
+    case "work":
+      return workCommand(args);
+
+    case "skipped":
+      return skippedCommand(args);
 
     case "shadow":
       return shadowCommand(args);
@@ -1912,6 +1922,94 @@ async function unenrollCommand(): Promise<number> {
   return 0;
 }
 
+type WorkInfo = { work: Array<{ id: string; agent: string; project: string; cwd: string; until: number; push: boolean; approved: number; waiting: number }>; waiting: Array<{ seq: number; at: number; agent: string; project: string; explain: string; why: string; what: string; times: number; canApprove: boolean }>; recent: Array<{ agent: string; cwd: string; project: string; at: number }> };
+
+/** Let an agent work in a project for a stretch, without being asked: sudo urd work 8 */
+async function workCommand(args: string[]): Promise<number> {
+  const ep = endpointFrom(args);
+  const words = args.filter((a) => !a.startsWith("--"));
+  const when = (t: number) => new Date(t).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+  const info = (await request(ep, "GET", "/work", undefined, 5000)).json as WorkInfo;
+  if (args.includes("--end")) {
+    const r = (await request(ep, "POST", "/work/end", JSON.stringify({ id: words[0] ?? "all" }), 5000)).json as { ended: number };
+    console.log(r.ended ? "Ended. Urd asks as usual again." : "Nothing to end.");
+    return 0;
+  }
+  if (args.includes("--list") || (!words.length && info.work.length)) {
+    if (!info.work.length) console.log("No agent is working without asking right now. Start with: sudo urd work 8");
+    for (const w of info.work) console.log(`${w.id}  ${agentLabel(w.agent)} in ${w.cwd}, until ${when(w.until)}${w.push ? ", may push to main" : ""}. ${w.approved} approved without asking, ${w.waiting} saved for you.`);
+    if (info.work.length) console.log("\nEnd it: urd work --end   What was saved for you: urd skipped");
+    return 0;
+  }
+  // 8, 1.5 or morning (the next 8 o'clock).
+  const word = words[0] ?? "8";
+  let minutes = Math.round(Number(word.replace(/h(ours?)?$/i, "")) * 60);
+  if (word === "morning") {
+    const t = new Date();
+    t.setHours(8, 0, 0, 0);
+    if (t.getTime() - Date.now() < 30 * 60_000) t.setDate(t.getDate() + 1);
+    minutes = Math.min(960, Math.round((t.getTime() - Date.now()) / 60_000));
+  }
+  if (!(minutes >= 30 && minutes <= 960)) return console.error("Say for how long: sudo urd work 8 (half an hour to 16 hours), or: sudo urd work morning"), 2;
+  if (!info.recent.length) return console.error("No agent has done anything since Urd started, so there's no project to pick. Give the agent something to do, then run this again."), 1;
+  let token: string;
+  try {
+    token = fs.readFileSync(controlTokenPath(urdHome()), "utf8").trim();
+  } catch {
+    console.error(`This means Urd stops asking you for a while, so it needs root: sudo urd work ${word}   (or use your phone)`);
+    return 1;
+  }
+  let pick = info.recent[0]!;
+  if (info.recent.length > 1) {
+    info.recent.forEach((r, i) => console.log(`${i + 1}. ${agentLabel(r.agent)} in ${r.cwd}`));
+    const n = Number((await ask(`Which one? [1] `)).trim() || "1");
+    if (!info.recent[n - 1]) return console.log("Nothing changed."), 0;
+    pick = info.recent[n - 1]!;
+  }
+  const push = args.includes("--push");
+  console.log(`\nLet ${agentLabel(pick.agent)} work in ${pick.cwd} until ${when(Date.now() + minutes * 60_000)} without asking you?`);
+  console.log(`Goes ahead: deleting files inside the project (Urd copies it first), running outside the sandbox, stopping programs${push ? ", pushing to main" : ""}.`);
+  console.log(`Saved for you instead: passwords and keys, sending data out, publishing, admin access, wiping databases, force pushes${push ? "" : ", pushing to main (add --push to allow it)"}.`);
+  if (!(await confirm("Let it work? [y/N] "))) return console.log("Nothing changed."), 0;
+  const r = (await request(ep, "POST", "/work/start", JSON.stringify({ token, agent: pick.agent, cwd: pick.cwd, minutes, push }), 5000)).json as { work?: { until: number }; error?: string };
+  if (!r.work) return console.error(r.error ?? "Couldn't start it."), 1;
+  console.log(`On until ${when(r.work.until)}. End it any time: urd work --end`);
+  return 0;
+}
+
+/** What was saved for you while an agent worked. */
+async function skippedCommand(args: string[]): Promise<number> {
+  const ep = endpointFrom(args);
+  const words = args.filter((a) => !a.startsWith("--"));
+  if (words[0] === "clear") {
+    const r = (await request(ep, "POST", "/work/dismiss", JSON.stringify({ id: words[1] ?? "all" }), 5000)).json as { dismissed: number };
+    console.log(r.dismissed ? `Cleared ${r.dismissed}. They stay in the record.` : "Nothing to clear.");
+    return 0;
+  }
+  if (words[0] === "allow") {
+    let token: string;
+    try {
+      token = fs.readFileSync(controlTokenPath(urdHome()), "utf8").trim();
+    } catch {
+      console.error(`Approving needs root: sudo urd skipped allow ${words[1] ?? "NUMBER"}   (or use your phone)`);
+      return 1;
+    }
+    const r = (await request(ep, "POST", "/work/allow", JSON.stringify({ token, seq: Number(String(words[1] ?? "").replace(/^#/, "")) }), 5000)).json as { approved?: { explain: string }; tool?: boolean; error?: string };
+    if (!r.approved) return console.error(r.error ?? "Couldn't approve it."), 1;
+    console.log(`Approved: ${r.approved.explain.replace(/\.$/, "")}. ${r.tool ? "Agents can use that tool from now on." : "It can run once in the next 12 hours."} Tell the agent to try it again.`);
+    return 0;
+  }
+  const info = (await request(ep, "GET", "/work", undefined, 5000)).json as WorkInfo;
+  if (!info.waiting.length) return console.log("Nothing is waiting for you."), 0;
+  for (const s of info.waiting) {
+    console.log(`#${s.seq}  ${s.explain}   (${agentLabel(s.agent)} in ${s.project}, ${new Date(s.at).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}${s.times > 1 ? `, tried ${s.times} times` : ""})`);
+    console.log(`      ${s.what.replace(/\s+/g, " ").slice(0, 160)}`);
+    console.log(`      ${s.why}${s.canApprove ? "" : ". It has to be asked about when it happens"}`);
+  }
+  console.log("\nSay yes to one: sudo urd skipped allow NUMBER   Clear the list: urd skipped clear");
+  return 0;
+}
+
 /** Trust an agent session for a while, so it stops asking about everyday risky actions. */
 async function trustCommand(args: string[]): Promise<number> {
   const ep = endpointFrom(args);
@@ -2057,14 +2155,16 @@ function printShadowReport(r: ShadowReport): void {
   if (r.keep.length) console.log(`Kept as questions, because they're rare: ${r.keep.map((k) => k.rule).join(", ")}`);
 }
 
-async function confirm(question: string): Promise<boolean> {
-  if (!process.stdin.isTTY) return false;
+const confirm = async (question: string): Promise<boolean> => process.stdin.isTTY === true && /^y(es)?$/i.test(await ask(question));
+
+async function ask(question: string): Promise<string> {
+  if (!process.stdin.isTTY) return "";
   process.stdout.write(question);
   return new Promise((resolve) => {
     process.stdin.setEncoding("utf8");
     process.stdin.once("data", (d) => {
       process.stdin.pause();
-      resolve(/^y(es)?$/i.test(String(d).trim()));
+      resolve(String(d).trim());
     });
     process.stdin.resume(); // a second question: the first one left input paused
   });

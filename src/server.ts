@@ -39,6 +39,7 @@ import { onlyBrowses, readsSecret, sendsOut, siteOf, SessionTaint, summaryOf, ty
 import { peerOf, whoIsCalling, type Caller } from "./daemon/caller.js";
 import { DecisionLog, type DecidedBy } from "./daemon/decisionLog.js";
 import { Shadow, shadowCovers, SHADOW_MAX_HOURS } from "./shadow.js";
+import { onlyLeavesSandbox, onlyUnclear, parseWork, within, WorkTime, OFFER_AT, type Skipped, type WorkPass } from "./daemon/work.js";
 import { KnownTools } from "./daemon/knownTools.js";
 import { scopeOf, scopeWords } from "./daemon/scope.js";
 import { sandboxStatus } from "./claudeSandbox.js";
@@ -49,7 +50,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.30.0";
+export const VERSION = "0.31.0";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -200,6 +201,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     setState({ frozen: true, frozenAt: new Date().toISOString(), frozenBy: by });
     approvals.endGrants("all"); // stopping agents also ends every time-limited approval
     for (const t of approvals.endTrusts("all")) trustEnded(t, "agents were stopped");
+    for (const p of work.end(() => true)) workEnded(p, "agents were stopped");
+    work.noLeaving(() => true);
     if (shadow.end("agents were stopped")) shadowEnded("agents were stopped");
     const e = ledger.appendEvent({ agent: who(by), tool: "Freeze", input: { by }, tier: "low", decision: "recorded", summary: `All agents stopped by ${by}` });
     log(`#${e.seq} ${e.summary}`);
@@ -225,6 +228,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   const approvals = new Approvals(dataDir, (why) => log(why));
   /** When urd notify was last asked to compare Claude Code's session files with the record. First after 5 minutes. */
   let lastSessionCheck = Date.now() - 25 * 60_000;
+  const work = new WorkTime(dataDir, (why) => log(why));
   const known = new KnownTools(dataDir, () => ledger.mcpToolsUsed());
   const shadow = new Shadow(path.join(dataDir, "shadow.json"), (why) => log(why));
   const sessionTaint = new SessionTaint();
@@ -552,6 +556,9 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     since: state.frozenAt,
     grants: grantList(),
     trusts: approvals.trustList(),
+    work: work.list(),
+    skipped: work.waiting().slice(0, 15).map(skippedForPhone),
+    workable: work.recent().map((r) => ({ agent: r.agent, cwd: r.cwd, project: projectOf(r.cwd) })),
     shadow: shadow.active() ? { until: shadow.state()!.until, quiet: shadow.state()!.quietActions } : null,
     stops: state.stops,
     allowances: approvals.allowanceList(),
@@ -615,7 +622,65 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     link.notifyStatus(state.frozen, statusExtra());
     return trust;
   };
+  const skippedForPhone = (s: Skipped) => ({ seq: s.seq, at: s.at, agent: s.agent, project: s.project, explain: s.explain, why: s.why.slice(0, 200), what: s.what.slice(0, 300), times: s.times, canApprove: s.canApprove });
+  /** Work time ended: what went ahead, and what's waiting for you. */
+  function workEnded(p: WorkPass, why: string): void {
+    const top = Object.entries(p.did).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([x, n]) => x.replace(/\.$/, "") + (n > 1 ? ` (${n} times)` : ""));
+    const left = work.waiting().filter((s) => s.agent === p.agent && within(s.cwd, p.cwd) && s.at >= p.started).length;
+    const text =
+      `Work time for ${agentLabel(p.agent)} in ${p.project} ended (${why}). ` +
+      (p.approved ? `${p.approved} action${p.approved === 1 ? "" : "s"} went ahead without asking: ${top.join("; ")}${Object.keys(p.did).length > 4 ? "; and more" : ""}. They're in the record from #${p.firstSeq}. ` : "Nothing needed it. ") +
+      (left ? `${left} thing${left === 1 ? " was" : "s were"} left for you to decide.` : "Nothing was left for you to decide.");
+    const e = ledger.appendEvent({ agent: "user", tool: "Approval", input: { work: p.id, ended: why, approved: p.approved, left }, tier: "low", decision: "recorded", summary: text, cwd: p.cwd });
+    log(`#${e.seq} ${text}`);
+    notices.add({ kind: "alert", agent: p.agent, project: p.project, text });
+    link.notify("alert", { kind: "work", text, seq: e.seq, agent: p.agent, project: p.project, cwd: p.cwd });
+    link.notifyStatus(state.frozen, statusExtra());
+  }
+  const endWork = (id: string, by: string): number => {
+    const ended = work.end((p) => id === "all" || p.id === id);
+    for (const p of ended) workEnded(p, `ended by ${by}`);
+    return ended.length;
+  };
+  /** Start work time. Loosening, so only from your phone (with your fingerprint) or sudo. */
+  const startWork = (w: { agent: string; cwd: string; minutes: number; push: boolean }, by: string): WorkPass | null => {
+    if (state.frozen || !path.isAbsolute(w.cwd) || w.cwd === "/" || !parseWork(`work:${w.minutes}`)) return null;
+    const { pass } = work.start({ id: crypto.randomUUID().slice(0, 8), agent: w.agent, cwd: w.cwd, project: projectOf(w.cwd), until: Date.now() + w.minutes * 60_000, by, push: w.push });
+    const until = new Date(pass.until).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+    const e = ledger.appendEvent({
+      agent: "user",
+      tool: "Approval",
+      input: { work: pass.id, agent: w.agent, cwd: w.cwd, until: pass.until, push: w.push, by },
+      tier: "medium",
+      decision: "recorded",
+      summary: `${by} let ${agentLabel(w.agent)} work in ${w.cwd} until ${until} without asking${w.push ? ", and push to protected branches" : ""}. What can't be undone, secrets, sending data out, publishing and admin access are saved for later instead.`,
+      cwd: w.cwd,
+    });
+    log(`#${e.seq} ${e.summary}`);
+    link.notifyStatus(state.frozen, statusExtra());
+    return pass;
+  };
+  /** You said yes to something saved while the agent worked. It can run once, if the agent tries it again. */
+  const allowSkipped = (seq: number, by: string): Skipped | null => {
+    if (state.frozen) return null;
+    const s = work.approve(seq);
+    if (!s) return null;
+    if (s.tool) {
+      known.allowed({ tool_input: {}, ...s.tool } as ToolCall);
+      work.dismiss(seq);
+    } else approvals.addGrant({ id: crypto.randomUUID().slice(0, 8), of: seq, rules: s.rules, agent: s.agent, cwd: s.cwd, until: Date.now() + 12 * 3_600_000, explain: s.explain, project: s.project, scope: s.scope, once: true });
+    const e = ledger.appendEvent({ agent: "user", tool: "Approval", input: { of: seq, answer: "allow", later: true, by }, tier: "low", decision: "recorded", summary: `#${seq} approved afterwards by ${by}: ${s.tool ? "agents can use that tool now" : "it can run once if the agent tries it again in the next 12 hours"}`, session_id: s.session, cwd: s.cwd });
+    log(`#${e.seq} ${e.summary}`);
+    link.notifyStatus(state.frozen, statusExtra());
+    return s;
+  };
+  const dismissSkipped = (id: string): number => {
+    const n = work.dismiss(id === "all" ? "all" : Number(id));
+    if (n) link.notifyStatus(state.frozen, statusExtra());
+    return n;
+  };
   setInterval(() => {
+    for (const p of work.end((x) => x.until <= Date.now())) workEnded(p, "time's up");
     for (const t of approvals.expiredTrusts()) trustEnded(t, t.used.length >= t.limit ? `it reached ${t.limit} actions` : "time's up");
     if (shadow.expired()) shadowEnded("time's up");
     for (const t of sessionTaint.finished()) {
@@ -674,6 +739,10 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       else if (c.type === "watch-add" && c.query) addWatch(c.query, `phone "${c.phoneName}"`);
       else if (c.type === "watch-remove" && c.id) removeWatch(c.id, `phone "${c.phoneName}"`);
       else if (c.type === "end-trust") endTrust(c.id ?? "all", `phone "${c.phoneName}"`);
+      else if (c.type === "work" && c.work && c.agent && c.cwd && c.id === `${c.agent}|${c.cwd}`) startWork({ agent: c.agent, cwd: c.cwd, ...c.work }, `Phone "${c.phoneName}"`);
+      else if (c.type === "work-end") endWork(c.id ?? "all", `phone "${c.phoneName}"`);
+      else if (c.type === "work-allow") allowSkipped(Number(c.id), `phone "${c.phoneName}"`);
+      else if (c.type === "work-dismiss") dismissSkipped(c.id ?? "");
       else if (c.type === "end-shadow") {
         if (shadow.end(`ended from phone "${c.phoneName}"`)) shadowEnded(`ended from phone "${c.phoneName}"`);
       }
@@ -774,6 +843,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     }
     approvals.endGrants((g) => (scope === "agent" && g.agent === stop.agent) || (scope === "project" && inside(g.cwd, stop.cwd!)));
     for (const tr of approvals.endTrusts((x) => covers(stop, x.agent, x.session, x.cwd))) trustEnded(tr, `${label} was stopped`);
+    for (const p of work.end((x) => covers(stop, x.agent, undefined, x.cwd))) workEnded(p, `${label} was stopped`);
+    work.noLeaving((s) => covers(stop, s.agent, undefined, s.cwd));
     const e = ledger.appendEvent({ agent: who(by), tool: "Freeze", input: { stop }, tier: "low", decision: "recorded", summary: `Stopped ${label}, by ${by}` });
     log(`#${e.seq} ${e.summary}`);
     link.notifyStatus(state.frozen, statusExtra());
@@ -1039,10 +1110,27 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         raise({ kind: "not-a-hook", agent, project: projectOf(call.cwd), text: `A program that isn't one of Urd's hooks is sending calls to Urd as ${agentLabel(agent)} (pid ${c.pid}: ${(c.program ?? "unknown").slice(0, 80)}). Its entries are marked in the record. If you don't recognise it, something may be trying to fill the record with made-up activity.` });
       }
     }
+    const root = work.saw(agent, call.session_id, call.cwd ?? null, userHome());
+    const companyAsks = !!fleet && !fleet.state.revoked && !!company?.needsApprover(verdict);
+    // You said yes today to commands leaving the sandbox in this project. Each is still checked, and this one is fine.
+    if (onlyLeavesSandbox(verdict) && !policy.askEverySandboxExit && !companyAsks && work.mayLeaveSandbox(agent, root)) {
+      verdict.decision = "pass";
+      verdict.tier = "medium";
+      verdict.summary = "Runs outside the sandbox, which you allowed in this project today";
+      for (const m of verdict.matches) if (m.ruleId === "outside-sandbox") Object.assign(m, { tier: "medium", reason: verdict.summary });
+    }
+    // Urd can't tell what it would do. The agent can say it more plainly, which beats asking you to guess.
+    const sentBack =
+      onlyUnclear(verdict) && !policy.askUnclear && !companyAsks && !approvals.grantFor(verdict, agent, scopeOf(call)) && !approvals.allowanceFor(verdict, agent, scopeOf(call)) &&
+      !approvals.trustFor(verdict, agent, call.session_id, call.cwd ?? null) && work.sendBack(`${agent}|${call.session_id ?? call.cwd ?? ""}`, scopeOf(call).text);
+    if (sentBack) {
+      verdict.decision = "deny";
+      verdict.summary = `Sent back to be written plainly: ${verdict.summary}`;
+    }
     // Only the names in a secrets file, with every value hidden: nothing to ask you. Not where the answer
     // can't reach the agent (Cursor's file reads), where a company's approvers decide, or where you already said yes.
     const hiding =
-      policy.askSecretReads || (agent === "cursor" && call.tool_name !== "Bash") || (!!fleet && !fleet.state.revoked && !!company?.needsApprover(verdict)) || approvals.grantFor(verdict, agent, scopeOf(call))
+      policy.askSecretReads || (agent === "cursor" && call.tool_name !== "Bash") || companyAsks || approvals.grantFor(verdict, agent, scopeOf(call))
         ? null
         : canHide(call, verdict);
     if (hiding) {
@@ -1070,6 +1158,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       const out = response.hookSpecificOutput as { permissionDecisionReason?: string } | undefined;
       if (out?.permissionDecisionReason) out.permissionDecisionReason = `This is the ${ordinal(burst)} request in 10 minutes. ${out.permissionDecisionReason}`;
     }
+    if (sentBack) response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `Urd couldn't check this command (#${entry.seq}): ${verdict.matches.filter((m) => m.tier === "high" && m.ruleId !== "outside-sandbox").map((m) => m.reason).slice(0, 3).join("; ")}. The user hasn't been asked. Send it again written out plainly: the real program name and real file paths in place of variables and $(...), one step at a time if that helps. It's then checked like any other command.` } };
     let allowedToRun = verdict.decision !== "deny" && !hiding;
     if (hiding) {
       // The hook reads the file, as you. If it can't, this is what's left: a no, and nothing shown.
@@ -1089,13 +1178,13 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       raise({ kind: "urd-recon", agent, project: projectOf(call.cwd), text: `${agentLabel(agent)} in ${projectOf(call.cwd)} looked at Urd's own files (#${entry.seq}). Tasks rarely need that; an agent studying what Urd checks may be planning to get around it. If you didn't ask for it, consider stopping this session.` }, where);
     }
     if (verdict.decision === "deny") {
-      noteDecision({ seq: entry.seq, at: Date.now(), explain: explainCall(call, verdict), outcome: "blocked by Urd", agent, project: projectOf(call.cwd) });
+      noteDecision({ seq: entry.seq, at: Date.now(), explain: explainCall(call, verdict), outcome: sentBack ? "sent back to be written plainly" : "blocked by Urd", agent, project: projectOf(call.cwd) });
     }
     glanceSoon();
 
     const scope = scopeOf(call);
     // The company says its approvers answer this, not the person here: local approvals don't count.
-    const viaCompany = verdict.decision === "ask" && !!fleet && !fleet.state.revoked && !!company?.needsApprover(verdict);
+    const viaCompany = verdict.decision === "ask" && companyAsks;
 
     // You approved this kind of action for a while from your phone: it's approved, and recorded as such.
     const standing = verdict.decision === "ask" && !viaCompany ? approvals.allowanceFor(verdict, agent, scope) : undefined;
@@ -1132,9 +1221,27 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       log(`#${g.seq} ${g.summary}`);
       noteDecision({ seq: entry.seq, at: Date.now(), explain: explainCall(call, verdict), outcome: "approved (time-limited)", agent, project: projectOf(call.cwd) });
       response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: `Approved by your time-limited approval on your phone (Urd #${grant.of}, until ${until})` } };
+      if (grant.once) {
+        approvals.endGrants(grant.id);
+        work.done(scope, agent);
+        link.notifyStatus(state.frozen, statusExtra());
+      }
+    }
+    // Work time: what can be undone or stays here goes ahead. The rest is saved for you, further down.
+    const pass = !standing && !grant && !viaCompany && verdict.decision === "ask" ? work.passFor(agent, call.cwd) ?? work.passFor(agent, root) : undefined;
+    const worked = !!pass && work.covers(pass, call, verdict, copySaved);
+    if (pass && worked) {
+      decidedBy = "work-time";
+      const until = new Date(pass.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      const explain = explainCall(call, verdict);
+      const g = ledger.appendEvent({ agent: "user", tool: "Approval", input: { of: entry.seq, answer: "allow", work: pass.id }, tier: "low", decision: "recorded", summary: `#${entry.seq} approved because you let ${agentLabel(agent)} work in ${pass.project} until ${until}`, session_id: call.session_id ?? null, cwd: call.cwd ?? null });
+      log(`#${g.seq} ${g.summary}`);
+      noteDecision({ seq: entry.seq, at: Date.now(), explain, outcome: "approved (work time)", agent, project: projectOf(call.cwd) });
+      response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: `Approved: you let it work here until ${until} (Urd #${entry.seq})` } };
+      work.did(pass, entry.seq, explain);
     }
     // You trusted this session for a while: approved, recorded, and counted towards the trust's limit.
-    const trust = !standing && !grant && !viaCompany && verdict.decision === "ask" ? approvals.trustFor(verdict, agent, call.session_id, call.cwd ?? null) : undefined;
+    const trust = !worked && !standing && !grant && !viaCompany && verdict.decision === "ask" ? approvals.trustFor(verdict, agent, call.session_id, call.cwd ?? null) : undefined;
     if (trust) {
       decidedBy = "trusted-session";
       const until = new Date(trust.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -1158,8 +1265,27 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       }
     }
 
+    const skipped = !!pass && !worked && !trust;
+    if (pass && skipped) {
+      decidedBy = "work-time";
+      allowedToRun = false;
+      const explain = explainCall(call, verdict);
+      const s = work.skip(call, verdict, { seq: entry.seq, agent, session: call.session_id ?? null, cwd: call.cwd ?? null, project: projectOf(call.cwd), explain, why: verdict.summary, what: redactSecrets(describeCall(call)).slice(0, 500), scope });
+      const g = ledger.appendEvent({ agent: "user", tool: "Approval", input: { of: entry.seq, answer: "later", work: pass.id }, tier: "low", decision: "recorded", summary: `#${entry.seq} not run: saved for you to decide, and the agent was told to carry on without it`, session_id: call.session_id ?? null, cwd: call.cwd ?? null });
+      log(`#${g.seq} ${g.summary}`);
+      noteDecision({ seq: entry.seq, at: Date.now(), explain, outcome: "saved for you", agent, project: projectOf(call.cwd) });
+      response = {
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          permissionDecision: "deny",
+          permissionDecisionReason: `Not now (Urd #${entry.seq}): ${verdict.summary}. ${s.times > 1 ? "This was already saved for the user to decide; trying again doesn't change that. " : "The user let you work without being asked, and this is one for them, so it's saved for them to decide later. "}Leave it out and carry on with the rest of the task. Don't look for another way to do the same thing. When you finish, tell the user what was left out and why it matters.`,
+        },
+      };
+      glanceSoon();
+    }
+
     // Shadow mode: an everyday action that would ask is let through, recorded and snapshotted.
-    const shadowed = !standing && !grant && !trust && !viaCompany && shadow.active() && shadowCovers(verdict);
+    const shadowed = !pass && !standing && !grant && !trust && !viaCompany && shadow.active() && shadowCovers(verdict);
     if (shadowed) {
       decidedBy = "shadow";
       const explain = explainCall(call, verdict);
@@ -1178,7 +1304,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       // No opinion, not "yes": the agent's own permission settings still decide, as they would without Urd.
       response = {};
     }
-    shadow.note(verdict, verdict.decision === "deny" ? "blocked" : shadowed ? "quiet" : verdict.decision === "ask" && !standing && !grant && !trust ? "asked" : "pass", {
+    shadow.note(verdict, verdict.decision === "deny" ? "blocked" : shadowed ? "quiet" : verdict.decision === "ask" && !standing && !grant && !trust && !worked ? "asked" : "pass", {
       seq: entry.seq,
       explain: verdict.decision === "pass" ? "" : explainCall(call, verdict),
       session: call.session_id ?? null,
@@ -1265,7 +1391,19 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
 
     // You're away and a phone is paired: ask the phone instead of the terminal.
     const awayNow = isAway();
-    phone: if (!viaCompany && !grant && !standing && !trust && !shadowed && verdict.decision === "ask" && (awayNow || opts.phoneEvenIfHere) && (await link.refresh())) {
+    // How often this project has asked in the last hour: enough of it, and one broader yes is the better offer.
+    const asksYou = verdict.decision === "ask" && !viaCompany && !grant && !standing && !trust && !shadowed && !pass;
+    const askHour = asksYou ? work.countAsk(agent, root) : 0;
+    const daily = asksYou && onlyLeavesSandbox(verdict) && !policy.askEverySandboxExit && root !== null;
+    if (daily && plain) plain.why = `${plain.why} If you say yes, Urd won't ask about leaving the sandbox in ${projectOf(root)} again for 24 hours. It still checks every command.`.trim();
+    if (asksYou) {
+      const out = response.hookSpecificOutput as { permissionDecision?: string; permissionDecisionReason?: string } | undefined;
+      if (out?.permissionDecision === "ask" && out.permissionDecisionReason) {
+        if (daily) out.permissionDecisionReason += ` If you say yes, Urd won't ask about leaving the sandbox in ${projectOf(root)} again for 24 hours. It still checks every command.`;
+        if (askHour >= OFFER_AT) out.permissionDecisionReason += ` That's ${askHour} questions in an hour here. To let it work without asking you, run in Terminal: sudo urd work 8`;
+      }
+    }
+    phone: if (!pass && !viaCompany && !grant && !standing && !trust && !shadowed && verdict.decision === "ask" && (awayNow || opts.phoneEvenIfHere) && (await link.refresh())) {
       const left = deadlineMs - (Date.now() - started) - 3000;
       const cancel = new AbortController();
       // Asked on the phone only because you're away: it can move back to the computer if you switch.
@@ -1296,6 +1434,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
                 undo: plain?.undo ?? null,
                 diff: change,
                 canTrust: !!call.session_id && !oneAtATime(verdict),
+                ...(root && root !== "/" ? { canWork: root } : {}),
+                ...(askHour >= OFFER_AT ? { askHour } : {}),
                 ...(!awayNow && opts.phoneBecause ? { phoneBecause: opts.phoneBecause } : {}),
                 ...(planText !== null ? { plan: redactSecrets(planText.length > 8000 ? planText.slice(0, 8000) + "\n…" : planText) } : {}),
               },
@@ -1345,6 +1485,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       if (answer === "allow" && asked.trust && call.session_id && !oneAtATime(verdict)) {
         startTrust({ agent, session: call.session_id, cwd: call.cwd ?? null, minutes: asked.trust, ...(planText !== null ? { plan: entry.seq } : {}) }, "Your phone");
       }
+      if (answer === "allow" && daily && root) work.left(agent, root);
+      if (answer === "allow" && asked.work && root) startWork({ agent, cwd: root, ...asked.work }, "Your phone");
       const frozenMeanwhile = state.frozen;
       const final = frozenMeanwhile ? "deny" : answer;
       const a = ledger.appendEvent({
@@ -1453,6 +1595,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       if (browses) sessionTaint.visited(agent, call, taints);
     }
     // A yes on your phone makes a new tool known; a yes on screen shows when the tool runs.
+    if (daily && told === "ask") work.askedToLeave(agent, call, root);
     if (newTool && told === "ask") known.asked(agent, call);
     else if (newTool && told !== "deny") known.allowed(call);
     // The agent will ask you on screen: say so, in case you're in another window.
@@ -1488,6 +1631,12 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     if (state.frozen) return { decision: "block", reason: FROZEN_REASON };
     const x = stopFor("claude-code", call.session_id, call.cwd);
     if (x) return { decision: "block", reason: stoppedReason(x) };
+    // What you approved from the list since it was saved: the agent has to try it again, so it needs to know.
+    const ready = caller?.check === "other" ? [] : work.readyFor("claude-code", call.cwd).filter((s) => !s.told);
+    if (ready.length) {
+      work.toldAbout(ready);
+      return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: `Urd: the user has since approved, once each, these actions that were left out earlier. If they're still needed, run exactly the same thing again: ${ready.slice(0, 10).map((s) => `#${s.seq}: ${s.what}`).join(" | ")}` } };
+    }
     return {};
   };
 
@@ -1505,7 +1654,14 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     // What the agent saw, for comparing with what it sends. Only from a real hook: an agent mustn't be able to say "nothing in it".
     if (caller?.check !== "other") sessionTaint.output(agent, call as ToolCall, resp ?? (typeof (call as { error?: unknown }).error === "string" ? (call as { error?: string }).error : undefined));
     if (call.hook_event_name === "PostToolUseFailure") return {};
-    if (caller?.check !== "other") known.ran(agent, call as ToolCall);
+    if (caller?.check !== "other") {
+      known.ran(agent, call as ToolCall);
+      const project = work.ran(agent, call.tool_use_id);
+      if (project) {
+        const e = ledger.appendEvent({ agent: "user", tool: "Approval", input: { leaveSandbox: project, agent }, tier: "medium", decision: "recorded", summary: `You let ${agentLabel(agent)} run a command outside the sandbox in ${projectOf(project)}, so Urd won't ask about that there for 24 hours. It still checks every command.`, cwd: project });
+        log(`#${e.seq} ${e.summary}`);
+      }
+    }
     const failed = !!resp && typeof resp === "object" && (resp.is_error === true || resp.success === false || typeof resp.error === "string");
     ledger.appendEvent({
       agent,
@@ -1737,6 +1893,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
               phones: link.phones().map((p) => ({ id: p.id, name: p.name, paired: p.paired, signed: !!p.fp, signsText: !!p.signsText })),
               grants: grantList(),
               trusts: approvals.trustList(),
+          work: work.list(),
+          skipped: work.waiting().slice(0, 50).map(skippedForPhone),
               shadow: statusExtra().shadow,
               allowances: approvals.allowanceList(),
               watches: watches.list().map((w) => ({ id: w.id, query: w.query, label: w.label })),
@@ -2191,6 +2349,29 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         const ended = shadow.end("ended from the command line");
         if (ended) shadowEnded("ended from the command line");
         return send(res, 200, { ended: !!ended, report: shadow.report(policyNow().detectorTiers) });
+      }
+      // Work time: one yes for a stretch of work. Starting it, and approving what was saved, need root or your phone.
+      if (req.method === "GET" && url.pathname === "/work") return send(res, 200, { work: work.list(), waiting: work.waiting().map(skippedForPhone), recent: work.recent().map((r) => ({ ...r, project: projectOf(r.cwd) })) });
+      if (req.method === "POST" && url.pathname === "/work/start") {
+        const b = JSON.parse(await readBody(req)) as { token?: string; agent?: unknown; cwd?: unknown; minutes?: unknown; push?: unknown };
+        if (!tokenOk(b.token)) return send(res, 403, { error: "Work time means Urd stops asking for a while, so it needs root: sudo urd work, or your phone" });
+        if (state.frozen) return send(res, 409, { error: "Agents are stopped. Resume them first." });
+        const p = typeof b.agent === "string" && typeof b.cwd === "string" ? startWork({ agent: b.agent, cwd: b.cwd, minutes: Number(b.minutes), push: b.push === true }, "You (sudo urd work)") : null;
+        return p ? send(res, 200, { work: work.list().find((x) => x.id === p.id) }) : send(res, 400, { error: "Couldn't start it: work time lasts 30 minutes to 16 hours, in one project folder" });
+      }
+      if (req.method === "POST" && url.pathname === "/work/end") {
+        const b = JSON.parse(await readBody(req)) as { id?: string };
+        return send(res, 200, { ended: endWork(String(b.id ?? "all"), "the dashboard or command line") });
+      }
+      if (req.method === "POST" && url.pathname === "/work/allow") {
+        const b = JSON.parse(await readBody(req)) as { token?: string; seq?: unknown };
+        if (!tokenOk(b.token)) return send(res, 403, { error: "Approving needs root: sudo urd skipped allow NUMBER, or your phone" });
+        const s = allowSkipped(Number(b.seq), "you (sudo urd skipped)");
+        return s ? send(res, 200, { approved: skippedForPhone(s), tool: !!s.tool }) : send(res, 404, { error: "Nothing with that number is waiting, or it can't be approved ahead of time" });
+      }
+      if (req.method === "POST" && url.pathname === "/work/dismiss") {
+        const b = JSON.parse(await readBody(req)) as { id?: string };
+        return send(res, 200, { dismissed: dismissSkipped(String(b.id ?? "")) });
       }
       if (req.method === "POST" && url.pathname === "/trust/end") {
         const b = JSON.parse(await readBody(req)) as { id?: string };

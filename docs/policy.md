@@ -150,6 +150,17 @@ afterSecret:
 
 [What Urd compares, and what it can miss](how-it-works.md#after-an-agent-reads-a-secret).
 
+## Fewer questions
+
+```yaml
+unclear: rewrite        # a command Urd can't read goes back to the agent to write out plainly
+                        # ask: ask you straight away
+leavingSandbox: daily   # leaving Claude Code's sandbox asks once a day in each project
+                        # ask: ask every time
+```
+
+[Commands Urd can't read](how-it-works.md#commands-urd-cant-read), and [the sandbox](how-it-works.md#claude-codes-sandbox).
+
 ## Snapshots
 
 ```yaml

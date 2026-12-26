@@ -19,6 +19,9 @@ import type { LedgerEntry } from "./ledger.js";
 import { userHome } from "./paths.js";
 import type { ToolCall, Verdict } from "./types.js";
 
+/** A command Urd couldn't read, sent back for the agent to write plainly: not a block. */
+const SENT_BACK = /^Sent back to be written plainly/;
+
 // ---------------------------------------------------------------------------
 // Network domains
 // ---------------------------------------------------------------------------
@@ -315,7 +318,7 @@ export function digestFacts(entries: Array<LedgerEntry & { explain?: string | nu
   for (const e of calls) {
     if (e.decision === "pass") continue;
     const ans = e.decision === "ask" ? answerOf(e.seq) : null;
-    const outcome = e.decision === "deny" ? "blocked by Urd" : ans === "allow" ? "approved by you" : ans === "abandoned" ? "may have run (the agent stopped waiting)" : ans ? "denied" : "asked in the terminal";
+    const outcome = e.decision === "deny" && SENT_BACK.test(e.summary) ? "sent back to be written plainly" : e.decision === "deny" ? "blocked by Urd" : ans === "allow" ? "approved by you" : ans === "abandoned" ? "may have run (the agent stopped waiting)" : ans ? "denied" : "asked in the terminal";
     if (ans === "allow") approved++;
     else if (ans === "abandoned") mayHaveRun++;
     else if (ans) denied++;
@@ -328,7 +331,7 @@ export function digestFacts(entries: Array<LedgerEntry & { explain?: string | nu
     agents: [...by.values()].sort((a, b) => b.calls - a.calls),
     approved,
     denied,
-    blocked: calls.filter((e) => e.decision === "deny").length,
+    blocked: calls.filter((e) => e.decision === "deny" && !SENT_BACK.test(e.summary)).length,
     mayHaveRun,
     notable: notable.slice(-30),
     alerts: recent.filter((e) => e.tool === "Alert").map((e) => tame(redactSecrets(e.summary), 300)).slice(-10),

@@ -20,6 +20,8 @@ export interface Grant {
   project: string;
   /** The command, file, tool or website it covers. */
   scope: Scope;
+  /** For one time only: a yes to something saved while the agent worked. */
+  once?: boolean;
 }
 
 export interface Allowance {

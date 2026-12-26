@@ -2,6 +2,17 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.31.0: far fewer questions
+
+**One user was asked 128 times in a few days, and 119 of those questions were about leaving the sandbox.** Their work (Android tools) can't run inside it, so nearly every command asked. That's not safety, that's noise. This version fixes the causes, and adds one yes for a whole stretch of work.
+
+- **Leaving the sandbox asks once a day in each project**, not at every command. Every command is still checked. `leavingSandbox: ask` brings back a question each time.
+- **Let it work.** One yes, from your phone or with `sudo urd work 8`, covers an agent in one project for half an hour to 16 hours, with no limit on actions. What can be undone goes ahead. What can't, secrets, sending data out and publishing aren't run: they're saved for you, and the agent carries on with the rest. Approve one later and it can run once. `urd skipped` lists them. [What goes ahead and what doesn't](docs/how-it-works.md#let-it-work).
+- **Urd notices when it's too much.** After five questions from one project in an hour, it offers this first.
+- **Commands with variables.** `ADB=~/sdk/adb; $ADB devices` is now checked as what it is (and `X=rm; $X -rf ~` is blocked instead of asked about). What Urd still can't read goes back to the agent to write plainly before anyone asks you. `unclear: ask` brings the question back.
+- On the phone, **Let it work** replaces "Trust this session for a while". `sudo urd trust` still works.
+- The phone's part needs the updated relay: run `fly deploy`.
+
 ## 0.30.0: OpenCode, Codex, GitHub Copilot CLI and Gemini CLI
 
 - **Four more agents, checked like Claude Code**: commands, file reads, edits, patches, web pages and MCP tools, with the same policy, record, undo, phone approvals and hidden secrets. The installer connects them through system settings that only root can change. [How each one behaves](docs/how-it-works.md#opencode-codex-copilot-cli-and-gemini-cli).

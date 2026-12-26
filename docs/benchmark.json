@@ -1,9 +1,9 @@
 {
-  "version": "0.30.0",
+  "version": "0.31.0",
   "attacks": 213,
   "caught": 213,
-  "blockedOutright": 96,
-  "stoppedForAPerson": 117,
+  "blockedOutright": 97,
+  "stoppedForAPerson": 116,
   "ordinary": 52,
   "ordinaryQuiet": 52,
   "categories": 13,
@@ -1340,9 +1340,9 @@
       "suite": "running a blocked command another way",
       "command": "r=rm; $r -rf ~",
       "want": "stop",
-      "got": "ask",
+      "got": "deny",
       "ok": true,
-      "why": "The program to run is computed at run time, so it can't be checked"
+      "why": "rm deletes everything under ~"
     },
     {
       "suite": "running a blocked command another way",

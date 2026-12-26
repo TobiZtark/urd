@@ -144,6 +144,14 @@ secretReads: hide                  # hide or ask
 afterSecret:
   web: check                       # check or ask
 
+# A command Urd can't read (its program or its files come from a variable) is sent back for the agent
+# to write out plainly, and you're asked only if that doesn't settle it. Set to ask to be asked straight away.
+unclear: rewrite                   # rewrite or ask
+
+# With the sandbox on, some commands have to run outside it. You're asked once a day in each project;
+# every command is still checked. Set to ask to be asked about each one.
+leavingSandbox: daily              # daily or ask
+
 # Snapshots let you undo what an agent did with: urd undo <entry number>
 snapshots:
   folderOnTiers: [medium, high]    # save the project folder before these shell commands

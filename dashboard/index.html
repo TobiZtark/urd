@@ -299,6 +299,14 @@
         <h2>Shadow mode</h2>
         <div id="shadow"></div>
       </section>
+      <section id="work-sec" hidden>
+        <h2>Working without asking</h2>
+        <div id="work"></div>
+      </section>
+      <section id="skipped-sec" hidden>
+        <h2>Saved for you</h2>
+        <div id="skipped"></div>
+      </section>
       <section id="trusts-sec" hidden>
         <h2>Trusted sessions</h2>
         <div id="trusts"></div>
@@ -660,6 +668,12 @@ function renderSide() {
   const sh = status.shadow && status.shadow.until > now ? status.shadow : null;
   $("shadow-sec").hidden = !sh;
   if (sh) $("shadow").replaceChildren(listOf([sh], (s) => ["On while Urd learns how you work", `Until ${clock(s.until)}. ${s.quiet} everyday actions let through and recorded so far; risky ones still ask. See what it found: urd shadow`, btn("End", "", async () => { await post("/shadow/end", {}); poll(); })]));
+  const work = (status.work || []).filter((w) => w.until > now);
+  $("work-sec").hidden = !work.length;
+  $("work").replaceChildren(listOf(work, (w) => [`${agentName(w.agent)} in ${w.project}`, `Until ${clock(w.until)}${w.push ? ", and it may push to main" : ""}. ${w.approved} approved without asking, ${w.waiting} saved for you`, btn("End", "", async () => { await post("/work/end", { id: w.id }); poll(); })]));
+  const skipped = status.skipped || [];
+  $("skipped-sec").hidden = !skipped.length;
+  $("skipped").replaceChildren(listOf(skipped, (s) => [s.explain.replace(/\.$/, ""), `${agentName(s.agent)} in ${s.project}. ${s.why}. ${s.canApprove ? `Approve it on your phone, or: sudo urd skipped allow ${s.seq}` : "It has to be asked about when it happens"}`, btn("Remove", "", async () => { await post("/work/dismiss", { id: String(s.seq) }); poll(); })]));
   const trusts = (status.trusts || []).filter((t) => t.until > now);
   $("trusts-sec").hidden = !trusts.length;
   $("trusts").replaceChildren(listOf(trusts, (t) => [`${agentName(t.agent)} in ${t.project}`, `Until ${clock(t.until)}, ${t.used} of ${t.limit} actions approved without asking`, btn("End", "", async () => { await post("/trust/end", { id: t.id }); poll(); })]));

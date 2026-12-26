@@ -14,6 +14,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { parseWork } from "./daemon/work.js";
 import * as uc from "./urd-crypto.js";
 import { challengeFor, needsSignature, shownDigest, signedText, verifyAssertion, type FingerprintKey } from "./webauthn.js";
 
@@ -93,6 +94,10 @@ export interface ApprovalRequest {
   diff?: { file: string; kind: string; added: number; removed: number; lines: string[]; more: number; hidden?: string; note?: string; summary: string } | null;
   /** The session can be trusted for a while from this request. */
   canTrust?: boolean;
+  /** "Let it work" can be started from this request: the folder it would cover. */
+  canWork?: string;
+  /** Questions from this project in the last hour, when it's enough to offer work time first. */
+  askHour?: number;
   /** Why this came to the phone although requests are set to go to your computer. */
   phoneBecause?: string;
   /** For a plan waiting for your go-ahead: the plan, as the agent wrote it. */
@@ -101,7 +106,9 @@ export interface ApprovalRequest {
 
 /** A sealed command from a trusted phone, already checked for freshness and replays. */
 export interface PhoneCommand {
-  type: "freeze" | "resume" | "hello" | "revoke" | "mode" | "stop" | "unstop" | "deny-all" | "remove-allowance" | "trust-site" | "mute" | "watch-add" | "watch-remove" | "end-trust" | "end-shadow";
+  type: "freeze" | "resume" | "hello" | "revoke" | "mode" | "stop" | "unstop" | "deny-all" | "remove-allowance" | "trust-site" | "mute" | "watch-add" | "watch-remove" | "end-trust" | "end-shadow" | "work" | "work-end" | "work-allow" | "work-dismiss";
+  /** For work: how long, and whether it may push. */
+  work?: { minutes: number; push: boolean };
   /** For watch-add: the search to save. */
   query?: string;
   scope?: string;
@@ -193,7 +200,7 @@ export class PhoneLink {
   private configMtime = -2;
   private keys = new Map<string, CryptoKey>(); // phone id -> session key
   private privateKey: CryptoKey | null = null;
-  private waiting = new Map<string, (a: "allow" | "deny", minutes?: number, always?: boolean, trust?: number) => void>();
+  private waiting = new Map<string, (a: "allow" | "deny", minutes?: number, always?: boolean, trust?: number, work?: { minutes: number; push: boolean }) => void>();
   /** Fingerprints of the requests waiting, as they were sent: what a yes has to be about. */
   private shown = new Map<string, string>();
   private proofs = new Map<string, AnswerProof>();
@@ -357,12 +364,13 @@ export class PhoneLink {
   async requestApproval(
     r: ApprovalRequest,
     o: { timeoutMs?: number; signal?: AbortSignal; cancel?: AbortSignal; move?: AbortSignal } = {},
-  ): Promise<{ answer: PhoneAnswer; minutes?: number; always?: boolean; trust?: number; proof?: AnswerProof }> {
+  ): Promise<{ answer: PhoneAnswer; minutes?: number; always?: boolean; trust?: number; work?: { minutes: number; push: boolean }; proof?: AnswerProof }> {
     await this.refresh();
     if (!this.paired()) return { answer: "unreachable" };
     let minutes: number | undefined;
     let always = false;
     let trust: number | undefined;
+    let work: { minutes: number; push: boolean } | undefined;
     const id = crypto.randomUUID();
     const request = { type: "approval", id, ...r };
     this.shown.set(id, shownDigest(request));
@@ -389,7 +397,8 @@ export class PhoneLink {
       // You switched requests to your computer: it's asked there instead.
       const onMove = () => finish("moved");
       o.move?.addEventListener("abort", onMove);
-      this.waiting.set(id, (a, m, al, tr) => {
+      this.waiting.set(id, (a, m, al, tr, w) => {
+        work = w;
         minutes = m;
         always = !!al;
         trust = tr;
@@ -407,7 +416,7 @@ export class PhoneLink {
     void this.sendAll("resolved", { type: "resolved", id, result }, 600);
     const proof = this.proofs.get(id);
     this.proofs.delete(id);
-    return { answer: result, ...(proof ? { proof } : {}), minutes: result === "allow" ? minutes : undefined, always: result === "allow" && always, trust: result === "allow" ? trust : undefined };
+    return { answer: result, ...(proof ? { proof } : {}), minutes: result === "allow" ? minutes : undefined, always: result === "allow" && always, trust: result === "allow" ? trust : undefined, work: result === "allow" ? work : undefined };
   }
 
   /** Send an alert or the daily digest to the phone (it makes the phone buzz). */
@@ -547,7 +556,7 @@ export class PhoneLink {
       if (!decision || !settle) return "ignored: no such request waiting";
       const minutes = Number(msg.minutes);
       const trust = Number(msg.trust);
-      settle(decision, Number.isFinite(minutes) && minutes > 0 ? Math.min(minutes, 60) : undefined, msg.always === true, [15, 30, 60].includes(trust) ? trust : undefined);
+      settle(decision, Number.isFinite(minutes) && minutes > 0 ? Math.min(minutes, 60) : undefined, msg.always === true, [15, 30, 60].includes(trust) ? trust : undefined, parseWork(msg.trust) ?? undefined);
       return `answer: ${decision}`;
     }
     // A question, such as a search of the record. Read-only; the answer goes to the phone that asked.
@@ -568,7 +577,7 @@ export class PhoneLink {
       await this.sendTo(phone.id, "result", { type: "result", requestId, ...answer }, 300);
       return "query: search";
     }
-    if (m.kind === "command" && ["freeze", "resume", "hello", "revoke", "mode", "stop", "unstop", "deny-all", "remove-allowance", "trust-site", "mute", "watch-add", "watch-remove", "end-trust", "end-shadow"].includes(String(msg.type))) {
+    if (m.kind === "command" && ["freeze", "resume", "hello", "revoke", "mode", "stop", "unstop", "deny-all", "remove-allowance", "trust-site", "mute", "watch-add", "watch-remove", "end-trust", "end-shadow", "work", "work-end", "work-allow", "work-dismiss"].includes(String(msg.type))) {
       const str = (k: string) => (typeof msg[k] === "string" ? (msg[k] as string) : undefined);
       this.opts.onCommand({
         type: msg.type as PhoneCommand["type"],
@@ -582,6 +591,7 @@ export class PhoneLink {
         cwd: str("cwd"),
         id: str("id"),
         host: str("host"),
+        work: parseWork(msg.trust) ?? undefined,
         minutes: typeof msg.minutes === "number" ? msg.minutes : undefined,
         query: typeof msg.query === "string" ? msg.query.slice(0, 300) : undefined,
       });
