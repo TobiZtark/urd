@@ -421,7 +421,7 @@ function missing(must: NonNullable<SnapshotRequest["mustHave"]>, root: string, c
     } catch {
       return "git couldn't say which folder it would clean";
     }
-    if (!top || realPlace(top) !== real) return `git would clean ${top || "another folder"}, not this one`;
+    if (!top || realPlace(top) !== real) return `git would clean another folder, not this one${top ? `: ${top}` : ""}`;
     if (lost.length) return `it could delete ${lost[0]![0]}: ${lost[0]![1]}`;
   }
   for (const t of must.targets) {
