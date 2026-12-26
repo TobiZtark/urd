@@ -133,7 +133,7 @@ These four are connected through system-wide settings that belong to root, so an
 
 ## Let it work
 
-Being asked every few minutes doesn't make you safer: after a while you tap yes without reading. So you can give one yes for a stretch of work, from half an hour to 16 hours:
+Being asked every few minutes doesn't make you safer: after a while you tap yes without reading. So you can let the agent cook: give one yes for a stretch of work, from half an hour to 16 hours.
 
 - **On your phone:** open the Urd app and tap **Let it work…** next to the project, or tap **Approve, and let it work without asking…** on a request. It's signed with your fingerprint, like any Approve.
 - **In Terminal:** `sudo urd work 8`, or `sudo urd work morning` for until 8 am. An agent can't start it.

@@ -150,6 +150,19 @@ p { margin: 0; }
 .pcard .pbtn { min-height: 46px; font-size: 15px; cursor: default; }
 .phone > .pbtn.stop { cursor: default; }
 
+/* Let it cook: a second row of the phone section */
+.cook { margin-top: 96px; }
+.cook h3 { font-size: clamp(30px, 3.2vw, 46px); line-height: 1.08; }
+.cook .cook-text { order: 2; }
+.ptitle { font-weight: 700; font-size: 15px; margin: 16px 4px 8px; }
+.pcard.calm { border-color: var(--app-line); }
+.pcard.calm .what { font-size: 16px; margin: 0; }
+.pcard.calm .what.next { border-top: 1px solid var(--app-line); margin-top: 14px; padding-top: 14px; }
+.pcard.calm .why { color: var(--app-muted); margin-top: 4px; }
+.pcard .acts { display: flex; gap: 8px; margin-top: 10px; }
+.pcard .acts .pbtn { min-height: 38px; padding: 0 14px; font-size: 14px; }
+@media (max-width: 960px) { .cook { margin-top: 72px; } .cook .cook-text { order: 0; } }
+
 /* Threads */
 .threads { position: relative; background: var(--ink); color: #eef2fb; overflow: hidden; }
 .threads .lede { color: #b9c4de; }

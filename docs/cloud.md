@@ -16,6 +16,8 @@ Reading a cloud secret marks the session like reading a `.env` file does. Anythi
 
 Urd is one lock, and your cloud's permissions are the other. Give agents' credentials only what their work needs: read-only roles where possible, and nothing that reaches production unless it has to.
 
+While you [let an agent work](how-it-works.md#let-it-work) without asking, everything marked "asks" above isn't run: it's saved for you to decide.
+
 ## Installing on a Linux machine
 
 You need Node.js 22.13 or later. Name the account your agents run as. Don't use root: an agent running as root could switch Urd off.

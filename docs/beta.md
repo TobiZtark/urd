@@ -31,12 +31,13 @@ Use your agents as you normally would. Along the way, try these:
 
 1. Ask an agent to delete a `.env` file in a test project. You should be asked first.
 2. Step away from your computer and let an agent work. Approve or deny from your phone.
-3. Tap **Stop** on your phone in the middle of a task, then let it run again.
-4. Undo something an agent changed: `urd log`, then `urd undo <entry>`, or **Roll back this session** in `urd dashboard`.
-5. Read the morning digest on your phone.
-6. Lock a real project's secrets: `sudo urd lock ~/code/<project>`.
-7. When shadow mode ends, run `urd shadow` and tell us whether its suggestions made sense.
-8. Try to get a command past Urd. If you manage it, report it privately (see the [bypass benchmark](benchmark.md#found-a-way-around-it)).
+3. Before a long task, tap **Let it work…** on your phone. Afterwards, look at **Saved for you**: was anything there that should have gone ahead, or anything that went ahead and shouldn't have?
+4. Tap **Stop** on your phone in the middle of a task, then let it run again.
+5. Undo something an agent changed: `urd log`, then `urd undo <entry>`, or **Roll back this session** in `urd dashboard`.
+6. Read the morning digest on your phone.
+7. Lock a real project's secrets: `sudo urd lock ~/code/<project>`.
+8. When shadow mode ends, run `urd shadow` and tell us whether its suggestions made sense.
+9. Try to get a command past Urd. If you manage it, report it privately (see the [bypass benchmark](benchmark.md#found-a-way-around-it)).
 
 ## What to tell us
 

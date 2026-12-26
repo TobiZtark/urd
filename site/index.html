@@ -126,7 +126,6 @@
       <div class="points">
         <p><strong>Private.</strong> End-to-end encrypted. Pair with your fingerprint or face, and it signs every Approve. Your computer checks the signature against the exact request.</p>
         <p><strong>Undo.</strong> <code>urd undo</code> puts files back. The dashboard rolls back everything one session did.</p>
-        <p><strong>Let it work.</strong> One yes covers a project for hours, or until morning. What can be undone goes ahead. Passwords and keys, sending data out and publishing are saved for you to decide, and the agent carries on with the rest.</p>
         <p><strong>A quiet start.</strong> In shadow mode, Urd records everyday actions for the first 48 hours without asking about them. Then Urd suggests which questions to keep.</p>
       </div>
     </div>
@@ -150,6 +149,38 @@
           </div>
         </div>
         <span class="pbtn stop">Stop all agents</span>
+      </div>
+    </div>
+  </div>
+  <div class="wrap two cook" id="let-it-cook">
+    <div class="cook-text">
+      <h3>Going to bed? Let&nbsp;it&nbsp;cook.</h3>
+      <p class="lede">Tap <strong>Let it work…</strong> and one yes covers an agent in one project, for 2 hours, 8 hours or until 8 in the morning. Urd stops asking you, and the agent keeps going.</p>
+      <div class="points">
+        <p><strong>Goes ahead.</strong> Everyday work, deleting files inside the project, stopping programs and leaving the sandbox. Urd copies the project before a delete so you can undo it (not secrets files or downloaded packages), and records everything.</p>
+        <p><strong>Saved for you.</strong> Real passwords and keys, sending data out, publishing, wiping databases and force pushes don't run. The agent skips them and carries on, and you find them in a list.</p>
+        <p><strong>Still blocked.</strong> Deleting your home folder, or switching Urd off.</p>
+        <p><strong>Yours to start.</strong> With your fingerprint on your phone, or <code>sudo urd work 8</code> on your computer. An agent can't start it, and you can end it any time.</p>
+      </div>
+    </div>
+    <div class="phone-wrap">
+      <div class="phone" aria-label="What the Urd phone app shows while an agent works without asking">
+        <img src="urd-logo-dark.svg" alt="Urd" width="62" height="20" class="phone-logo">
+        <div class="ptitle">Let it work</div>
+        <div class="pcard calm">
+          <div class="what">Claude Code in shop</div>
+          <p class="why">Working without asking until 08:00 AM. 41 approved so far, 2 saved for you.</p>
+          <div class="acts"><span class="pbtn">End now</span></div>
+        </div>
+        <div class="ptitle">Saved for you</div>
+        <div class="pcard calm">
+          <div class="what">Send data.json to api.example.com</div>
+          <div class="pcmd">curl -X POST https://api.example.com/upload -d @data.json</div>
+          <div class="acts"><span class="pbtn">Approve</span><span class="pbtn">Remove</span></div>
+          <div class="what next">Replace the shared copy of the branch checkout with the one on this computer</div>
+          <div class="pcmd">git push --force origin checkout</div>
+          <div class="acts"><span class="pbtn">Approve</span><span class="pbtn">Remove</span></div>
+        </div>
       </div>
     </div>
   </div>
@@ -258,7 +289,7 @@
       <p class="lede">On a Mac or Linux, with Node.js 22.13 or later. The installer runs as administrator, so read it first: <a href="https://github.com/TobiZtark/urd/blob/main/docs/how-it-works.md#what-the-installer-changes">every file and setting it changes</a> is listed.</p>
       <div class="points">
         <p><strong>Prefer a signed download?</strong> <a href="https://github.com/TobiZtark/urd/blob/main/docs/releases.md#checking-a-release-before-installing">Check and install a release</a>. Urd isn't on npm or Homebrew yet.</p>
-        <p><strong>Want a harder wall?</strong> <code>sudo urd sandbox on</code> has your system stop Claude Code's commands from changing files outside your project, unless your Claude Code settings allow it (temporary folders and package caches stay open). Leaving the sandbox asks you.</p>
+        <p><strong>Want a harder wall?</strong> <code>sudo urd sandbox on</code> has your system stop Claude Code's commands from changing files outside your project, unless your Claude Code settings allow it (temporary folders and package caches stay open). Leaving the sandbox asks you, once a day in each project.</p>
       </div>
     </div>
     <div>
