@@ -22,7 +22,7 @@ It runs on your machine, approvals can come from your phone, and if Urd can't ch
 | `rm -rf ~`, change Urd or the agent's own settings, wipe a disk | Blocks it |
 
 - **Approve from your phone.** When you're away, requests go to your phone, end-to-end encrypted. See the exact command and the file changes, then Approve or Deny. Your fingerprint or face signs each Approve, and your computer checks it against the exact request. Approve an agent's plan once and let it work on it for a while. One button stops every agent.
-- **Going to bed? Let it cook.** Tap **Let it work…** on your phone, or run `sudo urd work 8`: one yes covers an agent in one project for hours, or until morning. What can be undone goes ahead and is recorded. Secrets, sending data out, publishing and admin access aren't run: they're saved in a list for you, and the agent carries on with the rest. [What goes ahead and what doesn't](docs/how-it-works.md#let-it-work).
+- **Going to bed? Let it cook.** Tap **Let it cook…** on your phone, or run `sudo urd cook 8`: one yes covers an agent in one project for hours, or until morning. What can be undone goes ahead and is recorded. Secrets, sending data out, publishing and admin access aren't run: they're saved in a list for you, and the agent carries on with the rest. [What goes ahead and what doesn't](docs/how-it-works.md#let-it-cook).
 - **Smaller yeses too.** Approve one command, file or tool for 10 minutes or for good.
 - **Undo.** Urd saves a copy before changes, so `urd undo` puts files back, or rolls back everything one agent session did. Folder snapshots leave out secrets files unless you ask for them.
 - **Shadow mode, for a quiet start.** For the first 48 hours Urd doesn't ask about everyday actions, only records them, then suggests a policy that fits how you work, so the questions that remain are worth reading. Dangerous actions are still blocked, and secrets, sending data out and pushes to protected branches still ask.
@@ -65,7 +65,7 @@ urd shadow              What shadow mode let through, and the policy changes it 
 urd tree                Which agent started which
 urd stop --family ...   Stop a session and every agent it started
 urd freeze              Stop every agent now (sudo urd resume to let them run again)
-sudo urd work 8         Let an agent work for 8 hours without asking you
+sudo urd cook 8         Let an agent work for 8 hours without asking you
 urd skipped             What was saved for you to decide
 urd away                Send approvals to your phone
 sudo urd pair --relay URL    Pair your phone (again, to turn on fingerprint signing)

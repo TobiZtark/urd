@@ -50,7 +50,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.31.0";
+export const VERSION = "0.31.1";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -628,7 +628,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     const top = Object.entries(p.did).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([x, n]) => x.replace(/\.$/, "") + (n > 1 ? ` (${n} times)` : ""));
     const left = work.waiting().filter((s) => s.agent === p.agent && within(s.cwd, p.cwd) && s.at >= p.started).length;
     const text =
-      `Work time for ${agentLabel(p.agent)} in ${p.project} ended (${why}). ` +
+      `Let it cook ended for ${agentLabel(p.agent)} in ${p.project} (${why}). ` +
       (p.approved ? `${p.approved} action${p.approved === 1 ? "" : "s"} went ahead without asking: ${top.join("; ")}${Object.keys(p.did).length > 4 ? "; and more" : ""}. They're in the record from #${p.firstSeq}. ` : "Nothing needed it. ") +
       (left ? `${left} thing${left === 1 ? " was" : "s were"} left for you to decide.` : "Nothing was left for you to decide.");
     const e = ledger.appendEvent({ agent: "user", tool: "Approval", input: { work: p.id, ended: why, approved: p.approved, left }, tier: "low", decision: "recorded", summary: text, cwd: p.cwd });
@@ -1236,8 +1236,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       const explain = explainCall(call, verdict);
       const g = ledger.appendEvent({ agent: "user", tool: "Approval", input: { of: entry.seq, answer: "allow", work: pass.id }, tier: "low", decision: "recorded", summary: `#${entry.seq} approved because you let ${agentLabel(agent)} work in ${pass.project} until ${until}`, session_id: call.session_id ?? null, cwd: call.cwd ?? null });
       log(`#${g.seq} ${g.summary}`);
-      noteDecision({ seq: entry.seq, at: Date.now(), explain, outcome: "approved (work time)", agent, project: projectOf(call.cwd) });
-      response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: `Approved: you let it work here until ${until} (Urd #${entry.seq})` } };
+      noteDecision({ seq: entry.seq, at: Date.now(), explain, outcome: "approved (let it cook)", agent, project: projectOf(call.cwd) });
+      response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: `Approved: you let it cook here until ${until} (Urd #${entry.seq})` } };
       work.did(pass, entry.seq, explain);
     }
     // You trusted this session for a while: approved, recorded, and counted towards the trust's limit.
@@ -1400,7 +1400,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       const out = response.hookSpecificOutput as { permissionDecision?: string; permissionDecisionReason?: string } | undefined;
       if (out?.permissionDecision === "ask" && out.permissionDecisionReason) {
         if (daily) out.permissionDecisionReason += ` If you say yes, Urd won't ask about leaving the sandbox in ${projectOf(root)} again for 24 hours. It still checks every command.`;
-        if (askHour >= OFFER_AT) out.permissionDecisionReason += ` That's ${askHour} questions in an hour here. To let it work without asking you, run in Terminal: sudo urd work 8`;
+        if (askHour >= OFFER_AT) out.permissionDecisionReason += ` That's ${askHour} questions in an hour here. To let it cook without asking you, run in Terminal: sudo urd cook 8`;
       }
     }
     phone: if (!pass && !viaCompany && !grant && !standing && !trust && !shadowed && verdict.decision === "ask" && (awayNow || opts.phoneEvenIfHere) && (await link.refresh())) {
@@ -2354,10 +2354,10 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       if (req.method === "GET" && url.pathname === "/work") return send(res, 200, { work: work.list(), waiting: work.waiting().map(skippedForPhone), recent: work.recent().map((r) => ({ ...r, project: projectOf(r.cwd) })) });
       if (req.method === "POST" && url.pathname === "/work/start") {
         const b = JSON.parse(await readBody(req)) as { token?: string; agent?: unknown; cwd?: unknown; minutes?: unknown; push?: unknown };
-        if (!tokenOk(b.token)) return send(res, 403, { error: "Work time means Urd stops asking for a while, so it needs root: sudo urd work, or your phone" });
+        if (!tokenOk(b.token)) return send(res, 403, { error: "Let it cook means Urd stops asking for a while, so it needs root: sudo urd cook, or your phone" });
         if (state.frozen) return send(res, 409, { error: "Agents are stopped. Resume them first." });
-        const p = typeof b.agent === "string" && typeof b.cwd === "string" ? startWork({ agent: b.agent, cwd: b.cwd, minutes: Number(b.minutes), push: b.push === true }, "You (sudo urd work)") : null;
-        return p ? send(res, 200, { work: work.list().find((x) => x.id === p.id) }) : send(res, 400, { error: "Couldn't start it: work time lasts 30 minutes to 16 hours, in one project folder" });
+        const p = typeof b.agent === "string" && typeof b.cwd === "string" ? startWork({ agent: b.agent, cwd: b.cwd, minutes: Number(b.minutes), push: b.push === true }, "You (sudo urd cook)") : null;
+        return p ? send(res, 200, { work: work.list().find((x) => x.id === p.id) }) : send(res, 400, { error: "Couldn't start it: it lasts 30 minutes to 16 hours, in one project folder" });
       }
       if (req.method === "POST" && url.pathname === "/work/end") {
         const b = JSON.parse(await readBody(req)) as { id?: string };

@@ -303,7 +303,7 @@ function render() {
     ...work.map((x) =>
       row("✓", "ok", `${agentName(x.agent)} in ${x.project}`, `Working without asking until ${clock(x.until)}${x.push ? ", and it may push to main" : ""}. ${x.approved} approved so far, ${x.waiting} saved for you.`, [button("End now", "", () => command({ type: "work-end", id: x.id }, "Ended. A summary is on its way."))])),
     ...could.map((r) =>
-      row("·", "ok", `${agentName(r.agent)} in ${r.project}`, "Asks you about risky actions.", [button("Let it work…", "", () => openWorkSheet(r, r.cwd))])));
+      row("·", "ok", `${agentName(r.agent)} in ${r.project}`, "Asks you about risky actions.", [button("Let it cook…", "", () => openWorkSheet(r, r.cwd))])));
 
   // What was saved for you while an agent worked. Nothing here runs by itself.
   const saved = st.skipped || [];
@@ -475,7 +475,7 @@ function approvalCard(a) {
   const bar = el("div");
   timer.append(bar);
   const tl = el("div", "timeleft");
-  const working = a.canWork ? button("Approve, and let it work without asking…", a.askHour ? "" : "text", () => openWorkSheet(a, a.canWork, a)) : null;
+  const working = a.canWork ? button("Approve, and let it cook…", a.askHour ? "" : "text", () => openWorkSheet(a, a.canWork, a)) : null;
   const answerRow = el("div", "answer");
   answerRow.append(button("Deny", "", () => answer(a, "deny")), button("Approve", "go", () => answer(a, "allow")));
   const also = el("div", "also");
@@ -559,7 +559,7 @@ function openTrustSheet(a) {
 
 // --- Work sheet: one yes for a stretch of work, from a request or from the home screen ---
 function openWorkSheet(who, folder, request) {
-  $("sheet-title").textContent = `Let ${agentName(who.agent)} work in ${who.project || projectOf(folder)}`;
+  $("sheet-title").textContent = `Let ${agentName(who.agent)} cook in ${who.project || projectOf(folder)}`;
   const intro = el("div", "sheet-intro");
   intro.append(
     el("p", "", `${request ? "This request is approved, and Urd" : "Urd"} won't ask you about ${agentName(who.agent)} in this folder until then. It covers every session there and the helpers they start.`),
@@ -587,7 +587,7 @@ function openWorkSheet(who, folder, request) {
       if (request) return void answer(request, "allow", { trust });
       try {
         if (!(await confirmIdentity())) return;
-        await command({ type: "work", agent: who.agent, cwd: folder, id: `${who.agent}|${folder}`, trust }, "Sent. It shows under Let it work once your computer confirms.");
+        await command({ type: "work", agent: who.agent, cwd: folder, id: `${who.agent}|${folder}`, trust }, "Sent. It shows under Let it cook once your computer confirms.");
       } catch (e) {
         error(e.message);
       }
@@ -678,7 +678,7 @@ async function answer(a, decision, extra = {}) {
     await reply("reply", { type: "reply", id: a.id, decision, ...extra, ...shown });
     answered.add(a.id);
     approvals.delete(a.id);
-    note(decision === "deny" ? "Denied." : works ? "Approved, and it can work without asking. What needs you is saved under Saved for you." : extra.trust ? `Approved, and this session is trusted for ${extra.trust} minutes. End it any time under Trusted sessions.` : extra.minutes ? `Approved, and ${a.covers || "the same kind of action"} for ${extra.minutes} minutes.` : extra.always ? "Approved, and always allowed here from now on." : "Approved.");
+    note(decision === "deny" ? "Denied." : works ? "Approved, and now it can cook. What needs you is saved under Saved for you." : extra.trust ? `Approved, and this session is trusted for ${extra.trust} minutes. End it any time under Trusted sessions.` : extra.minutes ? `Approved, and ${a.covers || "the same kind of action"} for ${extra.minutes} minutes.` : extra.always ? "Approved, and always allowed here from now on." : "Approved.");
     render();
   } catch (e) {
     error(e.message);

@@ -99,9 +99,9 @@ Usage:
   urd watch [add WORDS]         Saved searches: get an alert whenever an agent does this (sudo urd watch remove ID)
   sudo urd shadow on [--hours=48]  Quiet start: let everyday actions through and record them, then suggest a
                                 policy that fits how you work. urd shadow (report), urd shadow off, sudo urd shadow apply
-  sudo urd work [HOURS|morning] Let an agent work in a project without asking you, until then. What can't be undone,
+  sudo urd cook [HOURS|morning] Let an agent work in a project without asking you, until then. What can't be undone,
                                 secrets, sending data out and publishing are saved for you, not run. --push lets it
-                                push to main. urd work --list, urd work --end
+                                push to main. urd cook --list, urd cook --end
   urd skipped                   What was saved for you. sudo urd skipped allow NUMBER, urd skipped clear
   sudo urd trust [15|30|60]     Stop asking about the agent session that asked last, for a while (secrets, sending
                                 data out, publishing and admin access still ask). urd trust --list, urd trust --end
@@ -954,7 +954,8 @@ If something you need stops working: sudo urd sandbox off`);
     case "trust":
       return trustCommand(args);
 
-    case "work":
+    case "cook":
+    case "work": // its name in 0.31.0
       return workCommand(args);
 
     case "skipped":
@@ -1924,7 +1925,7 @@ async function unenrollCommand(): Promise<number> {
 
 type WorkInfo = { work: Array<{ id: string; agent: string; project: string; cwd: string; until: number; push: boolean; approved: number; waiting: number }>; waiting: Array<{ seq: number; at: number; agent: string; project: string; explain: string; why: string; what: string; times: number; canApprove: boolean }>; recent: Array<{ agent: string; cwd: string; project: string; at: number }> };
 
-/** Let an agent work in a project for a stretch, without being asked: sudo urd work 8 */
+/** Let an agent work in a project for a stretch, without being asked: sudo urd cook 8 */
 async function workCommand(args: string[]): Promise<number> {
   const ep = endpointFrom(args);
   const words = args.filter((a) => !a.startsWith("--"));
@@ -1936,9 +1937,9 @@ async function workCommand(args: string[]): Promise<number> {
     return 0;
   }
   if (args.includes("--list") || (!words.length && info.work.length)) {
-    if (!info.work.length) console.log("No agent is working without asking right now. Start with: sudo urd work 8");
+    if (!info.work.length) console.log("No agent is working without asking right now. Start with: sudo urd cook 8");
     for (const w of info.work) console.log(`${w.id}  ${agentLabel(w.agent)} in ${w.cwd}, until ${when(w.until)}${w.push ? ", may push to main" : ""}. ${w.approved} approved without asking, ${w.waiting} saved for you.`);
-    if (info.work.length) console.log("\nEnd it: urd work --end   What was saved for you: urd skipped");
+    if (info.work.length) console.log("\nEnd it: urd cook --end   What was saved for you: urd skipped");
     return 0;
   }
   // 8, 1.5 or morning (the next 8 o'clock).
@@ -1950,13 +1951,13 @@ async function workCommand(args: string[]): Promise<number> {
     if (t.getTime() - Date.now() < 30 * 60_000) t.setDate(t.getDate() + 1);
     minutes = Math.min(960, Math.round((t.getTime() - Date.now()) / 60_000));
   }
-  if (!(minutes >= 30 && minutes <= 960)) return console.error("Say for how long: sudo urd work 8 (half an hour to 16 hours), or: sudo urd work morning"), 2;
+  if (!(minutes >= 30 && minutes <= 960)) return console.error("Say for how long: sudo urd cook 8 (half an hour to 16 hours), or: sudo urd cook morning"), 2;
   if (!info.recent.length) return console.error("No agent has done anything since Urd started, so there's no project to pick. Give the agent something to do, then run this again."), 1;
   let token: string;
   try {
     token = fs.readFileSync(controlTokenPath(urdHome()), "utf8").trim();
   } catch {
-    console.error(`This means Urd stops asking you for a while, so it needs root: sudo urd work ${word}   (or use your phone)`);
+    console.error(`This means Urd stops asking you for a while, so it needs root: sudo urd cook ${word}   (or use your phone)`);
     return 1;
   }
   let pick = info.recent[0]!;
@@ -1967,13 +1968,13 @@ async function workCommand(args: string[]): Promise<number> {
     pick = info.recent[n - 1]!;
   }
   const push = args.includes("--push");
-  console.log(`\nLet ${agentLabel(pick.agent)} work in ${pick.cwd} until ${when(Date.now() + minutes * 60_000)} without asking you?`);
+  console.log(`\nLet ${agentLabel(pick.agent)} cook in ${pick.cwd} until ${when(Date.now() + minutes * 60_000)} without asking you?`);
   console.log(`Goes ahead: deleting files inside the project (Urd copies it first), running outside the sandbox, stopping programs${push ? ", pushing to main" : ""}.`);
   console.log(`Saved for you instead: passwords and keys, sending data out, publishing, admin access, wiping databases, force pushes${push ? "" : ", pushing to main (add --push to allow it)"}.`);
-  if (!(await confirm("Let it work? [y/N] "))) return console.log("Nothing changed."), 0;
+  if (!(await confirm("Let it cook? [y/N] "))) return console.log("Nothing changed."), 0;
   const r = (await request(ep, "POST", "/work/start", JSON.stringify({ token, agent: pick.agent, cwd: pick.cwd, minutes, push }), 5000)).json as { work?: { until: number }; error?: string };
   if (!r.work) return console.error(r.error ?? "Couldn't start it."), 1;
-  console.log(`On until ${when(r.work.until)}. End it any time: urd work --end`);
+  console.log(`On until ${when(r.work.until)}. End it any time: urd cook --end`);
   return 0;
 }
 

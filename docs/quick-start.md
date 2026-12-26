@@ -106,7 +106,7 @@ Some commands have to run outside the sandbox (Android tools and git over SSH, f
 
 ### Going to bed? Let it cook
 
-Before a long task, open the Urd app on your phone and tap **Let it work…** next to the project, or run `sudo urd work 8` in Terminal. For that long, what can be undone goes ahead. What needs you is saved in a list instead of stopping the agent. [What goes ahead and what doesn't](how-it-works.md#let-it-work).
+Before a long task, open the Urd app on your phone and tap **Let it cook…** next to the project, or run `sudo urd cook 8` in Terminal. For that long, what can be undone goes ahead. What needs you is saved in a list instead of stopping the agent. [What goes ahead and what doesn't](how-it-works.md#let-it-cook).
 
 ## 6. Agents without hooks
 

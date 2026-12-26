@@ -88,7 +88,8 @@ test("a command Urd can't read goes back to the agent first, and you're asked on
 
 test("work time: what can be undone goes ahead, the rest is saved, and nobody is asked", async () => {
   assert.equal((await post("/work/start", { agent: "claude-code", cwd: proj, minutes: 480 })).status, 403, "not without root");
-  assert.equal((await hook("urd work 8")).decision, "deny", "an agent can't start it");
+  for (const c of ["urd work 8", "urd cook 8", "urd cook morning --push"]) assert.equal((await hook(c)).decision, "deny", "an agent can't start it");
+  assert.equal((await hook("urd cook --list")).decision, "pass");
   assert.equal((await hook("urd skipped allow 3")).decision, "deny");
   assert.equal((await hook("urd work --list")).decision, "pass");
   assert.equal((await post("/work/start", { token: token(), agent: "claude-code", cwd: "/", minutes: 480 })).status, 400);

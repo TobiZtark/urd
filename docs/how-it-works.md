@@ -28,7 +28,7 @@ Undo covers files on your computer. It can't take back a `git push`, a sent mess
 
 When a Claude Code session starts, Urd checks the hooks and permissions in your Claude Code settings. If they changed since the last session, or hooks were switched off, you get a warning in Claude Code. Changing your theme doesn't count.
 
-Urd **never says yes by itself**. With no objection it says nothing, and your agent's own permission rules decide, in shadow mode too. When you approve something on your phone, or gave a time-limited, standing, trusted-session or work-time approval that covers it, Urd passes your yes on and the agent doesn't ask you a second time.
+Urd **never says yes by itself**. With no objection it says nothing, and your agent's own permission rules decide, in shadow mode too. When you approve something on your phone, or gave a time-limited, standing, trusted-session or let-it-cook approval that covers it, Urd passes your yes on and the agent doesn't ask you a second time.
 
 ## Claude Code's sandbox
 
@@ -131,12 +131,12 @@ These four are connected through system-wide settings that belong to root, so an
 
 `sudo urd install-hook --system` connects them again, and `sudo urd uninstall-hook --system` takes Urd out.
 
-## Let it work
+## Let it cook
 
 Being asked every few minutes doesn't make you safer: after a while you tap yes without reading. So you can let the agent cook: give one yes for a stretch of work, from half an hour to 16 hours.
 
-- **On your phone:** open the Urd app and tap **Let it work…** next to the project, or tap **Approve, and let it work without asking…** on a request. It's signed with your fingerprint, like any Approve.
-- **In Terminal:** `sudo urd work 8`, or `sudo urd work morning` for until 8 am. An agent can't start it.
+- **On your phone:** open the Urd app and tap **Let it cook…** next to the project, or tap **Approve, and let it cook…** on a request. It's signed with your fingerprint, like any Approve.
+- **In Terminal:** `sudo urd cook 8`, or `sudo urd cook morning` for until 8 am. An agent can't start it.
 
 It covers one kind of agent in one project folder: every session there, and the sub-agents Claude Code runs inside a session. There's no limit on the number of actions. While it's on, nobody is asked:
 
@@ -146,9 +146,9 @@ It covers one kind of agent in one project folder: every session there, and the 
 | **Saved for you**, not run | Everything else that would have asked: passwords and keys, sending data out, publishing, administrator access, wiping databases, force pushes, deleting outside the project, scripts that delete or hide what they do, new MCP tools. Pushing to a protected branch such as `main` too, unless you allow it when you start (`--push`). |
 | **Blocked**, as always | `rm -rf ~`, changing Urd, decoys, a secret on its way out. |
 
-When something is saved for you, the agent is told to leave it out, carry on, and tell you at the end. The list is on your phone under **Saved for you**, on the dashboard, and in `urd skipped`. Nothing on it runs by itself. Approve one (on the phone, or `sudo urd skipped allow NUMBER`) and it can run once in the next 12 hours, if the agent tries exactly the same thing again. Claude Code is told what you approved with your next message. Administrator rights and moving money can't be approved ahead of time: they ask when they happen, once work time is over.
+When something is saved for you, the agent is told to leave it out, carry on, and tell you at the end. The list is on your phone under **Saved for you**, on the dashboard, and in `urd skipped`. Nothing on it runs by itself. Approve one (on the phone, or `sudo urd skipped allow NUMBER`) and it can run once in the next 12 hours, if the agent tries exactly the same thing again. Claude Code is told what you approved with your next message. Administrator rights and moving money can't be approved ahead of time: they ask when they happen, once it's over.
 
-It ends when the time is up, when you end it (`urd work --end`, or **End now**), or when you stop agents. You then get a summary of what went ahead and what's waiting. If one project has asked you five times in an hour, Urd offers this first.
+It ends when the time is up, when you end it (`urd cook --end`, or **End now**), or when you stop agents. You then get a summary of what went ahead and what's waiting. If one project has asked you five times in an hour, Urd offers this first.
 
 Your company's rules still come first: what needs its approvers goes to them.
 
@@ -213,7 +213,7 @@ sudo urd resume             # let them run again (needs your password, so an age
 - **Approvals are signed with your fingerprint.** When you pair, the phone makes a key held by its fingerprint or face reader, and it's part of the 6-digit code you compare. Every Approve, and every command that loosens Urd (letting agents run again, muting alerts, trusting a site), is signed with it, and Urd checks the signature on your computer. So even a changed phone app can't approve without your fingerprint. Phones paired before 0.23, or without a fingerprint, don't have the key: `urd doctor` says so, and `sudo urd pair` again turns it on (with the relay on 0.28.2 or later; before that, a phone that was already paired ignored the new link). The fingerprint switch in the phone app isn't this key: on a phone without the key, only the phone checks it.
 - **The relay is out of agents' reach.** Changing Urd's own relay on Fly.io from an agent (deploying, SSH, machine changes, its API) is blocked as tampering, and reading a hosting login like `~/.fly` asks first. Update the relay yourself, in a terminal.
 - **The signature covers what you saw.** The phone signs a fingerprint of the whole card (the command, the reasons, the file changes) and Urd compares it with what it asked. The record keeps both, so it can show later exactly what was approved.
-- **"For 10 minutes" and "always" cover one thing:** that command, file, tool or website, in that project. The card says which. A command that runs a script stays approved only while the script stays the same. To stop being asked about a whole task, let it work instead.
+- **"For 10 minutes" and "always" cover one thing:** that command, file, tool or website, in that project. The card says which. A command that runs a script stays approved only while the script stays the same. To stop being asked about a whole task, let it cook instead.
 - **Scripts are read again after your yes.** If `deploy.sh` changed while you were deciding, it doesn't run and you get an alert.
 - **Your typed prompts are never recorded.** Urd only notes *that* you typed, to know you're at the computer.
 - **Truncation is caught.** The latest fingerprint of your record is copied to the relay, so `urd verify` notices if the newest entries were deleted.

@@ -31,7 +31,7 @@ Use your agents as you normally would. Along the way, try these:
 
 1. Ask an agent to delete a `.env` file in a test project. You should be asked first.
 2. Step away from your computer and let an agent work. Approve or deny from your phone.
-3. Before a long task, tap **Let it work…** on your phone. Afterwards, look at **Saved for you**: was anything there that should have gone ahead, or anything that went ahead and shouldn't have?
+3. Before a long task, tap **Let it cook…** on your phone. Afterwards, look at **Saved for you**: was anything there that should have gone ahead, or anything that went ahead and shouldn't have?
 4. Tap **Stop** on your phone in the middle of a task, then let it run again.
 5. Undo something an agent changed: `urd log`, then `urd undo <entry>`, or **Roll back this session** in `urd dashboard`.
 6. Read the morning digest on your phone.

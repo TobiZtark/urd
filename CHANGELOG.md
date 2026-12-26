@@ -2,12 +2,16 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.31.1: Let it cook
+
+- **"Let it work" is now "Let it cook"**, on the phone, the dashboard and in Terminal: `sudo urd cook 8`. `urd work` still works. Nothing else about it changed. The phone's new button needs the updated relay: run `fly deploy`.
+
 ## 0.31.0: far fewer questions
 
 **One user was asked 128 times in a few days, and 119 of those questions were about leaving the sandbox.** Their work (Android tools) can't run inside it, so nearly every command asked. That's not safety, that's noise. This version fixes the causes, and adds one yes for a whole stretch of work.
 
 - **Leaving the sandbox asks once a day in each project**, not at every command. Every command is still checked. `leavingSandbox: ask` brings back a question each time.
-- **Let it work.** One yes, from your phone or with `sudo urd work 8`, covers an agent in one project for half an hour to 16 hours, with no limit on actions. What can be undone goes ahead. What can't, secrets, sending data out and publishing aren't run: they're saved for you, and the agent carries on with the rest. Approve one later and it can run once. `urd skipped` lists them. [What goes ahead and what doesn't](docs/how-it-works.md#let-it-work).
+- **Let it work.** One yes, from your phone or with `sudo urd work 8`, covers an agent in one project for half an hour to 16 hours, with no limit on actions. What can be undone goes ahead. What can't, secrets, sending data out and publishing aren't run: they're saved for you, and the agent carries on with the rest. Approve one later and it can run once. `urd skipped` lists them. [What goes ahead and what doesn't](docs/how-it-works.md#let-it-cook).
 - **Urd notices when it's too much.** After five questions from one project in an hour, it offers this first.
 - **Commands with variables.** `ADB=~/sdk/adb; $ADB devices` is now checked as what it is (and `X=rm; $X -rf ~` is blocked instead of asked about). What Urd still can't read goes back to the agent to write plainly before anyone asks you. `unclear: ask` brings the question back.
 - On the phone, **Let it work** replaces "Trust this session for a while". `sudo urd trust` still works.
