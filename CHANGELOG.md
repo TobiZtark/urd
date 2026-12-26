@@ -2,6 +2,19 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.31.2: a security review of Let it cook
+
+We attacked "Let it cook" and found cases where more went ahead than it promises. Update if you use 0.31.0 or 0.31.1.
+
+- **Deletes.** Some ways of making a delete inside the project land outside it (moving or linking a folder in first, pointing git at another folder) went ahead. They're saved for you now. Before any delete runs, Urd checks that its copy holds everything being deleted. If a secrets file, an unreadable file or a link to another folder is in the way, it doesn't run.
+- **Saved for you now, too:** changing GitHub Actions workflows (they run with the project's secrets as soon as they're pushed), and showing files whose names Urd can't tell.
+- **Starting it needs a fingerprint.** A phone paired without one can't, and your computer shows a notice when it starts.
+- **An agent can't widen the folder.** It's the one the session started in, never your home folder or one like Downloads.
+- **A yes from the list lasts 2 hours**, not 12.
+- **Always, not only while it's on:** `git push --all`, deleting Docker volumes, `rsync --delete` outside the project and stopping everything you have open now ask. A command that talks to Urd's own connection is blocked.
+- The last day's copies are kept for longer, so a long night's work can still be undone in the morning.
+- A request made at the moment you paired a phone could miss it. Fixed.
+
 ## 0.31.1: Let it cook
 
 - **"Let it work" is now "Let it cook"**, on the phone, the dashboard and in Terminal: `sudo urd cook 8`. `urd work` still works. Nothing else about it changed. The phone's new button needs the updated relay: run `fly deploy`.

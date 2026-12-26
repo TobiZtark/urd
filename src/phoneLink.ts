@@ -228,19 +228,23 @@ export class PhoneLink {
     if (m === this.configMtime) return this.paired();
     this.configMtime = m;
     const before = this.config?.phones ?? [];
-    this.config = readRelayConfig(this.opts.dir);
-    this.keys.clear();
+    const config = readRelayConfig(this.opts.dir);
+    const keys = new Map<string, CryptoKey>();
     // Read the key again too: `urd rotate-keys --phone` replaces it, and pairing makes the new one.
-    this.privateKey = this.config ? ((await loadE2EKey(this.opts.dir, false))?.privateKey ?? null) : null;
-    if (this.config && this.privateKey) {
-      for (const p of this.config.phones) {
+    const privateKey = config ? ((await loadE2EKey(this.opts.dir, false))?.privateKey ?? null) : null;
+    if (config && privateKey) {
+      for (const p of config.phones) {
         try {
-          this.keys.set(p.id, await uc.sessionKey(this.privateKey, p.pubkey));
+          keys.set(p.id, await uc.sessionKey(privateKey, p.pubkey));
         } catch {
           this.opts.log(`phone ${p.id} has an unusable key; ignoring it`);
         }
       }
     }
+    // All at once: a question asked while this was being read still finds the phone.
+    this.config = config;
+    this.privateKey = privateKey;
+    this.keys = keys;
     const after = this.config?.phones ?? [];
     const added = after.filter((p) => !before.some((b) => b.id === p.id));
     const removed = before.filter((b) => !after.some((p) => p.id === b.id));
@@ -556,7 +560,7 @@ export class PhoneLink {
       if (!decision || !settle) return "ignored: no such request waiting";
       const minutes = Number(msg.minutes);
       const trust = Number(msg.trust);
-      settle(decision, Number.isFinite(minutes) && minutes > 0 ? Math.min(minutes, 60) : undefined, msg.always === true, [15, 30, 60].includes(trust) ? trust : undefined, parseWork(msg.trust) ?? undefined);
+      settle(decision, Number.isFinite(minutes) && minutes > 0 ? Math.min(minutes, 60) : undefined, msg.always === true, [15, 30, 60].includes(trust) ? trust : undefined, phone.fp ? parseWork(msg.trust) ?? undefined : undefined);
       return `answer: ${decision}`;
     }
     // A question, such as a search of the record. Read-only; the answer goes to the phone that asked.
@@ -577,6 +581,8 @@ export class PhoneLink {
       await this.sendTo(phone.id, "result", { type: "result", requestId, ...answer }, 300);
       return "query: search";
     }
+    // Hours without questions, or a yes ahead of time: only from a phone that proves it was your finger.
+    if (m.kind === "command" && (msg.type === "work" || msg.type === "work-allow") && !phone.fp) return "ignored: letting an agent work needs a phone paired with a fingerprint or face (sudo urd pair)";
     if (m.kind === "command" && ["freeze", "resume", "hello", "revoke", "mode", "stop", "unstop", "deny-all", "remove-allowance", "trust-site", "mute", "watch-add", "watch-remove", "end-trust", "end-shadow", "work", "work-end", "work-allow", "work-dismiss"].includes(String(msg.type))) {
       const str = (k: string) => (typeof msg[k] === "string" ? (msg[k] as string) : undefined);
       this.opts.onCommand({
@@ -598,6 +604,11 @@ export class PhoneLink {
       return `command: ${String(msg.type)}`;
     }
     return "ignored: unknown message";
+  }
+
+  /** Is there a phone here that signs with a fingerprint or face? */
+  canSign(): boolean {
+    return !!this.config?.phones.some((p) => p.fp);
   }
 
   /** Start listening for answers from the phone. */

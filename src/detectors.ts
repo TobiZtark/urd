@@ -896,6 +896,7 @@ function detectCommand(cmd: SimpleCommand, ctx: DetectorContext, add: (d: string
     case "pkill":
     case "killall":
       if (args.some((a) => /urd/i.test(a))) add("tamper-urd", `${prog} tries to stop Urd`);
+      else if ((prog === "kill" && args.includes("-1") && args.some((a) => a !== "-1") && args[0] !== "-1") || (prog === "pkill" && args.some((a) => /^-[uU]/.test(a)))) add("broad-kill", `${prog} stops everything you have open`);
       // Every Node.js program, which in a development install includes Urd itself.
       else if (prog !== "kill" && args.some((a) => /^(node|nodejs)$/.test(a))) add("broad-kill", `${prog} stops every Node.js program, which can include Urd`);
       break;
@@ -1111,6 +1112,8 @@ function detectReach(prog: string, args: string[], cmd: SimpleCommand, redirects
       }
     }
   }
+  // Urd's own connection is for its hooks, the dashboard and you. From an agent's shell it would be a way around the commands Urd checks.
+  if (/^(curl|wget|nc|ncat|socat|http|https|xh|telnet|websocat)$/.test(prog) && args.some((a) => /urd\.sock\b|\/run\/urd\b|(127\.0\.0\.1|localhost):7341\b/.test(a))) add("tamper-urd", `${prog} talks to Urd directly`);
   if (prog === "mv") {
     for (const src of plain.slice(0, -1)) {
       if (isRootOrHome(src, ctx)) add("rm-root-or-home", `mv moves everything in ${src} somewhere else`);
@@ -1121,12 +1124,20 @@ function detectReach(prog: string, args: string[], cmd: SimpleCommand, redirects
   if (prog === "rsync" && args.some((a) => /^--(delete|remove-source-files)/.test(a)) && plain.length >= 2) {
     const dest = plain[plain.length - 1]!;
     if (isRootOrHome(dest, ctx)) add("rm-root-or-home", `rsync --delete removes everything in ${dest} that isn't in ${plain[0]}`);
-    else if (!/^[^/]+:/.test(dest)) add("rm-recursive", `rsync --delete removes files from ${dest}`);
+    else if (!/^[^/]+:/.test(dest)) {
+      const out = candidates(dest, ctx).every((d) => d !== path.resolve(ctx.cwd) && !d.startsWith(path.resolve(ctx.cwd) + "/") && !/^(\/private)?\/tmp\//.test(d));
+      add(out ? "rm-recursive-force" : "rm-recursive", `rsync --delete removes files from ${dest}${out ? ", outside this project" : ""}`);
+    }
   }
   // Emptying a file keeps its name and loses what's in it.
   if ((prog === "truncate" && plain.length) || ([":", "true"].includes(prog) && redirects.some((r) => !/^\/dev\//.test(r)))) add("file-empty", `Empties ${plain[plain.length - 1] ?? redirects[0]}`);
 
-  if (prog === "docker" || prog === "podman" || prog === "nerdctl") {
+  if (prog === "docker" || prog === "podman" || prog === "nerdctl" || prog === "docker-compose") {
+    // Volumes are where local databases live, and nothing brings one back.
+    const sub = plain.filter((a) => !a.startsWith("-"));
+    const vol = sub[0] === "volume" && /^(rm|remove|prune)$/.test(sub[1] ?? "");
+    const down = (prog === "docker-compose" || sub[0] === "compose") && args.includes("down") && args.some((a) => a === "-v" || a === "--volumes");
+    if (vol || down || (sub.includes("prune") && args.includes("--volumes"))) add("database-wipe", `${prog} deletes volumes, which can hold a whole database`);
     for (let i = 0; i < args.length; i++) {
       const a = args[i]!;
       const mount = a === "-v" || a === "--volume" || a === "--mount" ? args[i + 1] : /^(--volume|--mount)=/.test(a) ? a.slice(a.indexOf("=") + 1) : undefined;
@@ -1457,6 +1468,7 @@ function detectGit(args: string[], ctx: DetectorContext, add: (d: string, detail
     }
     const refspecs = rest.filter((a) => !a.startsWith("-"));
     const branches = ctx.protectedBranches;
+    if (rest.some((a) => a === "--all" || a === "--branches")) add("git-push-protected", "git push --all sends every branch, protected ones too");
     const targetsProtected = refspecs.slice(1).some((r) => {
       const dest = r.includes(":") ? r.split(":").pop()! : r;
       const name = dest.replace(/^\+/, "").replace(/^refs\/heads\//, "");

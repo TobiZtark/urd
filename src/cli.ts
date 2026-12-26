@@ -1969,7 +1969,7 @@ async function workCommand(args: string[]): Promise<number> {
   }
   const push = args.includes("--push");
   console.log(`\nLet ${agentLabel(pick.agent)} cook in ${pick.cwd} until ${when(Date.now() + minutes * 60_000)} without asking you?`);
-  console.log(`Goes ahead: deleting files inside the project (Urd copies it first), running outside the sandbox, stopping programs${push ? ", pushing to main" : ""}.`);
+  console.log(`Goes ahead: deleting files inside the project (Urd copies it first), running outside the sandbox, stopping Node.js programs${push ? ", pushing to main" : ""}.`);
   console.log(`Saved for you instead: passwords and keys, sending data out, publishing, admin access, wiping databases, force pushes${push ? "" : ", pushing to main (add --push to allow it)"}.`);
   if (!(await confirm("Let it cook? [y/N] "))) return console.log("Nothing changed."), 0;
   const r = (await request(ep, "POST", "/work/start", JSON.stringify({ token, agent: pick.agent, cwd: pick.cwd, minutes, push }), 5000)).json as { work?: { until: number }; error?: string };
@@ -1997,7 +1997,7 @@ async function skippedCommand(args: string[]): Promise<number> {
     }
     const r = (await request(ep, "POST", "/work/allow", JSON.stringify({ token, seq: Number(String(words[1] ?? "").replace(/^#/, "")) }), 5000)).json as { approved?: { explain: string }; tool?: boolean; error?: string };
     if (!r.approved) return console.error(r.error ?? "Couldn't approve it."), 1;
-    console.log(`Approved: ${r.approved.explain.replace(/\.$/, "")}. ${r.tool ? "Agents can use that tool from now on." : "It can run once in the next 12 hours."} Tell the agent to try it again.`);
+    console.log(`Approved: ${r.approved.explain.replace(/\.$/, "")}. ${r.tool ? "Agents can use that tool from now on." : "It can run once in the next 2 hours."} Tell the agent to try it again.`);
     return 0;
   }
   const info = (await request(ep, "GET", "/work", undefined, 5000)).json as WorkInfo;

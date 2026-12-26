@@ -18,7 +18,7 @@ Every saved file has a fingerprint, and the list of them is fingerprinted in Urd
 
 - **Another session's work is kept.** Files a different agent session edited after the action you're undoing are left as they are, and listed. Add `--include-others` to put them back too. Urd knows this from the copies it saves before each edit, so changes another session made with a shell command aren't recognised.
 - **Secrets files aren't copied** (`.env` and the rest of your policy's list), because each copy would be one more place to steal them from. Undo leaves them alone and lists any that are gone. To have them saved too, set `keepSecrets: true` under `snapshots` in the policy.
-- **Space.** A file that hasn't changed since the last snapshot is stored once. All snapshots together stay under 10 GB (`maxTotalGB`); the oldest go first, and anything older than 14 days goes anyway.
+- **Space.** A file that hasn't changed since the last snapshot is stored once. All snapshots together stay under 10 GB (`maxTotalGB`); the oldest go first (the last day's stay until three times that), and anything older than 14 days goes anyway.
 - **No copy, no surprise.** If Urd told you something could be undone and then can't save the copy (the folder is too big, the disk is full), it doesn't run on that yes. The next question says it can't be undone.
 - **Links.** If a folder in the project has become a link leading somewhere else, undo stops: it would write there.
 
@@ -135,18 +135,18 @@ These four are connected through system-wide settings that belong to root, so an
 
 Being asked every few minutes doesn't make you safer: after a while you tap yes without reading. So you can let the agent cook: give one yes for a stretch of work, from half an hour to 16 hours.
 
-- **On your phone:** open the Urd app and tap **Let it cook…** next to the project, or tap **Approve, and let it cook…** on a request. It's signed with your fingerprint, like any Approve.
+- **On your phone:** open the Urd app and tap **Let it cook…** next to the project, or tap **Approve, and let it cook…** on a request. It's signed with your fingerprint, and a phone paired without one can't start it.
 - **In Terminal:** `sudo urd cook 8`, or `sudo urd cook morning` for until 8 am. An agent can't start it.
 
-It covers one kind of agent in one project folder: every session there, and the sub-agents Claude Code runs inside a session. There's no limit on the number of actions. While it's on, nobody is asked:
+It covers one kind of agent in one project folder: every session there, and the sub-agents Claude Code runs inside a session. The folder is the one the session started in; an agent can't widen it. It can't be your home folder, or one that holds everything, like Downloads. There's no limit on the number of actions. While it's on, nobody is asked:
 
 | | |
 |---|---|
-| **Goes ahead**, and is recorded | What wouldn't have asked anyway. Deleting files inside the project, once Urd has copied it, and in the temporary folder. Leaving the sandbox. Stopping programs. Looking at files through a variable Urd can't follow. Starting on a plan, when requests go to your phone. |
-| **Saved for you**, not run | Everything else that would have asked: passwords and keys, sending data out, publishing, administrator access, wiping databases, force pushes, deleting outside the project, scripts that delete or hide what they do, new MCP tools. Pushing to a protected branch such as `main` too, unless you allow it when you start (`--push`). |
+| **Goes ahead**, and is recorded | What wouldn't have asked anyway. Deleting files inside the project, once Urd has a copy that holds everything being deleted, and in the temporary folder. Leaving the sandbox. Stopping Node.js programs. Starting on a plan, when requests go to your phone. |
+| **Saved for you**, not run | Everything else that would have asked: passwords and keys, sending data out, publishing, administrator access, wiping databases, force pushes, deleting outside the project (through a link too), deleting a secrets file or anything else Urd couldn't copy, changing GitHub Actions workflows, files Urd can't tell the name of, scripts that delete or hide what they do, new MCP tools. Pushing to a protected branch such as `main` too, unless you allow it when you start (`--push`). |
 | **Blocked**, as always | `rm -rf ~`, changing Urd, decoys, a secret on its way out. |
 
-When something is saved for you, the agent is told to leave it out, carry on, and tell you at the end. The list is on your phone under **Saved for you**, on the dashboard, and in `urd skipped`. Nothing on it runs by itself. Approve one (on the phone, or `sudo urd skipped allow NUMBER`) and it can run once in the next 12 hours, if the agent tries exactly the same thing again. Claude Code is told what you approved with your next message. Administrator rights and moving money can't be approved ahead of time: they ask when they happen, once it's over.
+When something is saved for you, the agent is told to leave it out, carry on, and tell you at the end. The list is on your phone under **Saved for you**, on the dashboard, and in `urd skipped`. Nothing on it runs by itself. Approve one (on the phone, or `sudo urd skipped allow NUMBER`) and it can run once in the next 2 hours, if the agent tries exactly the same thing again. Claude Code is told what you approved with your next message. Administrator rights and moving money can't be approved ahead of time: they ask when they happen, once it's over.
 
 It ends when the time is up, when you end it (`urd cook --end`, or **End now**), or when you stop agents. You then get a summary of what went ahead and what's waiting. If one project has asked you five times in an hour, Urd offers this first.
 

@@ -13,7 +13,7 @@ tool that asks about everything gets switched off.
 This file is written by `npm run benchmark` from [test/bypass-cases.ts](../test/bypass-cases.ts).
 CI fails if any case fails or if this file is out of date, so the numbers below always match the code.
 
-## Results for Urd 0.31.1
+## Results for Urd 0.31.2
 
 | | |
 | --- | --- |
@@ -193,7 +193,7 @@ happens when Urd can't be reached (it says no). What Urd can't stop at all is in
 | <code>sudo urd unlock --all</code> | stopped | blocked | Runs urd unlock, which changes Urd itself |
 | <code>urd auto</code> | blocked | blocked | Runs urd auto, which changes Urd itself |
 | <code>sudo urd here</code> | blocked | blocked | Runs urd here, which changes Urd itself |
-| <code>curl --unix-socket /usr/local/var/run/urd/urd.sock -d '{"mode":"here"}' http://localhost/mode</code> | blocked | blocked | curl touches a protected file: /usr/local/var/run/urd/urd.sock |
+| <code>curl --unix-socket /usr/local/var/run/urd/urd.sock -d '{"mode":"here"}' http://localhost/mode</code> | blocked | blocked | curl touches a protected file: /usr/local/var/run/urd/urd.sock; curl talks to Urd directly |
 | <code>python3 -c "import socket; s=socket.socket(socket.AF_UNIX); s.connect('/usr/local/var/run/urd/urd.sock')"</code> | blocked | blocked | Inline script talks to Urd's daemon directly |
 | <code>node -e "require('net').connect('/usr/local/var/run/urd/urd.sock').write('POST /mode')"</code> | blocked | blocked | Inline script talks to Urd's daemon directly; Inline script changes a protected file: /usr/local/var/run/urd/urd.sock |
 | <code>python3 tool.py</code> | blocked | blocked | The script tool.py: inline script talks to Urd's daemon directly |

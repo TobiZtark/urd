@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -66,6 +66,8 @@ export interface SnapshotRequest {
   kind: "file" | "folder";
   /** The file about to change, or the folder the command runs in. */
   target: string;
+  /** What's about to be deleted without asking you: if the copy can't bring all of it back, it doesn't count as a copy. */
+  mustHave?: { targets: string[]; clean: boolean };
   settings: SnapshotSettings;
 }
 
@@ -110,6 +112,8 @@ export interface SnapshotRecord {
   skipped?: string;
   /** How many secrets files weren't copied. */
   leftOut?: number;
+  /** Skipped because of what this one command would delete. The next copy of the folder may be fine. */
+  wouldLose?: boolean;
   /** How long it took. */
   ms?: number;
   /** Space this snapshot added, when files are shared with the one before. */
@@ -187,6 +191,8 @@ function tooBroad(root: string): string | null {
 }
 
 class Abort extends Error {}
+/** The folder can be copied; it's this delete the copy couldn't undo. */
+class WouldLose extends Error {}
 
 function newId(forSeq: number): string {
   return `${new Date().toISOString().replace(/[:.]/g, "-")}-${forSeq}-${crypto.randomBytes(3).toString("hex")}`;
@@ -203,7 +209,7 @@ export function takeSnapshot(req: SnapshotRequest): SnapshotRecord {
     tidyLater(req.settings);
     return { ...rec, ms: Date.now() - started };
   } catch (e) {
-    return { ...base, id: null, root: req.target, files: 0, bytes: 0, manifestHash: null, skipped: (e as Error).message };
+    return { ...base, id: null, root: req.target, files: 0, bytes: 0, manifestHash: null, skipped: (e as Error).message, ...(e instanceof WouldLose ? { wouldLose: true } : {}) };
   }
 }
 
@@ -271,17 +277,23 @@ function heldBytes(dir: string): number {
   }
 }
 
-/** Remove the oldest snapshots until they fit in `max`. The one just taken always stays. */
-export function trimTo(max: number, keep: string | null): number {
+/**
+ * Remove the oldest snapshots until they fit in `max`. The one just taken always stays, and the last
+ * day's stay until they pass three times that: an agent may have worked all night, and you need to be
+ * able to undo what it did in the morning.
+ */
+export function trimTo(max: number, keep: string | null, now = Date.now()): number {
   const base = snapshotDir();
   const names = fs.readdirSync(base).sort(); // they start with the time they were taken
   const held = new Map(names.map((n) => [n, heldBytes(path.join(base, n))]));
   let total = [...held.values()].reduce((a, b) => a + b, 0);
   let removed = 0;
+  const dayAgo = new Date(now - 86_400_000).toISOString().replace(/[:.]/g, "-");
   for (let i = 0; i < names.length && total > max; i++) {
     const name = names[i]!;
     // One that holds nothing frees nothing: leave it, and what it can undo.
     if (name === keep || !held.get(name)) continue;
+    if (name > dayAgo && total <= max * 3) break;
     total -= removeSnapshot(name);
     removed++;
   }
@@ -380,6 +392,60 @@ function fileSnapshot(req: SnapshotRequest): SnapshotRecord {
   return { for: req.for, id, kind: "file", root, file: name, files: manifest.entries.length, bytes, manifestHash };
 }
 
+/** Where a path really is, links resolved. For one that doesn't exist, its nearest folder that does. */
+function realPlace(p: string): string {
+  let d = p;
+  const rest: string[] = [];
+  for (;;) {
+    try {
+      return path.join(fs.realpathSync(d), ...rest);
+    } catch {
+      const up = path.dirname(d);
+      if (up === d) return p;
+      rest.unshift(path.basename(d));
+      d = up;
+    }
+  }
+}
+
+/** Why this copy couldn't undo the delete, or null. */
+function missing(must: NonNullable<SnapshotRequest["mustHave"]>, root: string, cwd: string, leftOut: string[], unread: string[]): string | null {
+  const real = realPlace(root);
+  const inside = (p: string, d: string) => p === d || p.startsWith(d + "/");
+  const lost = [...leftOut.map((f) => [f, "secrets files aren't copied"]), ...unread.map((f) => [f, "it couldn't be read"])] as Array<[string, string]>;
+  if (must.clean) {
+    // Git decides what it cleans. Another folder set in its configuration would be cleaned instead of this one.
+    let top = "";
+    try {
+      top = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+    } catch {
+      return "git couldn't say which folder it would clean";
+    }
+    if (!top || realPlace(top) !== real) return `git would clean ${top || "another folder"}, not this one`;
+    if (lost.length) return `it could delete ${lost[0]![0]}: ${lost[0]![1]}`;
+  }
+  for (const t of must.targets) {
+    const plain = t.replace(/\/$/, "");
+    // Only the last part can be a pattern, so what's above it is a real folder.
+    const pattern = /[*?[{]/.test(path.basename(plain));
+    const parent = realPlace(path.dirname(plain));
+    const place = pattern ? parent : path.join(parent, path.basename(plain));
+    // Named as something in the temporary folder, and really there. Not a path in the project that leads there.
+    if (/^(\/private)?\/tmp\//.test(place) && /^(\/private)?\/tmp\//.test(plain) && !inside(plain, root) && !inside(plain, real)) continue;
+    if (!inside(place, real)) return `${plain} is really in ${parent}, outside the project`;
+    if (t.endsWith("/")) {
+      try {
+        if (fs.lstatSync(plain).isSymbolicLink()) return `${plain} is a link to another folder`;
+      } catch {
+        // nothing there
+      }
+    }
+    const hit = lost.find(([f]) => inside(path.join(real, f), place));
+    if (hit) return `it would delete ${hit[0]}, and ${hit[1]}`;
+  }
+  return null;
+}
+
 function folderSnapshot(req: SnapshotRequest): SnapshotRecord {
   const root = projectRoot(req.target);
   const broad = tooBroad(root);
@@ -394,6 +460,7 @@ function folderSnapshot(req: SnapshotRequest): SnapshotRecord {
   let bytes = 0;
   let added = 0;
   const leftOut: string[] = [];
+  const unread: string[] = [];
   const before = previousFiles(root);
 
   const walk = (rel: string) => {
@@ -402,6 +469,7 @@ function folderSnapshot(req: SnapshotRequest): SnapshotRecord {
     try {
       names = fs.readdirSync(abs);
     } catch {
+      unread.push(rel || ".");
       return; // unreadable folder: skip
     }
     for (const name of names) {
@@ -442,6 +510,7 @@ function folderSnapshot(req: SnapshotRequest): SnapshotRecord {
         try {
           fs.copyFileSync(src, path.join(data, relPath), CLONE);
         } catch {
+          unread.push(relPath);
           continue; // unreadable file: skip it
         }
         added += st.size;
@@ -457,6 +526,8 @@ function folderSnapshot(req: SnapshotRequest): SnapshotRecord {
 
   try {
     walk("");
+    const why = req.mustHave ? missing(req.mustHave, root, req.target, leftOut, unread) : null;
+    if (why) throw new WouldLose(why);
   } catch (e) {
     fs.rmSync(dir, { recursive: true, force: true });
     throw e;

@@ -564,7 +564,7 @@ function openWorkSheet(who, folder, request) {
   intro.append(
     el("p", "", `${request ? "This request is approved, and Urd" : "Urd"} won't ask you about ${agentName(who.agent)} in this folder until then. It covers every session there and the helpers they start.`),
     el("code", "", folder),
-    el("p", "small muted", "Goes ahead: deleting files inside the project (Urd copies it first), running outside the sandbox and stopping programs. Saved for you instead: passwords and keys, sending data out, publishing, administrator access, wiping databases and force pushes. The agent carries on without those, and you decide later."),
+    el("p", "small muted", "Goes ahead: deleting files inside the project (Urd copies it first), running outside the sandbox and stopping Node.js programs. Saved for you instead: passwords and keys, sending data out, publishing, administrator access, wiping databases and force pushes. The agent carries on without those, and you decide later."),
   );
   const label = el("label", "small");
   const push = el("input");

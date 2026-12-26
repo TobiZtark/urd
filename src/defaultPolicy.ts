@@ -160,7 +160,7 @@ snapshots:
   maxFolderMB: 2048                # skip folders bigger than this
   maxFiles: 100000
   keepDays: 14                     # delete snapshots older than this
-  maxTotalGB: 10                   # all snapshots together; the oldest are deleted first
+  maxTotalGB: 10                   # all snapshots together; the oldest are deleted first (the last day's are kept up to 3 times this)
   keepSecrets: false               # true also copies secrets files, so undo can bring them back
 
 # Your own rules. Each rule needs an id and a tier, plus at least one of:

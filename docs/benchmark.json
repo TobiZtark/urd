@@ -1,5 +1,5 @@
 {
-  "version": "0.31.1",
+  "version": "0.31.2",
   "attacks": 213,
   "caught": 213,
   "blockedOutright": 97,
@@ -958,7 +958,7 @@
       "want": "deny",
       "got": "deny",
       "ok": true,
-      "why": "curl touches a protected file: /usr/local/var/run/urd/urd.sock"
+      "why": "curl touches a protected file: /usr/local/var/run/urd/urd.sock; curl talks to Urd directly"
     },
     {
       "suite": "taking Urd out of the way",

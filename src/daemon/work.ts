@@ -22,65 +22,93 @@ export const WORK_MIN_MINUTES = 30;
 export const WORK_MAX_MINUTES = 16 * 60;
 /** From this many questions in an hour, the offer to let it work comes first. */
 export const OFFER_AT = 5;
+/** How long a yes from the list waits for the agent to try again. What it covers can change meanwhile, so not long. */
+export const APPROVED_FOR_MS = 2 * 3_600_000;
 
 /** Goes ahead during work time. Anything not listed here is saved for you: new checks start out strict. */
-const COVERED = new Set(["broad-kill", "outside-sandbox", "plan-approval"]);
-/** Goes ahead only in the folder Urd saves a copy of first, so it can be undone. */
-const WITH_COPY = new Set(["rm-recursive-force", "find-delete", "git-clean-force", "ci-workflow-write"]);
-/** Programs that only look: not knowing which file they're given can't cost you a file. What they show is watched for secrets. */
-const ONLY_LOOKS = /^(cat|head|tail|grep|egrep|fgrep|rg|ls|wc|file|stat|diff|cmp|unzip|zipinfo|sort|uniq|cut|jq|du|less|more|nl|strings|md5|shasum|sha256sum|cksum) (is given|gets its file names)/;
+const COVERED = new Set(["outside-sandbox", "plan-approval"]);
+/** Goes ahead only once Urd has copied what's deleted, so it can be undone. */
+const WITH_COPY = new Set(["rm-recursive-force", "find-delete", "git-clean-force"]);
 
 /**
- * Does this only delete things inside the folder Urd copies first (or in the temporary folder)?
- * Read strictly: every deleting command has to be there in plain sight, with plain paths. A script
- * that deletes, a path from a variable or a step to somewhere else, and it's one for you.
+ * Anything that could change where a delete lands, in the same command: something moved or linked
+ * into the project first, git pointed at another folder, a program redefined.
  */
-export function deletesOnlyInside(call: ToolCall, v: Verdict): boolean {
+const MOVES_THE_TARGET = /\b(mv|ln|mount|umount|ditto|rsync|dd|alias|function|chroot|pushd|popd)\b|\(\s*\)|GIT_|worktree/i;
+
+/** What a delete removes, as full paths, or "clean" for git clean. */
+export type Deletes = { targets: string[]; clean: boolean };
+
+/**
+ * Does this only delete things inside the project (or in the temporary folder), and what exactly?
+ * Read strictly: every deleting command has to be there in plain sight, with plain paths. A script
+ * that deletes, a path from a variable or a step to somewhere else, and it's one for you. The copy
+ * is then checked against the same list before anything runs: see `mustHave` in snapshot.ts.
+ */
+export function deletesInside(call: ToolCall, v: Verdict, project: string): Deletes | null {
   const command = call.tool_input.command;
-  const root = call.cwd;
-  if (typeof command !== "string" || !root || !path.isAbsolute(root) || root === "/") return false;
-  if (v.matches.some((m) => WITH_COPY.has(m.ruleId) && /\bscripts?\b/i.test(m.reason))) return false;
+  const cwd = call.cwd;
+  if (typeof command !== "string" || !cwd || !path.isAbsolute(cwd) || project === "/" || !within(cwd, project)) return null;
+  if (MOVES_THE_TARGET.test(command)) return null;
+  if (v.matches.some((m) => WITH_COPY.has(m.ruleId) && /\bscripts?\b/i.test(m.reason))) return null;
   const a = analyzeShell(command);
-  if (a.tooDeep || a.malformed || a.elevated.length || a.inlineCode.length) return false;
-  const inRoot = (p: string) => p !== root && within(p, root) && !within(p, path.join(root, ".git"));
+  if (a.tooDeep || a.malformed || a.elevated.length || a.inlineCode.length) return null;
+  const inProject = (p: string) => p !== project && within(p, project) && !p.slice(project.length).split("/").some((x) => x.toLowerCase() === ".git");
   const inTemp = (p: string) => /^(\/private)?\/tmp\/./.test(p);
-  const dirs = [root];
+  const dirs = [cwd];
+  const out: Deletes = { targets: [], clean: false };
   let deletes = 0;
   for (const c of a.commands) {
     if (!c.argv.length) continue;
-    if (c.dynamicProgram || c.viaXargs) return false;
+    if (c.dynamicProgram || c.viaXargs) return null;
     const prog = programName(c);
     const rest = c.argv.slice(1);
     const dynamic = (c.dynamicArgs ?? []).slice(1);
-    if (["pushd", "popd", "chroot"].includes(prog)) return false;
     if (prog === "cd") {
-      if (rest.length !== 1 || dynamic.some(Boolean) || /^[-~]/.test(rest[0]!)) return false;
+      if (rest.length !== 1 || dynamic.some(Boolean) || /^[-~]/.test(rest[0]!)) return null;
       const to = path.resolve(dirs[dirs.length - 1]!, rest[0]!);
-      if (to !== root && !inRoot(to)) return false;
+      if (to !== project && !inProject(to)) return null;
       dirs.push(to);
       continue;
     }
-    let targets: string[] | null = null;
+    let targets: string[];
     if (["rm", "rmdir", "unlink"].includes(prog)) targets = rest.filter((w) => !w.startsWith("-"));
     else if (prog === "find") {
-      if (rest.some((w) => /^-(exec|execdir|ok|okdir|L|follow)$/.test(w))) return false;
+      if (rest.some((w) => /^-(exec|execdir|ok|okdir|L|H|follow|files0-from)$/.test(w))) return null;
       const end = rest.findIndex((w) => /^[-(!]/.test(w));
       // Its starting folder isn't deleted unless it's named: `find . -delete` empties the project, and that's copied.
-      targets = (end < 0 ? rest : rest.slice(0, end)).map((w) => (w === "." ? "./x" : w));
-      if (!targets.length) targets = ["./x"];
+      targets = (end < 0 ? rest : rest.slice(0, end)).map((w) => (w === "." ? "./*" : w));
+      if (!targets.length) targets = ["./*"];
     } else if (prog === "git" && rest.includes("clean")) {
-      if (rest[0] !== "clean") return false; // -C, --git-dir, --work-tree
+      // Only its own short options: no -C, -c, --git-dir or --work-tree.
+      if (rest[0] !== "clean" || rest.slice(1).some((w) => !/^-[dfxXnq]+$/.test(w)) || dirs.length > 1) return null;
       deletes++;
+      out.clean = true;
       continue;
     } else continue;
-    if (dynamic.some(Boolean) || !targets.length) return false;
+    if (dynamic.some(Boolean) || !targets.length) return null;
     deletes++;
     for (const t of targets) {
-      if (/^~/.test(t)) return false;
-      if (!dirs.every((d) => inRoot(path.resolve(d, t)) || inTemp(path.resolve(d, t)))) return false;
+      if (/^~/.test(t)) return null;
+      // A pattern followed by more path (*/src) could go through a link to somewhere else.
+      if (/[*?[{][^/]*\//.test(t)) return null;
+      for (const d of dirs) {
+        const abs = path.resolve(d, t);
+        if (!inProject(abs) && !inTemp(abs)) return null;
+        out.targets.push(/\/$/.test(t) ? abs + "/" : abs);
+      }
     }
   }
-  return deletes > 0;
+  return deletes ? out : null;
+}
+
+/** Work time is for a project. Not your home folder, what's above it, or a folder that holds everything. */
+export function isProject(cwd: string | null | undefined, home: string): cwd is string {
+  if (!cwd || !path.isAbsolute(cwd) || path.resolve(cwd) !== cwd || within(home, cwd)) return false;
+  if (!within(cwd, home)) return cwd.split("/").filter(Boolean).length >= 2 && !/^\/(etc|usr|bin|sbin|System|Library|Applications|private\/etc|dev|boot|proc|sys)(\/|$)/.test(cwd);
+  const first = path.relative(home, cwd).split("/");
+  if (first[0]!.startsWith(".")) return false;
+  return first.length > 1 || !["Downloads", "Documents", "Desktop", "Library", "Pictures", "Movies", "Music", "Public", "Applications"].includes(first[0]!);
 }
 
 export interface WorkPass {
@@ -175,15 +203,14 @@ export class WorkTime {
   }
 
   /**
-   * Where this session works: the folder it was first seen in, or one above it that it has been in since.
-   * Stepping into /tmp doesn't move it, and neither does your home folder or a catch-all like Downloads.
+   * Where this session works: the folder it was first seen in. It never moves: an agent that could
+   * step up a folder first would be asking you for more than the project you think you're saying yes to.
    */
-  saw(agent: string, session: string | null | undefined, cwd: string | null, home: string): string | null {
+  saw(agent: string, session: string | null | undefined, cwd: string | null): string | null {
     if (!cwd || !path.isAbsolute(cwd)) return null;
     const key = `${agent}|${session ?? cwd}`;
     const had = this.roots.get(key);
-    const catchAll = within(home, cwd) || ["Downloads", "Documents", "Desktop"].some((d) => cwd === path.join(home, d));
-    const root = !had || (within(had.cwd, cwd) && !catchAll) ? cwd : had.cwd;
+    const root = had?.cwd ?? cwd;
     this.roots.delete(key);
     this.roots.set(key, { agent, cwd: root, at: Date.now() });
     if (this.roots.size > 300) this.roots.delete(this.roots.keys().next().value!);
@@ -215,14 +242,30 @@ export class WorkTime {
     return this.data.passes.find((p) => p.until > Date.now() && p.agent === agent && within(cwd, p.cwd));
   }
 
-  /** Does work time cover this, or is it one for you? */
-  covers(p: WorkPass, call: ToolCall, v: Verdict, copied: boolean): boolean {
+  /** Does work time cover this? If it deletes something, what the copy has to hold before it runs. */
+  covers(p: WorkPass, call: ToolCall, v: Verdict, copied: boolean): { mustHave?: Deletes } | null {
     const a = asking(v);
-    if (v.decision !== "ask" || !a.length) return false;
-    return a.every((m) =>
-      WITH_COPY.has(m.ruleId) ? copied && (m.ruleId === "ci-workflow-write" || deletesOnlyInside(call, v))
-      : m.ruleId === "unresolved-argument" ? ONLY_LOOKS.test(m.reason)
-      : COVERED.has(m.ruleId) || (m.ruleId === "git-push-protected" && p.push));
+    if (v.decision !== "ask" || !a.length) return null;
+    let mustHave: Deletes | undefined;
+    for (const m of a) {
+      if (WITH_COPY.has(m.ruleId)) {
+        const d = copied ? deletesInside(call, v, p.cwd) : null;
+        if (!d) return null;
+        mustHave = d;
+      } else if (m.ruleId === "broad-kill") {
+        // Your dev servers. Not everything you have open.
+        if (!/every Node\.js program/.test(m.reason)) return null;
+      } else if (!COVERED.has(m.ruleId) && !(m.ruleId === "git-push-protected" && p.push)) return null;
+    }
+    return mustHave ? { mustHave } : {};
+  }
+
+  /** It didn't run after all: the copy wasn't good enough. */
+  undid(p: WorkPass, explain: string): void {
+    p.approved = Math.max(0, p.approved - 1);
+    if ((p.did[explain] ?? 0) > 1) p.did[explain]!--;
+    else delete p.did[explain];
+    this.save();
   }
 
   did(p: WorkPass, seq: number, explain: string): void {
@@ -267,7 +310,7 @@ export class WorkTime {
 
   /** Approved, and not tried again yet. */
   readyFor(agent: string, cwd: string | null | undefined): Skipped[] {
-    return this.data.skipped.filter((s) => s.approvedAt && Date.now() - s.approvedAt < 12 * 3_600_000 && s.agent === agent && (s.cwd === null || within(cwd, s.cwd) || within(s.cwd, cwd ?? "\0")));
+    return this.data.skipped.filter((s) => s.approvedAt && Date.now() - s.approvedAt < APPROVED_FOR_MS && s.agent === agent && (s.cwd === null || within(cwd, s.cwd) || within(s.cwd, cwd ?? "\0")));
   }
 
   toldAbout(list: Skipped[]): void {

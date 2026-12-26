@@ -39,7 +39,7 @@ import { onlyBrowses, readsSecret, sendsOut, siteOf, SessionTaint, summaryOf, ty
 import { peerOf, whoIsCalling, type Caller } from "./daemon/caller.js";
 import { DecisionLog, type DecidedBy } from "./daemon/decisionLog.js";
 import { Shadow, shadowCovers, SHADOW_MAX_HOURS } from "./shadow.js";
-import { onlyLeavesSandbox, onlyUnclear, parseWork, within, WorkTime, OFFER_AT, type Skipped, type WorkPass } from "./daemon/work.js";
+import { APPROVED_FOR_MS, isProject, onlyLeavesSandbox, onlyUnclear, parseWork, within, WorkTime, OFFER_AT, type Skipped, type WorkPass } from "./daemon/work.js";
 import { KnownTools } from "./daemon/knownTools.js";
 import { scopeOf, scopeWords } from "./daemon/scope.js";
 import { sandboxStatus } from "./claudeSandbox.js";
@@ -50,7 +50,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.31.1";
+export const VERSION = "0.31.2";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -558,7 +558,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     trusts: approvals.trustList(),
     work: work.list(),
     skipped: work.waiting().slice(0, 15).map(skippedForPhone),
-    workable: work.recent().map((r) => ({ agent: r.agent, cwd: r.cwd, project: projectOf(r.cwd) })),
+    workable: work.recent().filter((r) => isProject(r.cwd, userHome()) && link.canSign()).map((r) => ({ agent: r.agent, cwd: r.cwd, project: projectOf(r.cwd) })),
     shadow: shadow.active() ? { until: shadow.state()!.until, quiet: shadow.state()!.quietActions } : null,
     stops: state.stops,
     allowances: approvals.allowanceList(),
@@ -637,6 +637,17 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     link.notify("alert", { kind: "work", text, seq: e.seq, agent: p.agent, project: p.project, cwd: p.cwd });
     link.notifyStatus(state.frozen, statusExtra());
   }
+  /** Deletes let through in work time, until their copy is made: it has to hold everything that goes. */
+  const cooking = new Map<number, { pass: WorkPass; call: ToolCall; verdict: Verdict; explain: string; scope: ReturnType<typeof scopeOf> }>();
+  const cookedBadly = (seq: number, why: string): void => {
+    const c = cooking.get(seq);
+    if (!c) return;
+    cooking.delete(seq);
+    work.undid(c.pass, c.explain);
+    work.skip(c.call, c.verdict, { seq, agent: c.pass.agent, session: c.call.session_id ?? null, cwd: c.call.cwd ?? null, project: projectOf(c.call.cwd), explain: c.explain, why: `Urd couldn't make a copy that would undo it: ${why}`, what: redactSecrets(describeCall(c.call)).slice(0, 500), scope: c.scope });
+    const e = ledger.appendEvent({ agent: "user", tool: "Approval", input: { of: seq, answer: "later", work: c.pass.id }, tier: "low", decision: "recorded", summary: `#${seq} not run: Urd couldn't make a copy that would undo it (${why}), so it's saved for you to decide`, session_id: c.call.session_id ?? null, cwd: c.call.cwd ?? null });
+    log(`#${e.seq} ${e.summary}`);
+  };
   const endWork = (id: string, by: string): number => {
     const ended = work.end((p) => id === "all" || p.id === id);
     for (const p of ended) workEnded(p, `ended by ${by}`);
@@ -644,7 +655,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   };
   /** Start work time. Loosening, so only from your phone (with your fingerprint) or sudo. */
   const startWork = (w: { agent: string; cwd: string; minutes: number; push: boolean }, by: string): WorkPass | null => {
-    if (state.frozen || !path.isAbsolute(w.cwd) || w.cwd === "/" || !parseWork(`work:${w.minutes}`)) return null;
+    if (state.frozen || !isProject(w.cwd, userHome()) || !parseWork(`work:${w.minutes}`)) return null;
     const { pass } = work.start({ id: crypto.randomUUID().slice(0, 8), agent: w.agent, cwd: w.cwd, project: projectOf(w.cwd), until: Date.now() + w.minutes * 60_000, by, push: w.push });
     const until = new Date(pass.until).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
     const e = ledger.appendEvent({
@@ -657,6 +668,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       cwd: w.cwd,
     });
     log(`#${e.seq} ${e.summary}`);
+    // On this computer's own screen too: if it wasn't you, this is where you'd find out.
+    notices.add({ kind: "alert", agent: w.agent, project: pass.project, text: `Let it cook is on for ${agentLabel(w.agent)} in ${w.cwd} until ${until}. If that wasn't you, run: urd cook --end` });
     link.notifyStatus(state.frozen, statusExtra());
     return pass;
   };
@@ -668,14 +681,15 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     if (s.tool) {
       known.allowed({ tool_input: {}, ...s.tool } as ToolCall);
       work.dismiss(seq);
-    } else approvals.addGrant({ id: crypto.randomUUID().slice(0, 8), of: seq, rules: s.rules, agent: s.agent, cwd: s.cwd, until: Date.now() + 12 * 3_600_000, explain: s.explain, project: s.project, scope: s.scope, once: true });
-    const e = ledger.appendEvent({ agent: "user", tool: "Approval", input: { of: seq, answer: "allow", later: true, by }, tier: "low", decision: "recorded", summary: `#${seq} approved afterwards by ${by}: ${s.tool ? "agents can use that tool now" : "it can run once if the agent tries it again in the next 12 hours"}`, session_id: s.session, cwd: s.cwd });
+    } else approvals.addGrant({ id: crypto.randomUUID().slice(0, 8), of: seq, rules: s.rules, agent: s.agent, cwd: s.cwd, until: Date.now() + APPROVED_FOR_MS, explain: s.explain, project: s.project, scope: s.scope, once: true });
+    const e = ledger.appendEvent({ agent: "user", tool: "Approval", input: { of: seq, answer: "allow", later: true, by }, tier: "low", decision: "recorded", summary: `#${seq} approved afterwards by ${by}: ${s.tool ? "agents can use that tool now" : "it can run once if the agent tries it again in the next 2 hours"}`, session_id: s.session, cwd: s.cwd });
     log(`#${e.seq} ${e.summary}`);
     link.notifyStatus(state.frozen, statusExtra());
     return s;
   };
   const dismissSkipped = (id: string): number => {
     const n = work.dismiss(id === "all" ? "all" : Number(id));
+    if (n) ledger.appendEvent({ agent: "user", tool: "Approval", input: { dismissed: id }, tier: "low", decision: "recorded", summary: id === "all" ? `Cleared the ${n} thing${n === 1 ? "" : "s"} saved for you, without approving them` : `#${id} taken off the list saved for you, without approving it` });
     if (n) link.notifyStatus(state.frozen, statusExtra());
     return n;
   };
@@ -1110,7 +1124,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         raise({ kind: "not-a-hook", agent, project: projectOf(call.cwd), text: `A program that isn't one of Urd's hooks is sending calls to Urd as ${agentLabel(agent)} (pid ${c.pid}: ${(c.program ?? "unknown").slice(0, 80)}). Its entries are marked in the record. If you don't recognise it, something may be trying to fill the record with made-up activity.` });
       }
     }
-    const root = work.saw(agent, call.session_id, call.cwd ?? null, userHome());
+    const root = work.saw(agent, call.session_id, call.cwd ?? null);
     const companyAsks = !!fleet && !fleet.state.revoked && !!company?.needsApprover(verdict);
     // You said yes today to commands leaving the sandbox in this project. Each is still checked, and this one is fine.
     if (onlyLeavesSandbox(verdict) && !policy.askEverySandboxExit && !companyAsks && work.mayLeaveSandbox(agent, root)) {
@@ -1229,7 +1243,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     }
     // Work time: what can be undone or stays here goes ahead. The rest is saved for you, further down.
     const pass = !standing && !grant && !viaCompany && verdict.decision === "ask" ? work.passFor(agent, call.cwd) ?? work.passFor(agent, root) : undefined;
-    const worked = !!pass && work.covers(pass, call, verdict, copySaved);
+    const cover = pass ? work.covers(pass, call, verdict, copySaved) : null;
+    const worked = cover !== null;
     if (pass && worked) {
       decidedBy = "work-time";
       const until = new Date(pass.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -1239,6 +1254,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       noteDecision({ seq: entry.seq, at: Date.now(), explain, outcome: "approved (let it cook)", agent, project: projectOf(call.cwd) });
       response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: `Approved: you let it cook here until ${until} (Urd #${entry.seq})` } };
       work.did(pass, entry.seq, explain);
+      if (cover?.mustHave) cooking.set(entry.seq, { pass, call, verdict, explain, scope });
     }
     // You trusted this session for a while: approved, recorded, and counted towards the trust's limit.
     const trust = !worked && !standing && !grant && !viaCompany && verdict.decision === "ask" ? approvals.trustFor(verdict, agent, call.session_id, call.cwd ?? null) : undefined;
@@ -1434,7 +1450,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
                 undo: plain?.undo ?? null,
                 diff: change,
                 canTrust: !!call.session_id && !oneAtATime(verdict),
-                ...(root && root !== "/" ? { canWork: root } : {}),
+                ...(isProject(root, userHome()) && !!link.canSign() ? { canWork: root } : {}),
                 ...(askHour >= OFFER_AT ? { askHour } : {}),
                 ...(!awayNow && opts.phoneBecause ? { phoneBecause: opts.phoneBecause } : {}),
                 ...(planText !== null ? { plan: redactSecrets(planText.length > 8000 ? planText.slice(0, 8000) + "\n…" : planText) } : {}),
@@ -1486,7 +1502,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         startTrust({ agent, session: call.session_id, cwd: call.cwd ?? null, minutes: asked.trust, ...(planText !== null ? { plan: entry.seq } : {}) }, "Your phone");
       }
       if (answer === "allow" && daily && root) work.left(agent, root);
-      if (answer === "allow" && asked.work && root) startWork({ agent, cwd: root, ...asked.work }, "Your phone");
+      if (answer === "allow" && asked.work && isProject(root, userHome())) startWork({ agent, cwd: root, ...asked.work }, "Your phone");
       const frozenMeanwhile = state.frozen;
       const final = frozenMeanwhile ? "deny" : answer;
       const a = ledger.appendEvent({
@@ -1558,18 +1574,20 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       };
     }
 
-    const need = allowedToRun ? snapshotNeeded(call, verdict, policy) : null;
+    const want = allowedToRun ? snapshotNeeded(call, verdict, policy) : null;
+    const need = want && cover?.mustHave ? { ...want, mustHave: cover.mustHave } : want;
     if (need) {
       if (snapshotsInDaemon) {
         const rec = takeSnapshot({ ...need, token: "", for: entry.seq });
         recordSnapshot(rec);
         if (rec.skipped) {
-          noCopy.set(need.target, { at: Date.now(), why: rec.skipped });
-          if (plain?.undo) response = noCopyAnswer(response, rec.skipped);
+          if (!rec.wouldLose) noCopy.set(need.target, { at: Date.now(), why: rec.skipped });
+          cookedBadly(entry.seq, rec.skipped);
+          if (plain?.undo || cover?.mustHave) response = noCopyAnswer(response, rec.skipped);
         }
       } else {
         // promised: the question said it could be undone, so without the copy it doesn't run.
-        response.urd = { seq: entry.seq, snapshot: { ...need, for: entry.seq, token: issueToken(entry.seq) }, ...(plain?.undo && response.hookSpecificOutput ? { promised: true } : {}) };
+        response.urd = { seq: entry.seq, snapshot: { ...need, for: entry.seq, token: issueToken(entry.seq) }, ...((plain?.undo || cover?.mustHave) && response.hookSpecificOutput ? { promised: true } : {}) };
       }
     }
     // You took a while to answer: the scripts it runs are read again just before it does.
@@ -2185,8 +2203,9 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         pending.delete(body.token!);
         const entry = recordSnapshot(body.record);
         if (body.record.skipped) {
+          cookedBadly(p.seq, body.record.skipped);
           const c = ledger.get(p.seq);
-          if (c?.cwd) noCopy.set(body.record.kind === "folder" ? path.resolve(c.cwd) : body.record.root, { at: Date.now(), why: body.record.skipped });
+          if (c?.cwd && !body.record.wouldLose) noCopy.set(body.record.kind === "folder" ? path.resolve(c.cwd) : body.record.root, { at: Date.now(), why: body.record.skipped });
         }
         return send(res, 200, { seq: entry.seq });
       }
@@ -2351,7 +2370,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         return send(res, 200, { ended: !!ended, report: shadow.report(policyNow().detectorTiers) });
       }
       // Work time: one yes for a stretch of work. Starting it, and approving what was saved, need root or your phone.
-      if (req.method === "GET" && url.pathname === "/work") return send(res, 200, { work: work.list(), waiting: work.waiting().map(skippedForPhone), recent: work.recent().map((r) => ({ ...r, project: projectOf(r.cwd) })) });
+      if (req.method === "GET" && url.pathname === "/work") return send(res, 200, { work: work.list(), waiting: work.waiting().map(skippedForPhone), recent: work.recent().filter((r) => isProject(r.cwd, userHome())).map((r) => ({ ...r, project: projectOf(r.cwd) })) });
       if (req.method === "POST" && url.pathname === "/work/start") {
         const b = JSON.parse(await readBody(req)) as { token?: string; agent?: unknown; cwd?: unknown; minutes?: unknown; push?: unknown };
         if (!tokenOk(b.token)) return send(res, 403, { error: "Let it cook means Urd stops asking for a while, so it needs root: sudo urd cook, or your phone" });

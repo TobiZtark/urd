@@ -1,5 +1,6 @@
 // Sprint 3: the relay, the phone link, approvals from the phone, and stopping agents.
 // The "phone" here runs the same urd-crypto.js the real phone app uses.
+import nodeCrypto from "node:crypto";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -533,6 +534,8 @@ test("always allow this here: approved once on the phone, then this command, fro
   // Survives a restart (kept on disk), and removing it is allowed from anywhere.
   assert.ok(fs.existsSync(path.join(urdDir, "allowances.json")));
   await request(ep, "POST", "/allowances/remove", JSON.stringify({ id: st.allowances[0]!.id }));
+  await new Promise((r) => setTimeout(r, 700));
+  assert.equal(((await request(ep, "GET", "/status")).json as any).work.length, 0, "nor unsigned, now that it has one");
   const again = hook("git push --force origin feature");
   const b = await waitForApproval(phone);
   await sealedReply(phone, "reply", { type: "reply", id: b.id, decision: "deny" });
@@ -717,9 +720,40 @@ test("let it work, from a request on the phone: no more questions, and what's sa
   await nextMessages(phone);
   const first = hook("git push --force origin feature");
   const a = await waitForApproval(phone);
-  assert.equal(a.canWork, path.join(home, "proj"));
+  // This phone has no fingerprint key, so it isn't offered, and asking for it anyway is only a plain yes.
+  assert.equal(a.canWork, undefined);
   await sealedReply(phone, "reply", { type: "reply", id: a.id, decision: "allow", trust: "work:480" });
   assert.equal(decisionOf(await first), "allow", "this one was approved");
+  await sealedReply(phone, "command", { type: "work", agent: "claude-code", cwd: path.join(home, "proj"), id: `claude-code|${path.join(home, "proj")}`, trust: "work:120" });
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(((await request(ep, "GET", "/status")).json as any).work.length, 0, "not without a fingerprint");
+
+  // The same phone, paired again with one.
+  const reader = nodeCrypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const cfg = readRelayConfig(urdDir)!;
+  const mine = cfg.phones.find((p) => p.id === phone.id)! as any;
+  mine.fp = { id: "cred-1", key: reader.publicKey.export({ format: "der", type: "spki" }).toString("base64url"), alg: -7 };
+  writeRelayConfig(urdDir, cfg);
+  const { challengeFor } = await import("../src/webauthn.js");
+  let counter = 0;
+  const signed = async (kind: string, obj: Record<string, unknown>) => {
+    const msg: Record<string, unknown> = { ...obj, nonce: crypto.randomUUID(), at: Date.now() };
+    const c = Buffer.alloc(4);
+    c.writeUInt32BE(++counter);
+    const authData = Buffer.concat([nodeCrypto.createHash("sha256").update(new URL(RELAY).hostname).digest(), Buffer.from([0x05]), c]);
+    const clientJson = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge: challengeFor(phone.id, kind, msg).toString("base64url"), origin: new URL(RELAY).origin }));
+    const s = nodeCrypto.sign("sha256", Buffer.concat([authData, nodeCrypto.createHash("sha256").update(clientJson).digest()]), reader.privateKey);
+    msg.sig = { a: authData.toString("base64url"), c: clientJson.toString("base64url"), s: s.toString("base64url") };
+    await phoneApi(phone, "POST", "/v1/phone/replies", { kind, blob: await uc.seal(phone.key, kind, msg) });
+  };
+  await sealedReply(phone, "command", { type: "work", agent: "claude-code", cwd: path.join(home, "proj"), id: `claude-code|${path.join(home, "proj")}`, trust: "work:120" });
+  await new Promise((r) => setTimeout(r, 700));
+  assert.equal(((await request(ep, "GET", "/status")).json as any).work.length, 0, "nor unsigned, now that it has one");
+  const again = hook("git push --force origin feature");
+  const b = await waitForApproval(phone);
+  assert.equal(b.canWork, path.join(home, "proj"));
+  await signed("reply", { type: "reply", id: b.id, decision: "allow", trust: "work:480" });
+  assert.equal(decisionOf(await again), "allow");
   assert.equal(decisionOf(await hook("pkill node")), "allow");
   assert.match((await hook("git push --force origin feature")).hookSpecificOutput.permissionDecisionReason, /^Not now/);
   const status = async () => (await request(ep, "GET", "/status")).json as any;
@@ -734,7 +768,7 @@ test("let it work, from a request on the phone: no more questions, and what's sa
   const s = await status();
   assert.equal(s.work.length, 1);
   assert.ok(!(await nextMessages(phone)).some((m) => m.type === "approval"), "the phone stayed quiet");
-  await sealedReply(phone, "command", { type: "work-allow", id: String(s.skipped[0].seq) });
+  await signed("command", { type: "work-allow", id: String(s.skipped[0].seq) });
   await until((x) => x.skipped.length === 0);
   assert.equal(decisionOf(await hook("git push --force origin feature")), "allow");
   await sealedReply(phone, "command", { type: "work-end", id: s.work[0].id });
@@ -746,12 +780,16 @@ test("let it work, from a request on the phone: no more questions, and what's sa
   }
   assert.match(summary!.text, /1 action went ahead without asking/);
   // From the home screen, with no request open. The signed id names the agent and the folder.
-  await sealedReply(phone, "command", { type: "work", agent: "claude-code", cwd: "/elsewhere", id: `claude-code|${path.join(home, "proj")}`, trust: "work:120" });
-  await sealedReply(phone, "command", { type: "work", agent: "claude-code", cwd: path.join(home, "proj"), id: `claude-code|${path.join(home, "proj")}`, trust: "work:120:push" });
+  await signed("command", { type: "work", agent: "claude-code", cwd: "/elsewhere", id: `claude-code|${path.join(home, "proj")}`, trust: "work:120" });
+  await signed("command", { type: "work", agent: "claude-code", cwd: path.join(home, "proj"), id: `claude-code|${path.join(home, "proj")}`, trust: "work:120:push" });
   const w = await until((x) => x.work.length > 0);
   assert.equal(w.work.length, 1, "not where the id doesn't match");
   assert.equal(w.work[0].push, true);
   await request(ep, "POST", "/work/end", JSON.stringify({}));
+  delete mine.fp;
+  writeRelayConfig(urdDir, cfg);
+  await sealedReply(phone, "command", { type: "hello" });
+  await new Promise((r) => setTimeout(r, 700));
 });
 
 test("stopping agents ends trust, and an agent can't trust its own session", async () => {

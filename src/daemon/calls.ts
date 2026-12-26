@@ -73,7 +73,7 @@ export function snapshotSummary(r: SnapshotRecord): string {
 }
 
 export const noCopyReason = (why: string) =>
-  `Urd couldn't save a copy of the files first (${why}), and the approval said this could be undone. Nothing was run. Ask again: the next question will say it can't be undone`;
+  `Urd couldn't save a copy of the files first (${why}), and the approval said this could be undone. Nothing was run. If the user let you work without being asked, it's saved for them: carry on with the rest and tell them at the end. Otherwise ask again: the next question will say it can't be undone`;
 
 export function isRecord(v: unknown): v is SnapshotRecord {
   if (typeof v !== "object" || v === null) return false;
