@@ -523,6 +523,7 @@ function renderNow(st, now, silent) {
   $("old").hidden = !old;
   $("old-say").textContent = "There's no picture yet: Urd on your computer didn't send one. If this stays, update Urd there. Requests, alerts and stopping agents work as before.";
   $("now-map").hidden = !live || view.now !== "map";
+  $("tab-now").classList.toggle("fills", !$("now-map").hidden);
   $("now-list").hidden = !live || view.now !== "list";
   if (live) {
     const names = live.projects.map((p) => p.name);

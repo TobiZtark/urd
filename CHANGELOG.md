@@ -2,6 +2,11 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.33.3: room to breathe
+
+- **On your phone, the picture fills the space** between the top and the buttons, instead of sitting high with a gap under it.
+- **The website's pictures of Urd match the new design:** the questions, the phone, the alert about many agents, and the image shown when you share the link. A test now checks that the questions use Urd's own words.
+
 ## 0.33.2: a list you can manage
 
 On your phone:

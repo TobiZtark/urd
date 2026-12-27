@@ -67,16 +67,17 @@
 
         <div class="ask pop" id="ask" role="dialog" aria-label="Urd is asking you" hidden>
           <div class="odd" id="odd">That's odd.</div>
-          <div class="who">Claude Code in bakery</div>
-          <div class="what">Wipe a whole database.</div>
+          <div class="what">Wipe a whole database</div>
+          <div class="who">Claude Code in bakery is asking.</div>
+          <div class="pleft"><b id="time-left">2:00</b> left. No answer means no.</div>
+          <div class="pcmd">npx prisma migrate reset --force</div>
+          <div class="plabel">Why Urd asked</div>
           <p class="why">Everything in the database goes, and Urd can't undo it: only a backup can bring it back.</p>
           <div class="timer"><div id="timer-bar"></div></div>
-          <div class="timeleft"><span id="time-left">2:00</span> left. If you don't answer, the answer is no.</div>
           <div class="answer">
             <button type="button" class="pbtn" id="deny">Deny</button>
             <button type="button" class="pbtn go" id="approve">Approve</button>
           </div>
-          <div class="exact">npx prisma migrate reset --force</div>
         </div>
 
         <div class="after pop" id="after" hidden>
@@ -181,7 +182,9 @@
     </div>
     <div class="phone-wrap">
       <div class="phone" aria-label="What the Urd phone app shows after an agent worked without asking">
-        <img src="urd-logo-dark.svg" alt="Urd" width="62" height="20" class="phone-logo">
+        <div class="ptop"><img src="urd-logo-dark.svg" alt="Urd" width="62" height="20" class="phone-logo">
+          <svg width="19" height="19" viewBox="0 0 17 17" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="m11 11 4 4"/></svg>
+          <svg width="21" height="21" viewBox="0 0 21 21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2 6h9M17 6h2M2 15h3M11 15h8"/><circle cx="14" cy="6" r="2.6"/><circle cx="8" cy="15" r="2.6"/></svg></div>
         <div class="what big">Two things are waiting for you</div>
         <div class="who">Neither has run.</div>
         <div class="want">
@@ -196,6 +199,7 @@
           <div class="who">Claude Code in shop. Asked 5 h ago.</div>
           <span class="pbtn light">Review</span>
         </div>
+        <div class="pstop"><span>Stop agents…</span></div>
         <div class="pnav"><span>Now</span><span class="on">Waiting <b>2</b></span><span>24 hours</span><span>History</span></div>
       </div>
     </div>
@@ -212,9 +216,9 @@
         <p class="lede">Every action leaves a thread. Point at the swarm to follow each command to Urd: safe ones go straight through, dangerous ones are cut, and risky ones wait for your answer. On your phone, no answer within 2 minutes means no.</p>
       </div>
       <ul class="legend">
-        <li><span class="sw" style="background:#34c98e"></span>Went through</li>
-        <li><span class="sw" style="background:#ffb648"></span>Waiting for you</li>
-        <li><span class="sw" style="background:#ff6b5f"></span>Blocked or denied</li>
+        <li><span class="sw" style="background:#7fd6ff"></span>Went through</li>
+        <li><span class="sw" style="background:#ffc46b"></span>Waiting for you</li>
+        <li><span class="sw" style="background:#ff9583"></span>Blocked or denied</li>
       </ul>
     </div>
     <div class="loom" id="loom">
@@ -224,7 +228,7 @@
           <g id="loom-frays"></g>
           <circle cx="760" cy="300" r="62" fill="#0a1a3c" stroke="#26407a" stroke-width="2"></circle>
           <circle id="ring-track" cx="760" cy="300" r="76" fill="none" stroke="#26407a" stroke-width="6" opacity="0"></circle>
-          <circle id="ring" cx="760" cy="300" r="76" fill="none" stroke="#ffb648" stroke-width="6" stroke-linecap="round" stroke-dasharray="477.5" stroke-dashoffset="477.5" transform="rotate(-90 760 300)" opacity="0"></circle>
+          <circle id="ring" cx="760" cy="300" r="76" fill="none" stroke="#ffc46b" stroke-width="6" stroke-linecap="round" stroke-dasharray="477.5" stroke-dashoffset="477.5" transform="rotate(-90 760 300)" opacity="0"></circle>
           <g id="loom-packets"></g>
         </svg>
         <img src="urd-mark-dark.svg" alt="" class="loom-mark" width="64" height="45">
@@ -232,10 +236,9 @@
       <div class="loom-hint" id="loom-hint">Point here to see what each agent is doing.</div>
       <div class="ask dark" id="held" role="dialog" aria-label="Urd is asking you" hidden>
         <div class="odd">That's odd.</div>
-        <div class="who" id="held-who"></div>
         <div class="what sm" id="held-what"></div>
+        <div class="held-row"><div class="who" id="held-who"></div><div class="pleft"><b id="held-left">2:00</b> left. No answer means no.</div></div>
         <div class="timer"><div id="held-bar"></div></div>
-        <div class="timeleft"><span id="held-left">2:00</span> left. If you don't answer, the answer is no.</div>
         <div class="answer">
           <button type="button" class="pbtn" id="held-deny">Deny</button>
           <button type="button" class="pbtn go" id="held-approve">Approve</button>
@@ -260,9 +263,14 @@
       <div class="fam-head"><span class="fam-cmd">$ urd tree</span><span class="fam-note">Sped up</span></div>
       <ul class="fam-tree" id="fam-tree" aria-label="Agents and the agents they started"></ul>
       <div class="fam-alert" id="fam-alert" role="alert" hidden>
-        <div class="odd">That's odd.</div>
-        <p>Claude Code in shop has started 5 agents in the last 10 minutes.</p>
-        <button type="button" class="pbtn stopf" id="fam-stop">Stop it and every agent it started</button>
+        <div id="fam-ask">
+          <p>Claude Code in shop has started 5 agents in the last 10 minutes.</p>
+          <button type="button" class="pbtn stopf" id="fam-first">Stop this agent…</button>
+        </div>
+        <div id="fam-how" hidden>
+          <p class="fam-title">Stop Claude Code</p>
+          <button type="button" class="famopt" id="fam-stop"><b>This session and every agent it started</b><span>Also any agent it starts later. Others carry on.</span></button>
+        </div>
       </div>
       <p class="fam-after" id="fam-after" aria-live="polite" hidden></p>
       <button type="button" class="fam-replay" id="fam-replay" hidden>Play it again</button>

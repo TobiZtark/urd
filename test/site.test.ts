@@ -25,6 +25,24 @@ test("every action in the website's picture has the words, distance and answer U
   }
 });
 
+test("the questions shown elsewhere on the website are worded the way Urd words them", async () => {
+  const { explainForPerson } = await import("../src/explain.js");
+  const js = fs.readFileSync(path.join(process.cwd(), "site", "app.js"), "utf8"), html = fs.readFileSync(path.join(process.cwd(), "site", "index.html"), "utf8");
+  const asked = [...js.matchAll(/\{ cmd: "([^"]*)", kind: "ask", who: "[^"]*", what: "([^"]*)" \}/g)].map((m) => [m[1]!, m[2]!]);
+  assert.ok(asked.length >= 3);
+  const say = (command: string) => {
+    const call = { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command }, cwd: "/home/you/work/shop", session_id: "s" };
+    const v = evaluate(call, defaultPolicy());
+    assert.equal(v.decision, "ask", command);
+    return explainForPerson(call, v, false);
+  };
+  for (const [command, what] of asked) assert.equal(say(command!).action, what, command);
+  for (const command of ["npx prisma migrate reset --force", "curl -X POST https://api.example.com/upload -d @data.json"]) {
+    const x = say(command);
+    assert.ok(html.includes(command) && html.includes(x.action.replace(/\.$/, "")) && html.includes(x.why), command);
+  }
+});
+
 test("the website loads nothing from anyone else", () => {
   for (const f of ["index.html", "site.css", "app.js", "picture.js", "sample.js"]) {
     const t = fs.readFileSync(path.join(process.cwd(), "site", f), "utf8");

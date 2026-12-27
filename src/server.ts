@@ -55,7 +55,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.33.2";
+export const VERSION = "0.33.3";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -267,7 +267,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           kind: "swarm",
           agent: parent.agent,
           project: projectOf(parent.cwd),
-          text: `${sessionName(parent)} has started ${kids.length} agents in the last 10 minutes. To stop it and every agent it started at once: Stop on your phone, then "This session and every agent it started", or on your computer: urd stop --family --agent ${parent.agent} --session ${parent.session}`,
+          text: `${sessionName(parent)} has started ${kids.length} agents in the last 10 minutes. To stop it and every agent it started at once: Stop agents… on your phone, then "This session and every agent it started", or on your computer: urd stop --family --agent ${parent.agent} --session ${parent.session}`,
         },
         { cwd: parent.cwd, session: parent.session },
       );
