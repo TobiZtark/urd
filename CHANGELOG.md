@@ -2,6 +2,10 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.35.1: a key where a name should be
+
+- **When an agent is shown a secrets file with its values hidden, a key written where a setting's name belongs is hidden too.** If it looked regular enough, it could be shown before. That's rare: it needs a line like `<the key>=1`. Found by our own test of random files.
+
 ## 0.35.0: firmer ground
 
 Nothing new to see: this makes Urd ready for what's next.

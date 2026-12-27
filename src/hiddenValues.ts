@@ -76,8 +76,12 @@ function hideValue(name: string, raw: string): string {
   return kind && v.length > kind[1]!.length + 8 ? `(hidden, starts with ${kind[1]})` : HIDDEN;
 }
 
-/** A setting's name, and not a key someone put in its place. */
-const okName = (n: string) => n.length <= 80 && !looksRandom(n.replace(/[_.-]/g, ""), 20) && !KIND.test(n);
+/** A setting's name, and not a key someone put in its place. When it could be either, it's hidden. */
+function okName(n: string): boolean {
+  if (n.length > 80 || KIND.test(n) || /[=+]/.test(n) || looksRandom(n.replace(/[_.-]/g, ""), 20)) return false;
+  // Names are words. A long stretch with several digits, only hex letters, or capitals scattered through it isn't.
+  return !n.split(/[_.\-/:@ ]/).some((w) => w.length >= 16 && (/\d.*\d.*\d/.test(w) || /^[0-9a-f]+$/i.test(w) || (/[a-z]/.test(w) && (w.match(/[A-Z]{2,}/g)?.length ?? 0) >= 2)));
+}
 
 function hideJson(v: unknown, name = "", depth = 0): unknown {
   if (depth > 12) return HIDDEN;

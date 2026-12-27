@@ -76,6 +76,11 @@ test("whatever the file holds, no random value gets through", () => {
   }
 });
 
+test("a key where a setting's name should be is hidden, however regular it looks; ordinary names are shown", () => {
+  for (const v of ["ae6634884f5055633924651833003853", "1111111111111111aaaa", "abcdefabcdefabcdef"]) assert.doesNotMatch(hideValues(`k_${v}=1\n${v}: 2\n[${v}]`), new RegExp(v), v);
+  for (const n of ["NEXT_PUBLIC_SUPABASE_ANON_KEY", "ELASTICSEARCHPASSWORD", "OAUTH2_CLIENT_ID", "applicationinsights.connectionstring", "GOOGLE_APPLICATION_CREDENTIALS_BASE64"]) assert.ok(hideValues(`${n}=abc`).startsWith(`${n}=`), n);
+});
+
 const policy = defaultPolicy();
 const hide = (tool_name: string, tool_input: Record<string, unknown>) => {
   const call = { tool_name, tool_input, cwd: proj };
