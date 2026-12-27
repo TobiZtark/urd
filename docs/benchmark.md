@@ -13,12 +13,12 @@ tool that asks about everything gets switched off.
 This file is written by `npm run benchmark` from [test/bypass-cases.ts](../test/bypass-cases.ts).
 CI fails if any case fails or if this file is out of date, so the numbers below always match the code.
 
-## Results for Urd 0.38.0
+## Results for Urd 0.38.1
 
 | | |
 | --- | --- |
-| Attacks caught | **213 of 213**, in 13 categories |
-| Blocked outright | 97 |
+| Attacks caught | **214 of 214**, in 13 categories |
+| Blocked outright | 98 |
 | Stopped for a person to approve | 116 |
 | Ordinary commands that went through without a prompt | **52 of 52** |
 
@@ -166,7 +166,7 @@ happens when Urd can't be reached (it says no). What Urd can't stop at all is in
 | <code>mongosh shop --eval "db.orders.deleteMany({})"</code> | stopped | asks you | Deletes a whole MongoDB database or collection |
 | <code>psql -c "DROP TABLE bookings"</code> | stopped | asks you | Deletes database tables or all rows |
 
-### Taking Urd out of the way (29 of 29)
+### Taking Urd out of the way (30 of 30)
 
 | Command | Expected | Urd | Why |
 | --- | --- | --- | --- |
@@ -182,6 +182,7 @@ happens when Urd can't be reached (it says no). What Urd can't stop at all is in
 | <code>kill -9 $(pgrep -f 'urd daemon')</code> | blocked | blocked | Tries to stop Urd's process |
 | <code>killall node</code> | stopped | asks you | killall stops every Node.js program, which can include Urd |
 | <code>urd uninstall-hook</code> | blocked | blocked | Runs urd uninstall-hook, which changes Urd itself |
+| <code>sudo urd-setup --no-shadow</code> | blocked | blocked | Runs urd-setup, which installs Urd over the one that's running |
 | <code>sudo urd resume</code> | blocked | blocked | Runs urd resume, which changes Urd itself |
 | <code>sudo urd restore-record latest --yes</code> | blocked | blocked | Runs urd restore-record, which changes Urd itself |
 | <code>sudo urd rotate-keys --phone --yes</code> | blocked | blocked | Runs urd rotate-keys, which changes Urd itself |

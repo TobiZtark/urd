@@ -7,7 +7,7 @@
 
 <p align="center"><b>Check, record and undo what your AI coding agents do.</b><br><a href="https://thatsurd.com">thatsurd.com</a></p>
 
-<p align="center"><a href="docs/benchmark.md"><img alt="Bypass regression tests" src="https://img.shields.io/badge/bypass%20regression%20tests-213%20of%20213%20passing-1e5cf7"></a> <a href="LICENSE"><img alt="Apache 2.0" src="https://img.shields.io/badge/licence-Apache%202.0-0a1a3c"></a></p>
+<p align="center"><a href="docs/benchmark.md"><img alt="Bypass regression tests" src="https://img.shields.io/badge/bypass%20regression%20tests-214%20of%20214%20passing-1e5cf7"></a> <a href="LICENSE"><img alt="Apache 2.0" src="https://img.shields.io/badge/licence-Apache%202.0-0a1a3c"></a></p>
 
 Urd sits between your AI agents (Claude Code, Cursor, OpenCode, Codex, GitHub Copilot CLI, Gemini CLI, Antigravity, MCP servers and others) and your computer. It checks every action before it runs, asks you before anything risky, blocks what should never happen, keeps a signed record of everything, and can put your files back.
 
@@ -53,7 +53,7 @@ urd doctor
 
 The installer asks whether to start in **shadow mode** (recommended: a quiet first 48 hours while Urd learns how you work) or **normal mode** (asks about every risky action from the start). The install script runs as root, so read it first: here's [everything it changes](docs/how-it-works.md#what-the-installer-changes). Run it again to update; your policy and record are kept. Then restart your agents.
 
-Prefer a signed download to a clone? [Releases](https://github.com/TobiZtark/urd/releases) are signed from 0.28.2 on: [how to check and install one](docs/releases.md#checking-a-release-before-installing). Urd isn't on npm or Homebrew yet, so don't install it from there. On a server or cloud machine, see [docs/cloud.md](docs/cloud.md).
+Prefer a signed download to a clone? [Releases](https://github.com/TobiZtark/urd/releases) are signed from 0.28.2 on: [how to check and install one](docs/releases.md#checking-a-release-before-installing). On npm, Urd is [`@urd/urd`](https://www.npmjs.com/package/@urd/urd), from 0.38.1 on: `npm install -g @urd/urd && sudo urd-setup`. A package there under any other name isn't ours, and Urd isn't on Homebrew yet. On a server or cloud machine, see [docs/cloud.md](docs/cloud.md).
 
 The [quick start](docs/quick-start.md) walks through trying it, connecting your phone and protecting your secrets files.
 

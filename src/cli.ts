@@ -59,7 +59,7 @@ import readline from "node:readline/promises";
 const HELP = `Urd ${VERSION}: a local control layer for AI coding agents
 
 Usage:
-  sudo urd install              Install Urd as its own system user and connect your agents
+  sudo urd-setup                Install Urd as its own system user and connect your agents
   urd report                    Write a file with what's needed to look into a problem (read it before sending)
   urd init                      Write the default policy to ${policyPath()}
   urd daemon [--port N | --socket PATH]
@@ -510,14 +510,14 @@ async function main(argv: string[]): Promise<number> {
       // On a cloud machine there's no one's own account to sudo from: --user names it (Linux).
       const named = args.includes("--user");
       if (process.getuid?.() !== 0 || (!process.env.SUDO_USER && !named)) {
-        console.error("Run it with sudo from your own account: sudo urd install\nOn a server or cloud machine (Linux): sudo urd install --user NAME [--enroll URL TOKEN]");
+        console.error("Run it with sudo from your own account: sudo urd-setup\nOn a server or cloud machine (Linux): sudo urd-setup --user NAME [--enroll URL TOKEN]");
         return 1;
       }
-      if (process.platform === "darwin" && args.length) {
-        console.error("--user and --enroll are for Linux. On a Mac: sudo urd install, then sudo urd enroll URL TOKEN");
+      if (process.platform === "darwin" && args.some((a) => a !== "--shadow" && a !== "--no-shadow")) {
+        console.error("--user and --enroll are for Linux. On a Mac: sudo urd-setup, then sudo urd enroll URL TOKEN");
         return 1;
       }
-      const r = spawnSync("bash", [script, ...args], { stdio: "inherit", env: process.env });
+      const r = spawnSync("bash", [script, ...args], { stdio: "inherit", env: { ...process.env, URD_SETUP_NODE: process.execPath } });
       return r.status ?? 1;
     }
 

@@ -1,5 +1,5 @@
 # Homebrew formula for Urd. Put it in a tap (the repository TobiZtark/homebrew-urd) as Formula/urd.rb,
-# then: brew install TobiZtark/urd/urd && sudo urd install
+# then: brew install TobiZtark/urd/urd && sudo urd-setup
 #
 # scripts/release.sh fills in the version, URL and sha256 for each release.
 class Urd < Formula
@@ -21,14 +21,14 @@ class Urd < Formula
     <<~EOS
       Urd runs as its own system user, so agents running as you can't switch it off.
       Finish installing with:
-        sudo urd install
+        sudo urd-setup
       Then check everything with:
         urd doctor
     EOS
   end
 
   test do
-    assert_match version.to_s, shell_output("#{bin}/urd --version")
-    assert_match "BLOCK", shell_output("#{bin}/urd check Bash 'rm -rf ~'", 1)
+    assert_match version.to_s, shell_output("#{bin}/urd-setup --version")
+    assert_match "BLOCK", shell_output("node #{libexec}/lib/node_modules/@urd/urd/dist/src/cli.js check Bash 'rm -rf ~'", 1)
   end
 end

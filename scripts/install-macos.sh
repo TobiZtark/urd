@@ -6,7 +6,7 @@
 # root or _urd instead, so an agent can't touch them without your password.
 #
 # Usage, either:
-#   sudo urd install                       (after: npm install -g ./urd-VERSION.tgz, from a checked release)
+#   sudo urd-setup                         (after: npm install -g @urd/urd, or a checked release's .tgz)
 #   sudo ./scripts/install-macos.sh        (from the unpacked folder, after npm install && npm run build)
 #
 # Tested on macOS with Claude Code, Cursor and Antigravity. Read it before running it.
@@ -25,7 +25,8 @@ fi
 TARGET_HOME=$(dscl . -read "/Users/$TARGET_USER" NFSHomeDirectory | awk '{print $2}')
 
 SRC_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-NODE_BIN="$(sudo -u "$TARGET_USER" -i command -v node || true)"
+# From urd-setup: the Node.js that's running it. Otherwise, the one your own Terminal finds.
+NODE_BIN="${URD_SETUP_NODE:-$(sudo -u "$TARGET_USER" -i command -v node || true)}"
 if [[ -z "$NODE_BIN" ]]; then
   echo "Node.js 22.13 or later is needed. Install it first." >&2
   exit 1

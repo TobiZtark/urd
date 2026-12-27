@@ -34,7 +34,7 @@ sudo urd install --user ubuntu
 urd doctor
 ```
 
-The middle lines download the signed release and install it only if its signature and checksum are right ([more](releases.md)). Urd isn't on npm yet, so don't install it by name.
+The middle lines download the signed release and install it only if its signature and checksum are right ([more](releases.md)). That signature is why these steps don't take it from npm by name.
 
 Common account names are `ubuntu` (Ubuntu images), `ec2-user` (Amazon Linux), `azureuser` (Azure) and `admin` (Debian).
 

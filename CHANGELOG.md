@@ -2,6 +2,14 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.38.1: ready for npm
+
+- **The npm package adds `urd-setup`, not `urd`.** `npm install -g @urd/urd && sudo urd-setup` installs Urd, and the same two commands update it. Before, npm stopped with an error where Urd was already installed, or put its own copy in place of the installed `urd` command. From a source folder, nothing changes.
+- **Setup uses the Node.js it's running on.** Before, it looked for one again and could pick Homebrew's, which can't be copied, even with a good one in use.
+- An agent that runs `urd-setup` is blocked.
+- `--shadow` and `--no-shadow` work on a Mac.
+- Every change to Urd is now tested by installing its package on macOS and Linux, then updating it.
+
 ## 0.38.0: your company can stop agents too
 
 For computers that have joined a company's control centre. If yours hasn't, nothing changes: Urd still works entirely on its own, and talks to no company.

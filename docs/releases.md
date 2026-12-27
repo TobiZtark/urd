@@ -2,7 +2,7 @@
 
 Urd is a security tool, so a tampered copy would be worse than none. Every release, from 0.28.2 on, is built and tested by the repository's release workflow from a tagged commit, checksummed and signed.
 
-**Urd isn't on npm or Homebrew yet.** Until this page says otherwise, a package there under its name isn't ours: don't install it.
+**On npm, Urd is [`@urd/urd`](https://www.npmjs.com/package/@urd/urd)**, from 0.38.1 on. It's the same file as the signed release. Any other name there isn't ours. **Urd isn't on Homebrew yet:** until this page says otherwise, a package there under its name isn't ours.
 
 ## Checking a release before installing
 
@@ -19,7 +19,15 @@ The first should say `Good "urd-release" signature for releases@urd`, and the se
 
 ## Installing
 
-Once it's checked, on macOS or Linux (with Node.js 22.13 or later):
+From npm, on macOS or Linux (with Node.js 22.13 or later). It adds one command, `urd-setup`, which installs Urd and is also how you update:
+
+```sh
+npm install -g @urd/urd
+sudo urd-setup                  # can't find it? sudo env "PATH=$PATH" urd-setup
+urd doctor
+```
+
+npm checks that the file arrived whole, but not our signature. To check that yourself, use the release instead. Once it's checked, on macOS or Linux (with Node.js 22.13 or later):
 
 ```sh
 tar xzf urd-VERSION.tgz && cd package
@@ -43,7 +51,7 @@ The same steps update an existing install; your policy and record are kept. To b
 
    Commit `packaging/allowed_signers` (it's the public half). Copy the private half with `pbcopy < ~/.ssh/urd-release`, and on GitHub add it under **Settings → Secrets and variables → Actions → New repository secret**, named `RELEASE_SIGNING_KEY`. Keep a backup of `~/.ssh/urd-release` somewhere safe, such as your password manager, and never paste it anywhere else.
 
-2. **The npm package.** Create a free npm account with two-factor authentication, then an organization named `urd` (that's the `@urd` scope). Publish the first version by hand from the unpacked release, since npm can only trust a workflow for a package that exists:
+2. **The npm package.** Create a free npm account with two-factor authentication, then an organization named `urd` (that's the `@urd` scope). Publish the first version by hand, using the signed file from its GitHub release, since npm can only trust a workflow for a package that exists:
 
    ```sh
    npm login
@@ -56,7 +64,7 @@ The same steps update an existing install; your policy and record are kept. To b
 
 ### Each release
 
-1. Update `version` in `package.json` and `VERSION` in `src/server.ts`, then run `npm run benchmark` so the published [benchmark](benchmark.md) names the new version (CI checks it).
+1. Update `version` in `package.json` and `VERSION` in `src/version.ts`, then run `npm run benchmark` so the published [benchmark](benchmark.md) names the new version (CI checks it).
 2. Commit, then on GitHub: **Releases → Draft a new release**, type the new tag (`vX.Y.Z`), and **Publish release**. The workflow runs once, and stops if the release already has signed files, so running it again can't replace them.
 3. The release workflow tests on macOS and Linux, packs, checksums, signs, checks the signature against `packaging/allowed_signers`, attaches the files to the GitHub release, and publishes to npm (skipped, with a notice, until the first version is on npm: see step 2 above).
 4. Copy `urd.rb` from the release into the tap as `Formula/urd.rb`.

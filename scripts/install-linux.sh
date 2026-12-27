@@ -28,7 +28,8 @@ fi
 getent passwd "$TARGET_USER" >/dev/null || { echo "There's no account called $TARGET_USER on this machine." >&2; exit 1; }
 TARGET_HOME=$(getent passwd "$TARGET_USER" | cut -d: -f6)
 SRC_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-NODE_BIN="$(sudo -u "$TARGET_USER" bash -lc 'command -v node' 2>/dev/null || command -v node || true)"
+# From urd-setup: the Node.js that's running it. Otherwise, the one your own Terminal finds.
+NODE_BIN="${URD_SETUP_NODE:-$(sudo -u "$TARGET_USER" bash -lc 'command -v node' 2>/dev/null || command -v node || true)}"
 if [[ -z "$NODE_BIN" ]]; then
   echo "Node.js 22.13 or later is needed. On Ubuntu or Debian:" >&2
   echo "  curl -fsSL https://deb.nodesource.com/setup_22.x | sudo bash - && sudo apt-get install -y nodejs" >&2

@@ -20,6 +20,34 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.node == 22
         run: node --no-warnings dist/test/benchmark.js --check | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # What someone gets from npm: install the package, set up, then again over it as an update.
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - run: npm ci && npm run test:steady && npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+      - name: GitHub's Linux machines let anyone change /opt, and Urd refuses to install there
+        if: matrix.os == 'ubuntu-latest'
+        run: sudo chown root:root /opt && sudo chmod 755 /opt
+      - name: Install, then update
+        run: |
+          cd "$RUNNER_TEMP"
+          for n in first again; do
+            npm install -g ./urd-urd-*.tgz
+            sudo env "PATH=$PATH" urd-setup --no-shadow
+            test "$(readlink /usr/local/bin/urd)" != "" && /usr/local/bin/urd --version
+            /usr/local/bin/urd status
+          done
+          if /usr/local/bin/urd check Bash 'rm -rf ~'; then echo "not blocked"; exit 1; fi
+
   # The lookout for real: as root, with a harmless pretend agent that it has to find, name and stop.
   lookout:
     strategy:

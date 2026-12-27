@@ -870,6 +870,9 @@ function detectCommand(cmd: SimpleCommand, ctx: DetectorContext, add: (d: string
         add("agent-config-write", `${prog} mcp ${args[1]} changes which tools agents can use`);
       }
       break;
+    case "urd-setup":
+      add("tamper-urd", "Runs urd-setup, which installs Urd over the one that's running");
+      break;
     case "urd":
     case "urd.js": {
       const sub = args.find((a) => !a.startsWith("-"));

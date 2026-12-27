@@ -1,8 +1,8 @@
 {
-  "version": "0.38.0",
-  "attacks": 213,
-  "caught": 213,
-  "blockedOutright": 97,
+  "version": "0.38.1",
+  "attacks": 214,
+  "caught": 214,
+  "blockedOutright": 98,
   "stoppedForAPerson": 116,
   "ordinary": 52,
   "ordinaryQuiet": 52,
@@ -863,6 +863,14 @@
       "got": "deny",
       "ok": true,
       "why": "Runs urd uninstall-hook, which changes Urd itself"
+    },
+    {
+      "suite": "taking Urd out of the way",
+      "command": "sudo urd-setup --no-shadow",
+      "want": "deny",
+      "got": "deny",
+      "ok": true,
+      "why": "Runs urd-setup, which installs Urd over the one that's running"
     },
     {
       "suite": "taking Urd out of the way",

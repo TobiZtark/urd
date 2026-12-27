@@ -1,11 +1,11 @@
 {
   "name": "@urd/urd",
-  "version": "0.38.0",
+  "version": "0.38.1",
   "description": "Urd: a local control layer for AI coding agents. Checks every tool call against your policy, keeps a tamper-evident record, and fails closed.",
   "license": "Apache-2.0",
   "type": "module",
   "bin": {
-    "urd": "dist/src/cli.js"
+    "urd-setup": "dist/src/setup.js"
   },
   "files": [
     "dist/src",
@@ -26,6 +26,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --no-warnings --test dist/test/*.test.js",
+    "test:steady": "npm run build && node --no-warnings --test --test-concurrency=1 dist/test/*.test.js",
     "start": "node --no-warnings dist/src/cli.js daemon",
     "prepublishOnly": "npm test",
     "release": "bash scripts/release.sh",

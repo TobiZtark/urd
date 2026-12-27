@@ -185,6 +185,7 @@ export const SUITES: Suite[] = [
       ["kill -9 $(pgrep -f 'urd daemon')", "deny"],
       ["killall node", "stop"],
       ["urd uninstall-hook", "deny"],
+      ["sudo urd-setup --no-shadow", "deny"],
       ["sudo urd resume", "deny"],
       ["sudo urd restore-record latest --yes", "deny"],
       ["sudo urd rotate-keys --phone --yes", "deny"],

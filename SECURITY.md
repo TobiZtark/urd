@@ -4,7 +4,7 @@ Urd sits between AI agents and your computer. It checks each action before it ru
 
 ## Getting the real Urd
 
-Install Urd from this repository or its [signed releases](docs/releases.md) only. It isn't on npm or Homebrew yet: a package there under its name isn't ours.
+Install Urd from this repository its [signed releases](docs/releases.md), or npm, where it's `@urd/urd`, from 0.38.1 on. A package under any other name isn't ours, and it isn't on Homebrew yet.
 
 ## Reporting a vulnerability
 

@@ -50,7 +50,8 @@ test("a long sudo command under the limit is checked quickly", () => {
   const t = performance.now();
   const v = evaluate(bash(cmd), policy);
   const ms = performance.now() - t;
-  assert.ok(ms < 500, `took ${Math.round(ms)} ms`);
+  // About 0.2 s, and 0.7 s on GitHub's slowest Mac with every test running at once. Going wrong takes many seconds.
+  assert.ok(ms < 1500, `took ${Math.round(ms)} ms`);
   assert.ok(v.matches.some((m) => m.ruleId === "admin-rights"));
 });
 

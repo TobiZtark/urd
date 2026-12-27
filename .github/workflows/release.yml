@@ -17,7 +17,7 @@ jobs:
   test:
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -25,7 +25,8 @@ jobs:
         with:
           node-version: 22
       - run: npm ci
-      - run: npm test
+      # One file at a time: some tests check speed, and GitHub's Intel Macs are slow with all of them at once.
+      - run: npm run test:steady
 
   release:
     needs: test
