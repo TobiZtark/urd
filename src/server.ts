@@ -4,17 +4,19 @@ import http from "node:http";
 import path from "node:path";
 import { Ledger, type LedgerEntry } from "./ledger.js";
 import { CheckPool } from "./checkPool.js";
-import { atLeast, builtInTiers, loadPolicy, notSecret, PolicyError, type Policy } from "./policy.js";
+import { atLeast, builtInTiers, notSecret, type Policy } from "./policy.js";
 import { relayAppOf } from "./detectors.js";
 import { matchesAny, policyPath, resolveFrom, urdHome, userHome } from "./paths.js";
 import { collectSessionFacts, reviewSession, type SessionFacts } from "./session.js";
-import { takeSnapshot, type SnapshotRecord, type SnapshotRequest } from "./snapshot.js";
+import { takeSnapshot, type SnapshotRecord } from "./snapshot.js";
 import { PhoneLink, type PhoneAnswer, type PhoneCommand } from "./phoneLink.js";
 import { projectFacts } from "./publishCheck.js";
 import { agentLabel, explainCall, explainEntry, explainForPerson, projectOf, redactSecrets } from "./explain.js";
 import { noteStart } from "./daemon/crashes.js";
 import { Lineage, lineageKey, type LineageNode, type TreeNode } from "./daemon/lineage.js";
-import { backupDue, backupRecord, listBackups, restoredMark, type RestoredNote } from "./daemon/backups.js";
+import { RecordReader } from "./daemon/recordReader.js";
+import { RecordViews } from "./daemon/recordViews.js";
+import { backupDue, listBackups, restoredMark, type RestoredNote } from "./daemon/backups.js";
 import { AlertWatcher, digestDay, digestFacts, digestShort, readAdvisorConfig, baitIn, markersOf, packsBait, touchesBait, writeDigest, type Alert, type Bait } from "./advisor.js";
 import { antigravityResponse, antigravityToCall, type AntigravityInput } from "./antigravity.js";
 import { CURSOR_PERMISSION_EVENTS, cursorResponse, cursorToCall, type CursorInput } from "./cursor.js";
@@ -28,7 +30,6 @@ import { readJson, writeJsonAtomic } from "./daemon/jsonFile.js";
 import { PolicyHolder, timeStats } from "./daemon/policyHolder.js";
 import { UNATTENDED_MODES, who } from "./daemon/rules.js";
 import { Notices } from "./daemon/notices.js";
-import { parseQuery } from "./search.js";
 import { Watches } from "./daemon/watches.js";
 import { FleetLink, policyKeyFor, readFleet } from "./fleet.js";
 import { diffForCall, diffSummary, type FileDiff } from "./diff.js";
@@ -36,11 +37,10 @@ import { CompanyPolicyStore, verifyApprovalAnswer } from "./companyPolicy.js";
 import { LeftoverWatch } from "./daemon/leftovers.js";
 import { canHide, hiddenAnswer } from "./hiddenValues.js";
 import { onlyBrowses, readsSecret, sendsOut, siteOf, SessionTaint, summaryOf, type Taint } from "./sessionRisk.js";
-import { peerOf, whoIsCalling, type Caller } from "./daemon/caller.js";
+import { callerMethod, peerOf, whoIsCalling, type Caller } from "./daemon/caller.js";
 import { DecisionLog, type DecidedBy } from "./daemon/decisionLog.js";
 import { Shadow, shadowCovers, SHADOW_MAX_HOURS } from "./shadow.js";
-import { answersIn } from "./daemon/answers.js";
-import { actionOf, Helpers, projectNames, projectRoots, rootFor, type Action } from "./daemon/view.js";
+import { Helpers, projectNames, rootFor, type Action } from "./daemon/view.js";
 import { APPROVED_FOR_MS, isProject, onlyLeavesSandbox, onlyUnclear, parseWork, within, WorkTime, OFFER_AT, type Skipped, type WorkPass } from "./daemon/work.js";
 import { InstructionsSeen } from "./daemon/instructionsSeen.js";
 import { Notes, sharedFiles } from "./daemon/notes.js";
@@ -50,7 +50,7 @@ import { scopeOf, scopeWords } from "./daemon/scope.js";
 import { sandboxStatus } from "./claudeSandbox.js";
 import { changedReason, changedSince } from "./publishCheck.js";
 import { Approvals, noStanding, oneAtATime, type Allowance, TRUST_MINUTES, type Trust } from "./daemon/approvals.js";
-import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writeState, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
+import { ensureControlToken, MODES, readState, writeState, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
@@ -136,6 +136,9 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
 
   const decisionLog = new DecisionLog(opts.decisionLogFile ?? path.join(opts.dataDir ?? opts.keyDir ?? urdHome(), "decisions.jsonl"));
   const ledger = new Ledger(opts.ledgerFile, { keyDir: opts.keyDir ?? urdHome() });
+  // What the dashboard and phone show from the record: small looks here, long ones in a worker.
+  const views = new RecordViews(ledger);
+  const record = new RecordReader(opts.ledgerFile, ledger, log);
   const snapshotsInDaemon = opts.snapshotsInDaemon ?? !opts.socket;
   const dataDir = opts.dataDir ?? opts.keyDir ?? urdHome();
   // Joined to a company: its signed policy is added to yours as minimums.
@@ -304,7 +307,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   };
   const digestNow = async () => {
     // Only the day's non-routine calls are read; the routine ones are counted in the database.
-    const src = ledger.digestSource(new Date(Date.now() - 86_400_000).toISOString());
+    const src = await record.ask("digestSource", new Date(Date.now() - 86_400_000).toISOString());
     const f = digestFacts(src.entries.map((e) => ({ ...e, explain: explainEntry(e) })));
     const by = new Map<string, { agent: string; project: string; calls: number }>();
     for (const c of src.counts) {
@@ -355,11 +358,11 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   // A checked copy of the record once a day (kept 7 days), so a damaged record can be brought back.
   const recordKeyDir = opts.keyDir ?? urdHome();
   let lastBackupTry = 0;
-  const maybeBackup = () => {
+  const maybeBackup = async () => {
     if (Date.now() - lastBackupTry < 6 * 3_600_000 || !backupDue(dataDir)) return;
     lastBackupTry = Date.now();
     try {
-      const b = backupRecord(ledger, dataDir, recordKeyDir);
+      const b = await record.backup(dataDir, recordKeyDir);
       if (b.ok) log(`record copied to backups/${b.name} (${b.entries} entries, checked)`);
       else {
         const good = listBackups(dataDir).at(-1);
@@ -368,7 +371,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         raise({ kind: "record-problem", text, agent: "", project: "" });
       }
     } catch (e) {
-      log(`record copy failed: ${(e as Error).message}`);
+      if (!closed) log(`record copy failed: ${(e as Error).message}`);
     }
   };
   const markRunning = () => {
@@ -384,7 +387,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   let lastDigestDay = "";
   const digestTimer = setInterval(() => {
     markRunning();
-    maybeBackup();
+    void maybeBackup();
     const now = new Date();
     const hour = readAdvisorConfig(dataDir).hour ?? 8;
     const day = now.toDateString();
@@ -793,17 +796,10 @@ const size = () => Buffer.byteLength(JSON.stringify(v));
         }
         return v;
       }
-      if (q.type === "activity") {
-        for (const n of [60, 30, 10, 0]) {
-          const v = activityView(q.edges ?? [], n);
-          if (Buffer.byteLength(JSON.stringify(v)) < 20_000 || v.error) return v;
-          // Too many agents and projects to list each one: send the totals.
-          if (!n) return { ...v, who: [{ agent: "", project: "all projects" }], slots: (v.slots as number[][]).map((x) => (x.length ? [0, x.reduce((t, y, i) => t + (i % 2 ? y : 0), 0)] : [])) };
-        }
-      }
-      if (q.type === "sessions") return sessionsForPhone(q.since ?? "1970-01-01T00:00:00Z", q.until, q.offset ?? 0);
+      if (q.type === "activity") return record.ask("activityForPhone", q.edges ?? []);
+      if (q.type === "sessions") return record.ask("sessionsForPhone", q.since ?? "1970-01-01T00:00:00Z", q.until, q.offset ?? 0);
       if (q.type === "action") return actionForPhone(q.seq ?? 0);
-      return searchForPhone(q.q ?? "", q.before, { since: q.since, until: q.until }, q.view);
+      return record.ask("searchForPhone", q.q ?? "", q.before, { since: q.since, until: q.until }, q.view);
     },
     onPhonesChanged: (added, removed) => {
       for (const p of added) {
@@ -957,30 +953,13 @@ const size = () => Buffer.byteLength(JSON.stringify(v));
   const helpers = new Helpers();
   /** Pairs of sessions that left files for each other lately. */
   const passing = new Map<string, { a: string; b: string; at: number }>();
-  const DAY_MS = 86_400_000;
-  let rootsCache = { at: 0, roots: [] as string[] };
-  /** The project folders agents worked in over the last day. */
-  const projectsNow = (): string[] => {
-    if (Date.now() - rootsCache.at > 5000) rootsCache = { at: Date.now(), roots: projectRoots(ledger.foldersSince(new Date(Date.now() - DAY_MS).toISOString()), userHome()) };
-    return rootsCache.roots;
-  };
-  const actionsFrom = (entries: LedgerEntry[], roots = projectsNow()): Action[] => {
-    const related = entries.length ? ledger.related(entries.map((e) => e.seq)) : [];
-    const answers = answersIn(related);
-    const copies = new Set(related.filter((x) => x.tool === "Snapshot").map((x) => JSON.parse(x.input) as { for?: number; skipped?: unknown }).filter((x) => !x.skipped).map((x) => x.for));
-    const names = projectNames(roots), rootOf = rootFor(roots);
-    return entries.map((e) => {
-      const a = actionOf(e, answers.get(e.seq), rootOf, roots);
-      return { ...a, project: (a.root && names.get(a.root)) || a.project, ...(a.into ? { into: names.get(a.into) ?? projectOf(a.into) } : {}), ...(copies.has(e.seq) ? { undo: true as const } : {}) };
-    });
-  };
   /** Agents at work now, what they've just asked to do, and what's held for you. */
   const liveView = (after: number): Record<string, unknown> => {
     const now = Date.now();
-    const roots = projectsNow(), rootOf = rootFor(roots), names = projectNames(roots);
+    const roots = views.projectsNow(), rootOf = rootFor(roots), names = projectNames(roots);
     const nameFor = (cwd: string | null) => names.get(rootOf(cwd) ?? "") ?? projectOf(cwd);
     const recent = ledger.callsAfter(after, new Date(now - 90_000).toISOString(), 60);
-    const actions = actionsFrom(recent, roots);
+    const actions = views.actionsFrom(recent, roots);
     const nodes = lineage.trees(30 * 60_000).flatMap(function flat(t: TreeNode): TreeNode[] { return [t, ...t.children.flatMap(flat)]; });
     const agents = nodes.sort((a, b) => b.lastSeen - a.lastSeen).slice(0, 60).map((n) => ({
       key: n.key,
@@ -999,7 +978,7 @@ const size = () => Buffer.byteLength(JSON.stringify(v));
     const saved = work.waiting().slice(0, 30);
     const blocked = ledger.notable(new Date(now - 10 * 60_000).toISOString(), "9999", 20).filter((e) => e.decision === "deny");
     const seqs = [...new Set([...asking.map((w) => w.seq), ...saved.map((s) => s.seq), ...blocked.map((e) => e.seq)])];
-    const held = actionsFrom(seqs.map((q) => ledger.get(q)).filter((e): e is LedgerEntry => !!e), roots)
+    const held = views.actionsFrom(seqs.map((q) => ledger.get(q)).filter((e): e is LedgerEntry => !!e), roots)
       .filter((a) => a.out !== "sent-back")
       .map((a) => {
         const w = asking.find((x) => x.seq === a.seq), s = saved.find((x) => x.seq === a.seq);
@@ -1017,61 +996,6 @@ const size = () => Buffer.byteLength(JSON.stringify(v));
       first: ledger.firstTime(),
     };
   };
-  /** Counts for a row of time slots, and every question and block in them. */
-  const activityView = (edgeList: unknown[], limit = 300): Record<string, unknown> => {
-    const edges = edgeList.map((x) => new Date(typeof x === "number" ? x : String(x))).filter((d) => !Number.isNaN(d.getTime())).map((d) => d.toISOString());
-    if (edges.length < 2 || edges.length > 200 || edges.some((e, i) => i > 0 && e <= edges[i - 1]!)) return { error: "ask for 1 to 199 time slots, in order" };
-    const roots = projectRoots(ledger.foldersSince(edges[0]!), userHome());
-    const names = projectNames(roots), rootOf = rootFor(roots);
-    const who: Array<{ agent: string; project: string }> = [];
-    const at = new Map<string, number>();
-    const slots = ledger.countSlots(edges).map((rows) => {
-      const by = new Map<number, number>();
-      for (const x of rows) {
-        const project = names.get(rootOf(x.cwd) ?? "") ?? projectOf(x.cwd);
-        const k = `${x.agent}\u0000${project}`;
-        if (!at.has(k)) at.set(k, who.push({ agent: x.agent, project }) - 1);
-        by.set(at.get(k)!, (by.get(at.get(k)!) ?? 0) + x.n);
-      }
-      return [...by].flat();
-    });
-    // Questions an earlier yes answered, and commands sent back to be rewritten, aren't news.
-    const rows = ledger.notable(edges[0]!, edges[edges.length - 1]!, 4000);
-    const all = actionsFrom(rows, roots).filter((a) => a.out !== "earlier" && a.out !== "sent-back");
-    const slotOf = (t: number) => edges.findIndex((e, i) => i < edges.length - 1 && t >= Date.parse(e) && t < Date.parse(edges[i + 1]!));
-    const marks = edges.slice(0, -1).map(() => [0, 0]);
-    for (const a of all) {
-      const i = slotOf(a.t);
-      if (i >= 0) marks[i]![a.out === "blocked" ? 1 : 0]!++;
-    }
-    const cooks = ledger.page({ tool: "Approval", since: edges[0]!, notes: true, limit: 200 }).map((e) => ({ t: Date.parse(e.ts), i: JSON.parse(e.input) as Record<string, unknown> })).filter((x) => typeof x.i.work === "string" && x.i.of === undefined);
-    return {
-      who,
-      slots,
-      marks,
-      needed: all.filter((a) => a.out !== "blocked").length,
-      blocked: all.filter((a) => a.out === "blocked").length,
-      notable: all.slice(0, limit),
-      more: Math.max(0, all.length - limit),
-      cooks: cooks.filter((x) => typeof x.i.until === "number").map((x) => ({ from: x.t, to: Math.min(x.i.until as number, cooks.find((y) => y.i.work === x.i.work && y.i.ended)?.t ?? Infinity) })),
-    };
-  };
-
-  /** Results for one search, small enough for the phone. */
-  const rootsWith = (rows: Array<{ cwd: string | null }>): string[] => projectRoots([...projectsNow(), ...rows.map((r) => r.cwd ?? "")], userHome());
-  /** Sessions, newest first, each with what mattered most in it. */
-  const sessionsWith = (rows: ReturnType<typeof ledger.sessions>, count: (last: number) => number) => {
-    const roots = rootsWith(rows), names = projectNames(roots), rootOf = rootFor(roots);
-    return rows.map((r) => {
-      const n = count(r.last_seq);
-      return { ...r, name: names.get(rootOf(r.cwd) ?? "") ?? projectOf(r.cwd), actions: actionsFrom(ledger.sessionEntries(r.agent, r.session_id, r.cwd, n > 5, n), roots) };
-    });
-  };
-  const sessionsForPhone = (since: string, until: string | undefined, offset: number): Record<string, unknown> => {
-    const sessions = sessionsWith(ledger.sessions(since, offset, 10, until), () => 3), total = ledger.sessionCount(since, until);
-    while (sessions.length > 1 && Buffer.byteLength(JSON.stringify(sessions)) > 20_000) sessions.pop();
-    return { sessions, total };
-  };
   /** One action for the phone: what the list has, plus why and the whole command, masked. */
   const actionForPhone = (seq: number): Record<string, unknown> => {
     const e = ledger.get(seq);
@@ -1084,7 +1008,7 @@ const size = () => Buffer.byteLength(JSON.stringify(v));
       // shown without detail
     }
     return {
-      action: actionsFrom([e], rootsWith([e]))[0],
+      action: views.actionsFrom([e], views.rootsWith([e]))[0],
       summary: redactSecrets(e.summary).slice(0, 1000),
       folder: e.cwd,
       full: e.decision === "recorded" ? "" : redactSecrets(typeof input.command === "string" ? input.command : describeCall({ tool_name: e.tool, tool_input: input })).slice(0, 4000),
@@ -1092,30 +1016,6 @@ const size = () => Buffer.byteLength(JSON.stringify(v));
       saved: s ? skippedForPhone(s) : null,
       expires: w && w.expires > Date.now() ? w.expires : null,
     };
-  };
-  const searchForPhone = (q: string, before?: number, range: { since?: string; until?: string } = {}, view = false): Record<string, unknown> => {
-    const query = q.trim();
-    if (!query && !range.since) return { entries: [], understood: [] };
-    const parsed = parseQuery(query);
-    const rows = ledger.page({ search: parsed, q: query || undefined, before, limit: 25, ...range });
-    if (view) {
-      const actions = actionsFrom(rows, rootsWith(rows));
-      while (actions.length && Buffer.byteLength(JSON.stringify(actions)) > 20_000) actions.pop();
-      return { actions, understood: parsed.understood, indexing: !ledger.searchReady(), more: rows.length === 25 || actions.length < rows.length };
-    }
-    const out = rows.map((e) => {
-      let input: Record<string, unknown> = {};
-      try {
-        input = JSON.parse(e.input) as Record<string, unknown>;
-      } catch {
-        // shown without detail
-      }
-      const what = String(input.command ?? input.file_path ?? input.notebook_path ?? input.path ?? input.url ?? "");
-      return { seq: e.seq, ts: e.ts, agent: e.agent, project: e.cwd ? path.basename(e.cwd) : null, tool: e.tool, decision: e.decision, tier: e.tier, what: redactSecrets(what).slice(0, 160), explain: (explainEntry(e) ?? "").slice(0, 200) };
-    });
-    // One relay message holds about 32 KB: keep well under it.
-    while (out.length && JSON.stringify(out).length > 20_000) out.pop();
-    return { entries: out, understood: parsed.understood, indexing: !ledger.searchReady(), more: rows.length === 25 };
   };
 
   let alertsMutedUntil = 0;
@@ -1983,6 +1883,7 @@ const size = () => Buffer.byteLength(JSON.stringify(v));
               entries: ledger.count(),
               keyId: ledger.keyId(),
               checkMs: timeStats(checkTimes),
+              callerMethod: opts.socket ? callerMethod() : undefined,
               decisionLog: decisionLog.file,
               fleet: fleet ? { org: fleet.cfg.org.name, controlUrl: fleet.cfg.controlUrl, machineId: fleet.cfg.machineId, ...fleet.state, recordAcked: fleet.recordAcked, recordSeq: ledger.last()?.seq ?? 0, recordError: fleet.recordError, companyPolicy: company ? { ...company.status(), publishedBy: company.current?.publishedBy, publishedAt: company.current?.publishedAt } : null } : null,
             });
@@ -1997,70 +1898,21 @@ const size = () => Buffer.byteLength(JSON.stringify(v));
             return send(res, 200, { entries: withWords(ledger.recent(limit, before !== null ? Number(before) : undefined)) });
           }
           case "/verify":
-            return send(res, 200, ledger.verify());
+            return send(res, 200, await record.verify());
           case "/watches":
             return send(res, 200, { watches: watches.list() });
           case "/export": {
             // Everything a search finds (up to 10,000 entries), with the record's integrity, for a report.
             const q = (url.searchParams.get("q") || "").trim().slice(0, 300);
-            const parsed = q ? parseQuery(q) : undefined;
             const limit = Math.min(Math.max(Number(url.searchParams.get("limit") ?? 10_000) || 10_000, 1), 10_000);
             const filters = {
               since: url.searchParams.get("since") ?? undefined,
               agent: url.searchParams.get("agent") || undefined,
               show: url.searchParams.get("show") || undefined,
               notes: url.searchParams.get("notes") === "1",
-              search: parsed,
               q: q || undefined,
             };
-            const entries: LedgerEntry[] = [];
-            let before: number | undefined;
-            while (entries.length < limit) {
-              const page = ledger.page({ ...filters, before, limit: 200 });
-              entries.push(...page);
-              if (page.length < 200) break;
-              before = page[page.length - 1]!.seq;
-            }
-            const verified = ledger.verify();
-            return send(res, 200, {
-              generated: new Date().toISOString(),
-              query: q,
-              understood: parsed?.understood ?? [],
-              truncated: entries.length >= limit,
-              record: { intact: verified.ok, entries: verified.count, keyId: ledger.keyId(), problem: verified.ok ? null : verified.problems[0] ?? null },
-              entries: entries.slice(0, limit).map((e) => {
-                let input: Record<string, unknown> = {};
-                try {
-                  input = JSON.parse(e.input) as Record<string, unknown>;
-                } catch {
-                  // exported without detail
-                }
-                const caller = input._caller as { check?: string } | null | undefined;
-                return {
-                  seq: e.seq,
-                  ts: e.ts,
-                  agent: e.agent,
-                  project: e.cwd ? path.basename(e.cwd) : null,
-                  folder: e.cwd,
-                  session: e.session_id,
-                  tool: e.tool,
-                  what: String(input.command ?? input.file_path ?? input.notebook_path ?? input.path ?? input.url ?? ""),
-                  explain: explainEntry(e),
-                  tier: e.tier,
-                  decision: e.decision,
-                  rules: (() => {
-                    try {
-                      return (JSON.parse(e.rules) as string[]).join(" ");
-                    } catch {
-                      return "";
-                    }
-                  })(),
-                  summary: e.summary,
-                  from: caller?.check ?? null,
-                  hash: e.hash,
-                };
-              }),
-            });
+            return send(res, 200, await record.export(filters, limit));
           }
           case "/notices": {
             // urd notify waits here for things to show as desktop notifications.
@@ -2163,7 +2015,7 @@ const size = () => Buffer.byteLength(JSON.stringify(v));
             }
             const snap = ledger.findSnapshot(e.seq);
             return send(res, 200, {
-              action: actionsFrom([e])[0],
+              action: views.actionsFrom([e])[0],
               tool: e.tool,
               summary: e.summary,
               folder: e.cwd,
@@ -2177,57 +2029,37 @@ const size = () => Buffer.byteLength(JSON.stringify(v));
           case "/live":
             return send(res, 200, liveView(Number(url.searchParams.get("after") ?? 0) || 0));
           case "/activity":
-            return send(res, 200, activityView((url.searchParams.get("edges") ?? "").split(",")));
+            return send(res, 200, await record.ask("activity", (url.searchParams.get("edges") ?? "").split(",")));
           // --- Dashboard queries: paged, filtered and summed in the database ---
           case "/summary": {
             const since = url.searchParams.get("since") ?? new Date(Date.now() - 86_400_000).toISOString();
-            const sm = ledger.summary(since);
-            const back = ledger.sentBack(since);
-            return send(res, 200, { ...sm, first: ledger.firstTime(), blocked: sm.blocked - back, sentBack: back, earlier: ledger.answeredEarlier(since), projects: sm.projects.map((c) => projectOf(c)), last: ledger.last()?.seq ?? 0 });
+            return send(res, 200, await record.ask("summary", since));
           }
           case "/sessions": {
             const since = url.searchParams.get("since") ?? "1970-01-01T00:00:00Z";
             const offset = Math.max(0, Number(url.searchParams.get("offset") ?? 0) || 0);
             const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit") ?? 20) || 20));
             const until = url.searchParams.get("until") ?? undefined;
-            const rows = ledger.sessions(since, offset, limit, until);
             const opened = url.searchParams.get("open")?.split(",") ?? [];
-            if (url.searchParams.get("view")) return send(res, 200, { sessions: sessionsWith(rows, (last) => (opened.includes(`${last}`) ? 200 : 5)), total: ledger.sessionCount(since, until) });
-            const sessions = rows.map((r) => {
-              const all = opened.includes(`${r.last_seq}`);
-              const entries = ledger.sessionEntries(r.agent, r.session_id, r.cwd, all, all ? 200 : 5).map((e) => ({ ...e, explain: explainEntry(e) }));
-              const related = ledger.related(entries.map((e) => e.seq));
-              return { ...r, entries, related };
-            });
-            return send(res, 200, { sessions, total: ledger.sessionCount(since, until) });
+            return send(res, 200, await record.ask("sessions", since, until, offset, limit, opened, !!url.searchParams.get("view")));
           }
           case "/page": {
             const q = (url.searchParams.get("q") || "").trim().slice(0, 300);
-            const searchQuery = q ? parseQuery(q) : null;
             const n = (k: string) => (url.searchParams.get(k) !== null ? Number(url.searchParams.get(k)) : undefined);
-            const entries = ledger
-              .page({
-                since: url.searchParams.get("since") ?? undefined,
-                until: url.searchParams.get("until") ?? undefined,
-                agent: url.searchParams.get("agent") || undefined,
-                session: url.searchParams.get("session") ?? undefined,
-                cwd: url.searchParams.get("cwd") ?? undefined,
-                show: url.searchParams.get("show") || undefined,
-                search: searchQuery ?? undefined,
-                q: q || undefined,
-                notes: url.searchParams.get("notes") === "1",
-                tool: url.searchParams.get("tool") || undefined,
-                before: n("before"),
-                limit: n("limit") ?? 50,
-              })
-              .map((e) => ({ ...e, explain: explainEntry(e) }));
-            const view = !!url.searchParams.get("view");
-            return send(res, 200, {
-              ...(view ? { actions: actionsFrom(entries, rootsWith(entries)) } : { entries, related: ledger.related(entries.map((e) => e.seq)) }),
-              agents: ledger.agents(),
-              // How the search was read, and whether older entries are still being indexed.
-              ...(searchQuery ? { understood: searchQuery.understood, indexing: !ledger.searchReady() } : {}),
-            });
+            const filters = {
+              since: url.searchParams.get("since") ?? undefined,
+              until: url.searchParams.get("until") ?? undefined,
+              agent: url.searchParams.get("agent") || undefined,
+              session: url.searchParams.get("session") ?? undefined,
+              cwd: url.searchParams.get("cwd") ?? undefined,
+              show: url.searchParams.get("show") || undefined,
+              q: q || undefined,
+              notes: url.searchParams.get("notes") === "1",
+              tool: url.searchParams.get("tool") || undefined,
+              before: n("before"),
+              limit: n("limit"),
+            };
+            return send(res, 200, await record.ask("page", filters, !!url.searchParams.get("view")));
           }
           case "/digest": {
             const d = await digestNow();
@@ -2764,8 +2596,10 @@ const size = () => Buffer.byteLength(JSON.stringify(v));
             const leaving = fleet && !fleet.state.revoked ? Promise.race([fleet.heartbeat({ daemon: false, stopping: true }), new Promise((t) => setTimeout(t, 3000))]) : Promise.resolve();
             void Promise.all([link.goodbye(), leaving]).then(() => link.stop()).then(() =>
               server.close(() => {
-                ledger.close();
-                r();
+                void record.close().then(() => {
+                  ledger.close();
+                  r();
+                });
               }),
             );
             server.closeAllConnections?.();

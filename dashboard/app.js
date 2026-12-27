@@ -403,7 +403,12 @@ async function poll() {
   } catch { if (!lost) { lost = true; lostSince = heardAt || Date.now(); glass.setWorld({ lost: true }); render(); } }
   finally { polling = false; }
 }
-async function verify() { try { record = await api("/verify"); if (tab === "settings") render(); } catch { /* shown by poll */ } }
+// Checking a big record takes a while: wait 20 times as long as it took before the next one.
+async function verify() {
+  const t = performance.now();
+  try { record = await api("/verify"); if (tab === "settings") render(); } catch { /* shown by poll */ }
+  setTimeout(verify, Math.max(30_000, 20 * (performance.now() - t)));
+}
 async function lineage() { try { const m = new Map(), walk = (t, parent) => { m.set(keyOf(t.agent, t.session), { parent, kids: t.children.length }); for (const c of t.children) walk(c, t.label); }; for (const t of (await api("/lineage")).trees) walk(t, null); family = m; } catch { /* only extra words */ } }
 
 for (const b of document.querySelectorAll("[data-tab]")) b.onclick = () => goTab(b.dataset.tab);
@@ -421,4 +426,4 @@ $("dialog").onclick = (e) => { if (e.target === $("dialog")) shutDialog(); };
 $("dialog").addEventListener("cancel", (e) => { e.preventDefault(); shutDialog(); });
 
 goTab("now"); poll().then(verify).then(lineage);
-setInterval(poll, 3000); setInterval(tickState, 1000); setInterval(verify, 30_000); setInterval(lineage, 30_000);
+setInterval(poll, 3000); setInterval(tickState, 1000); setInterval(lineage, 30_000);

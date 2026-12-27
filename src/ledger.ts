@@ -49,6 +49,14 @@ export interface VerifyResult {
 export interface LedgerOptions {
   /** Folder holding the signing key. The key is created there on first use. */
   keyDir?: string;
+  /** Only read the record, checking signatures with these keys. Nothing is created or changed. */
+  readOnly?: RecordKeys;
+}
+
+/** The keys that check the record's signatures: the current one, and those it replaced. */
+export interface RecordKeys {
+  current: string | null;
+  retired: Array<{ keyId: string; pem: string; upToSeq: number }>;
 }
 
 /** Fields for a record entry that isn't a Claude Code tool call (snapshots, undo, session checks). */
@@ -106,6 +114,16 @@ export class Ledger {
   private retired: Array<{ keyId: string; key: crypto.KeyObject; upToSeq: number; endorsement?: string }> = [];
 
   constructor(file: string, opts: LedgerOptions = {}) {
+    if (opts.readOnly) {
+      this.db = new DatabaseSync(file, { readOnly: true });
+      this.db.exec("PRAGMA busy_timeout = 5000");
+      this.publicKey = opts.readOnly.current ? crypto.createPublicKey(opts.readOnly.current) : null;
+      this.retired = opts.readOnly.retired.map((r) => ({ keyId: r.keyId, key: crypto.createPublicKey(r.pem), upToSeq: r.upToSeq }));
+      const has = (name: string) => !!this.db.prepare("SELECT 1 FROM sqlite_master WHERE name = ?").get(name);
+      this.searchable = has("entries_fts") && has("search_state");
+      this.diffable = has("diffs");
+      return;
+    }
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(file);
     this.db.exec(`
@@ -317,6 +335,21 @@ export class Ledger {
     fs.rmSync(file, { force: true });
     this.db.prepare("VACUUM INTO ?").run(file);
     fs.chmodSync(file, 0o600);
+  }
+
+  /** For reading the record somewhere else (a worker): public keys only. */
+  publicKeys(): RecordKeys {
+    return { current: this.publicKeyPem(), retired: this.retired.map((r) => ({ keyId: r.keyId, pem: r.key.export({ type: "spki", format: "pem" }) as string, upToSeq: r.upToSeq })) };
+  }
+
+  /** Read several things from the record as it was at one moment, while others keep writing to it. */
+  atOneMoment<T>(read: () => T): T {
+    this.db.exec("BEGIN");
+    try {
+      return read();
+    } finally {
+      this.db.exec("COMMIT");
+    }
   }
 
   publicKeyPem(): string | null {

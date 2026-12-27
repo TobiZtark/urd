@@ -5,6 +5,7 @@
  * word for which agent it is. The operating system can say which process opened the
  * connection. Node can't ask it directly, so a two-line Perl script (Perl ships with macOS and
  * Linux) is handed the connection and asks: LOCAL_PEERPID on macOS, SO_PEERCRED on Linux.
+ * Where there's no Perl, macOS's own osascript or Linux's Python asks instead, more slowly.
  * Then the process's parents are walked to find the agent that started it.
  *
  * - "verified": one of Urd's own hook programs (urd hook, urd shell, urd mcp), started by an agent Urd knows.
@@ -28,10 +29,44 @@ export interface Caller {
   program?: string;
 }
 
-const PEER_SCRIPT =
+const PERL_SCRIPT =
   process.platform === "darwin"
     ? 'open(my $s, "+<&=3") or exit 2; my $v = getsockopt($s, 0, 2); exit 3 unless defined $v; my $c = getsockopt($s, 0, 1); print unpack("i", $v), " ", defined $c ? (unpack("II", $c))[1] : ""' // SOL_LOCAL, LOCAL_PEERPID and LOCAL_PEERCRED (struct xucred)
     : 'open(my $s, "+<&=3") or exit 2; my $v = getsockopt($s, 1, 17); exit 3 unless defined $v; print join(" ", (unpack("iII", $v))[0, 1])'; // SOL_SOCKET, SO_PEERCRED
+
+// The same two questions, for a Mac whose macOS no longer comes with Perl.
+const OSASCRIPT = `ObjC.import("Foundation");
+ObjC.bindFunction("getsockopt", ["int", ["int", "int", "int", "void *", "void *"]]);
+const A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+function ask(option, size, sizeAsBytes) {
+  const v = $.NSMutableData.dataWithLength(size);
+  const n = $.NSMutableData.dataWithData($.NSData.alloc.initWithBase64EncodedStringOptions(sizeAsBytes, 0));
+  if ($.getsockopt(3, 0, option, v.mutableBytes, n.mutableBytes) !== 0) return null;
+  const bytes = [];
+  let bits = 0, have = 0;
+  for (const c of v.base64EncodedStringWithOptions(0).js.replace(/=+$/, "")) {
+    bits = ((bits << 6) | A.indexOf(c)) & 0xffff; have += 6;
+    if (have >= 8) { have -= 8; bytes.push((bits >> have) & 255); }
+  }
+  return (i) => bytes[i] + bytes[i + 1] * 256 + bytes[i + 2] * 65536 + bytes[i + 3] * 16777216;
+}
+function run() {
+  const p = ask(2, 4, "BAAAAA=="), c = ask(1, 76, "TAAAAA==");
+  return p ? p(0) + " " + (c ? c(4) : "") : "";
+}`;
+
+const PYTHON_SCRIPT = "import socket,struct; print(*struct.unpack('iII', socket.socket(fileno=3).getsockopt(1, 17, 12))[:2])";
+
+/** Ways to ask, best first. Each prints the process and, if it can, the account. */
+export const METHODS: Array<{ name: string; cmd: string; args: string[] }> = [
+  { name: "perl", cmd: "perl", args: ["-e", PERL_SCRIPT] },
+  // Not Python on a Mac: without Apple's developer tools, starting it opens an install window.
+  process.platform === "darwin" ? { name: "osascript", cmd: "/usr/bin/osascript", args: ["-l", "JavaScript", "-e", OSASCRIPT] } : { name: "python3", cmd: "python3", args: ["-c", PYTHON_SCRIPT] },
+];
+
+/** The first way that isn't known to be missing here, or null when none is left. */
+let using = 0;
+export const callerMethod = (): string | null => METHODS[using]?.name ?? null;
 
 /** The process and account on the other end of a connection. */
 export interface Peer {
@@ -58,11 +93,22 @@ export async function peerPid(socket: net.Socket): Promise<number | null> {
   return (await peerOf(socket))?.pid ?? null;
 }
 
-function askPeer(socket: net.Socket, timeoutMs = 5000): Promise<Peer | null> {
+async function askPeer(socket: net.Socket): Promise<Peer | null> {
+  for (let i = using; i < METHODS.length; i++) {
+    const r = await askWith(METHODS[i]!, socket);
+    if (r !== "missing") return r;
+    // Not on this computer: don't try it again until Urd restarts.
+    using = Math.max(using, i + 1);
+  }
+  return null;
+}
+
+/** Ask one way. "missing" means its program isn't on this computer; null, that it couldn't tell. */
+export function askWith(method: { cmd: string; args: string[] }, socket: net.Socket, timeoutMs = 5000): Promise<Peer | null | "missing"> {
   return new Promise((resolve) => {
     let out = "";
     let done = false;
-    const finish = (v: Peer | null) => {
+    const finish = (v: Peer | null | "missing") => {
       if (done) return;
       done = true;
       clearTimeout(timer);
@@ -70,7 +116,7 @@ function askPeer(socket: net.Socket, timeoutMs = 5000): Promise<Peer | null> {
     };
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn("perl", ["-e", PEER_SCRIPT], { stdio: ["ignore", "pipe", "ignore", socket] });
+      child = spawn(method.cmd, method.args, { stdio: ["ignore", "pipe", "ignore", socket] });
     } catch {
       return resolve(null);
     }
@@ -79,8 +125,8 @@ function askPeer(socket: net.Socket, timeoutMs = 5000): Promise<Peer | null> {
       finish(null);
     }, timeoutMs);
     child.stdout!.on("data", (d) => (out += d));
-    child.on("error", () => finish(null));
-    child.on("exit", (code) => {
+    child.on("error", (e: NodeJS.ErrnoException) => finish(e.code === "ENOENT" ? "missing" : null));
+    child.on("close", (code) => {
       const m = /^(\d+)(?: (\d+))?/.exec(out.trim());
       const pid = Number(m?.[1]);
       finish(code === 0 && pid > 0 ? { pid, uid: m?.[2] !== undefined ? Number(m[2]) : null } : null);

@@ -76,6 +76,7 @@ function publicOnly(keyDir: string, scratchDir: string): string {
 export function backupRecord(ledger: Ledger, dataDir: string, keyDir: string, now = new Date()): BackupInfo {
   const dir = backupDir(dataDir);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  clearUnfinished(dir, now.getTime());
   const name = `record-${now.toISOString().replace(/[:.]/g, "-")}.db`;
   const file = path.join(dir, name);
   const tmp = path.join(dir, `.${name}.tmp`);
@@ -95,6 +96,19 @@ export function backupRecord(ledger: Ledger, dataDir: string, keyDir: string, no
   fs.writeFileSync(`${idx}.tmp`, JSON.stringify(keep.map(({ file: _f, ...rest }) => rest), null, 2) + "\n", { mode: 0o600 });
   fs.renameSync(`${idx}.tmp`, idx);
   return info;
+}
+
+/** Remove what a copy that was cut short (Urd stopped partway) left behind. */
+function clearUnfinished(dir: string, now: number): void {
+  for (const f of fs.readdirSync(dir)) {
+    if (!/^(\.record-.*\.tmp(-journal)?|check-\d+-\d+\.db(-wal|-shm)?|keys-\d+)$/.test(f)) continue;
+    const full = path.join(dir, f);
+    try {
+      if (now - fs.statSync(full).mtimeMs > 3_600_000) fs.rmSync(full, { recursive: true, force: true });
+    } catch {
+      // gone already
+    }
+  }
 }
 
 /** A copy is due when the newest good one is a day old, or there is none. */

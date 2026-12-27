@@ -121,3 +121,54 @@ test("an agent running urd hook by hand is stopped", () => {
   assert.equal(v.decision, "deny");
   assert.ok(v.matches.some((m) => m.ruleId === "tamper-urd"));
 });
+
+test("each way of asking who's calling gives the same answer", async () => {
+  const { METHODS, askWith } = await import("../src/daemon/caller.js");
+  const net = await import("node:net");
+  const file = path.join(tmp, "who.sock");
+  const server = net.createServer();
+  await new Promise<void>((r) => server.listen(file, r));
+  try {
+    for (const m of METHODS) {
+      const accepted = new Promise<import("node:net").Socket>((r) => server.once("connection", r));
+      const client = net.connect(file);
+      const socket = await accepted;
+      const peer = await askWith(m, socket, 20_000);
+      client.destroy();
+      socket.destroy();
+      if (peer === "missing") continue; // not on this computer
+      assert.deepEqual(peer, { pid: process.pid, uid: process.getuid!() }, m.name);
+    }
+    const client = net.connect(file);
+    assert.equal(await askWith({ cmd: "urd-no-such-program", args: [] }, client), "missing");
+    client.destroy();
+  } finally {
+    server.close();
+  }
+});
+
+test("without Perl, Urd still knows who's calling, another way", async () => {
+  // A PATH with everything but Perl, for a daemon of its own.
+  const { METHODS } = await import("../src/daemon/caller.js");
+  const s2 = path.join(tmp, "noperl.sock");
+  const script = path.join(tmp, "noperl.mjs");
+  const at = (f: string) => JSON.stringify(new URL(f, import.meta.url).href);
+  fs.writeFileSync(
+    script,
+    `import http from "node:http";
+     const { METHODS, callerMethod } = await import(${at("../src/daemon/caller.js")});
+     METHODS[0].cmd = "urd-no-such-perl";
+     const { startDaemon } = await import(${at("../src/server.js")});
+     const d = await startDaemon({ host: "127.0.0.1", port: 0, socket: ${JSON.stringify(s2)}, allowUids: [process.getuid()], ledgerFile: ${JSON.stringify(path.join(tmp, "np.db"))}, policyFile: ${JSON.stringify(path.join(tmp, "none.yaml"))}, log: () => {}, agentScan: false });
+     const status = await new Promise((r) => http.get({ socketPath: ${JSON.stringify(s2)}, path: "/log?n=1", headers: { host: "localhost" } }, (res) => { res.resume(); r(res.statusCode); }));
+     await d.close();
+     process.stdout.write(JSON.stringify({ status, method: callerMethod() }));`,
+  );
+  const out = await new Promise<string>((resolve) => {
+    const c = spawn(process.execPath, ["--no-warnings", script], { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, URD_HOME: path.join(tmp, "urd-np") } });
+    let t = "";
+    c.stdout.on("data", (x) => (t += x));
+    c.on("exit", () => resolve(t));
+  });
+  assert.deepEqual(JSON.parse(out), { status: 200, method: METHODS[1]!.name });
+});
