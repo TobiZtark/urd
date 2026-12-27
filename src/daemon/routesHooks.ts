@@ -2,14 +2,30 @@
 import path from "node:path";
 import { processInfo } from "../agents.js";
 import { type AntigravityInput, antigravityResponse, antigravityToCall } from "../antigravity.js";
-import { CURSOR_PERMISSION_EVENTS, type CursorInput, cursorResponse, cursorToCall } from "../cursor.js";
-import { agentLabel } from "../explain.js";
+import { CURSOR_PERMISSION_EVENTS, type CursorInput, cursorResponse, cursorToCall, shellId } from "../cursor.js";
+import { sandboxStatus } from "../claudeSandbox.js";
+import { agentLabel, projectOf } from "../explain.js";
+import { analyzeShell } from "../shell.js";
 import { MORE_AGENTS, isMoreAgent } from "../moreAgents.js";
 import type { ToolCall } from "../types.js";
 import { FROZEN_REASON, isRecord } from "./calls.js";
 import type { Asked, Daemon, HookInput } from "./context.js";
 import { deadlineOf, readBody, send } from "./http.js";
 import { UNATTENDED_MODES } from "./rules.js";
+
+/** Commands Urd put in its sandbox that haven't been heard from since. */
+const boxes = new Set<string>();
+const expectBox = (id: string) => {
+  boxes.add(id);
+  if (boxes.size > 500) boxes.delete(boxes.values().next().value!);
+};
+const boxExpected = (id: string) => boxes.delete(id);
+
+/** cd, export and the like, and nothing else. */
+function onlyMoves(command: string): boolean {
+  const a = analyzeShell(command);
+  return !a.malformed && !a.tooDeep && a.commands.length > 0 && a.commands.every((c) => ["cd", "export", "unset"].includes(c.argv[0] ?? "") && !c.redirectsOut.length && !c.dynamicArgs?.some(Boolean));
+}
 
 export async function hookRoutes(core: Daemon, { req, res, url, gone, callerP }: Asked): Promise<true | undefined> {
   // `urd mcp` asks about one MCP tool call. There's no approval prompt on this path,
@@ -33,11 +49,12 @@ export async function hookRoutes(core: Daemon, { req, res, url, gone, callerP }:
   // Urd's checked shell, for agents with no hooks (started with `urd run`). Like MCP calls,
   // there's no approval prompt on this path, so "ask" goes to a paired phone, and otherwise is no.
   if (req.method === "POST" && url.pathname === "/hook/shell") {
-    const b = JSON.parse(await readBody(req)) as { agent?: string; session?: string; cwd?: string; command?: string; urd_publish?: ToolCall["urd_publish"]; urd_scripts?: ToolCall["urd_scripts"]; urd_files?: ToolCall["urd_files"]; urd_nearby_secrets?: ToolCall["urd_nearby_secrets"]; urd_deadline_ms?: number };
+    const b = JSON.parse(await readBody(req)) as { agent?: string; session?: string; cwd?: string; command?: string; urd_publish?: ToolCall["urd_publish"]; urd_unread?: ToolCall["urd_unread"]; urd_scripts?: ToolCall["urd_scripts"]; urd_files?: ToolCall["urd_files"]; urd_nearby_secrets?: ToolCall["urd_nearby_secrets"]; urd_deadline_ms?: number };
     if (typeof b.command !== "string") return send(res, 400, { error: "missing command" });
     const agent = String(b.agent || "shell").toLowerCase().replace(/[^a-z0-9._-]/g, "-").slice(0, 40) || "shell";
     const call = { hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: b.command }, cwd: b.cwd, session_id: b.session } as HookInput;
     if (b.urd_publish) call.urd_publish = b.urd_publish;
+    if (b.urd_unread) call.urd_unread = b.urd_unread;
     if (b.urd_scripts !== undefined) call.urd_scripts = b.urd_scripts;
     if (b.urd_files) call.urd_files = b.urd_files;
     if (b.urd_nearby_secrets) call.urd_nearby_secrets = b.urd_nearby_secrets;
@@ -94,7 +111,7 @@ export async function hookRoutes(core: Daemon, { req, res, url, gone, callerP }:
         if (core.state.frozen || x) return send(res, 200, { decision: "deny", reason: core.state.frozen ? FROZEN_REASON : core.stoppedReason(x!) });
         return send(res, 200, { decision: "allow" });
       }
-      for (const k of ["urd_publish", "urd_scripts", "urd_files", "urd_nearby_secrets", "urd_instructions"] as const) if (input[k] !== undefined) (call as unknown as Record<string, unknown>)[k] = input[k];
+      for (const k of ["urd_publish", "urd_unread", "urd_scripts", "urd_files", "urd_nearby_secrets", "urd_instructions"] as const) if (input[k] !== undefined) (call as unknown as Record<string, unknown>)[k] = input[k];
       const r = await core.handlePreToolUse(call as HookInput, "antigravity", { deadlineMs: deadlineOf(input, url), signal: gone.signal, caller: callerP });
       if (!r) return send(res, 400, { error: "invalid call" });
       return send(res, 200, antigravityResponse(r));
@@ -123,11 +140,35 @@ export async function hookRoutes(core: Daemon, { req, res, url, gone, callerP }:
     core.anchorSoon();
     if (b.event === "PreToolUse") {
       if (!b.call) return send(res, 400, { error: "missing call" });
-      const r = await core.handlePreToolUse(b.call, agent, { phoneEvenIfHere: !canAsk, phoneBecause: `${label} can't ask you about this on your computer.`, deadlineMs: deadlineOf(b.call, url), signal: gone.signal, caller: callerP });
+      const command = b.call.tool_name === "Bash" && typeof b.call.tool_input.command === "string" ? b.call.tool_input.command : null;
+      const now = sandboxStatus();
+      const box = now.on ? now : null;
+      const askedOutside = b.call.tool_input.dangerouslyDisableSandbox === true;
+      // Strict: nothing leaves, however it asks.
+      if (box?.strict) delete b.call.tool_input.dangerouslyDisableSandbox;
+      const outside = b.call.tool_input.dangerouslyDisableSandbox === true;
+      const r = await core.handlePreToolUse(b.call, agent, { boxes: true, phoneEvenIfHere: !canAsk, phoneBecause: `${label} can't ask you about this on your computer.`, deadlineMs: deadlineOf(b.call, url), signal: gone.signal, caller: callerP });
       if (!r) return send(res, 400, { error: "invalid call" });
+      if (command !== null && (r.hookSpecificOutput as { permissionDecision?: string } | undefined)?.permissionDecision !== "deny" && r.continue !== false) {
+        // Into Urd's sandbox, unless it may run outside. Moving to a folder or setting a variable has to happen in the agent's own shell.
+        const root = core.work.saw(agent, b.call.session_id, b.call.cwd ?? null) ?? b.call.cwd ?? "/";
+        if (box && !outside && !onlyMoves(command)) {
+          r.urd = { ...(r.urd as object | undefined), box: { root, strict: box.strict } };
+          expectBox(`${agent}|${b.call.tool_use_id}`);
+        } else if (askedOutside) r.urd = { ...(r.urd as object | undefined), plain: true };
+      }
       return send(res, 200, r);
     }
     const caller = await callerP;
+    // Did the agent really run it in the sandbox? It says afterwards which command it ran.
+    if (b.event === "PostToolUse" && b.call && caller?.check !== "other" && boxExpected(`${agent}|${b.call.tool_use_id}`) && b.call.tool_input.command !== undefined && b.call.tool_input._boxed !== true) {
+      const text = `${label} ran a command in ${projectOf(b.call.cwd)} without Urd's sandbox, though Urd put it there. A new version of ${label} may have stopped letting Urd do that. Its commands are still checked before they run, but nothing limits what they do.`;
+      core.log(`not in the sandbox: ${agent} ${b.call.tool_use_id}`);
+      if (Date.now() - (core.warnedAt.get(`unboxed|${agent}`) ?? 0) > 6 * 3_600_000) {
+        core.warnedAt.set(`unboxed|${agent}`, Date.now());
+        core.raise({ kind: "unseen", agent, project: projectOf(b.call.cwd), text }, { cwd: b.call.cwd ?? null, session: b.call.session_id ?? null });
+      }
+    }
     if (b.event === "PostToolUse" && b.call) return send(res, 200, core.handlePostToolUse({ ...b.call, hook_event_name: "PostToolUse", tool_input: {}, tool_response: b.response } as HookInput, agent, caller));
     if (b.event === "UserPromptSubmit" && caller?.check !== "other") {
       core.lastPresence = Date.now();
@@ -150,6 +191,7 @@ export async function hookRoutes(core: Daemon, { req, res, url, gone, callerP }:
       const call = cursorToCall(input);
       if (!call) return send(res, 400, { error: `missing fields for ${event}` });
       if (input.urd_publish) call.urd_publish = input.urd_publish;
+      if (input.urd_unread) call.urd_unread = input.urd_unread;
       if (input.urd_scripts !== undefined) call.urd_scripts = input.urd_scripts;
       if (input.urd_files) call.urd_files = input.urd_files;
       if (input.urd_nearby_secrets) call.urd_nearby_secrets = input.urd_nearby_secrets;
@@ -163,7 +205,7 @@ export async function hookRoutes(core: Daemon, { req, res, url, gone, callerP }:
     if (event === "postToolUse") {
       const tool = String(input.tool_name ?? "unknown");
       const caller = await callerP;
-      return send(res, 200, (core.handlePostToolUse({ ...input, tool_name: tool === "Shell" ? "Bash" : tool, tool_input: {}, session_id: input.conversation_id } as HookInput, "cursor", caller), {}));
+      return send(res, 200, (core.handlePostToolUse({ ...input, tool_name: tool === "Shell" ? "Bash" : tool, tool_input: {}, ...(typeof input.tool_input?.command === "string" ? { tool_use_id: shellId(input.conversation_id, input.tool_input.command) } : {}), session_id: input.conversation_id } as HookInput, "cursor", caller), {}));
     }
     if (event === "beforeSubmitPrompt") {
       if ((await callerP)?.check !== "other") {

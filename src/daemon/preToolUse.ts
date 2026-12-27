@@ -1,5 +1,7 @@
 /** Checking one tool call before it runs: the heart of Urd. */
 import crypto from "node:crypto";
+import path from "node:path";
+import { listed, programsIn } from "./programs.js";
 import { packsBait, touchesBait } from "../advisor.js";
 import { verifyApprovalAnswer } from "../companyPolicy.js";
 import { agentLabel, explainCall, explainForPerson, projectOf, redactSecrets } from "../explain.js";
@@ -59,7 +61,7 @@ export function checkCalls(core: Daemon): void {
   const handlePreToolUse = async (
     call: HookInput,
     agent = "claude-code",
-    opts: { phoneEvenIfHere?: boolean; phoneBecause?: string; deadlineMs?: number; signal?: AbortSignal; caller?: Promise<Caller | null> } = {},
+    opts: { phoneEvenIfHere?: boolean; phoneBecause?: string; deadlineMs?: number; signal?: AbortSignal; caller?: Promise<Caller | null>; boxes?: boolean } = {},
   ): Promise<Record<string, unknown> | null> => {
     const started = Date.now();
     // Answer before the agent stops waiting. An agent that gives up on its hook runs the
@@ -219,6 +221,21 @@ export function checkCalls(core: Daemon): void {
         verdict.summary = reason;
       }
     }
+    // A program Urd can't read, from where an agent could have put it. In the sandbox it can't do much harm; elsewhere, you say.
+    const inSandbox = policy.sandboxed === true && call.tool_input.dangerouslyDisableSandbox !== true && (agent === "claude-code" || opts.boxes === true || call.tool_input._sandboxed === true);
+    // Without a sandbox at all, a yes covers the program for the day, rebuilt or not: asking after every build helps nobody.
+    if (call.urd_unread && !policy.sandboxed) call.urd_unread = call.urd_unread.map((u) => ({ ...u, sha: "any" }));
+    if (call.tool_name === "Bash" && call.urd_unread?.length && !inSandbox) {
+      const tier = policy.detectorTiers["unread-program"] ?? "high";
+      const names = listed(call.urd_unread.map((u) => path.basename(u.path)));
+      const reason = `Runs ${names}, which Urd can't read${policy.sandboxed ? ", outside the sandbox" : " and which has no sandbox around it"}`;
+      verdict.matches.push({ ruleId: "unread-program", tier, reason });
+      if (tierRank(tier) > tierRank(verdict.tier)) {
+        verdict.tier = tier;
+        verdict.decision = TIER_DECISION[tier];
+        verdict.summary = reason;
+      }
+    }
     // Record first. If the record can't be written, the call is not allowed.
     call.urd_caller = caller;
     if (call.urd_caller?.check === "other") {
@@ -231,12 +248,13 @@ export function checkCalls(core: Daemon): void {
     }
     const root = core.work.saw(agent, call.session_id, call.cwd ?? null);
     const companyAsks = !!core.fleet && !core.fleet.state.revoked && !!core.company?.needsApprover(verdict);
-    // You said yes today to commands leaving the sandbox in this project. Each is still checked, and this one is fine.
-    if (onlyLeavesSandbox(verdict) && !policy.askEverySandboxExit && !companyAsks && core.work.mayLeaveSandbox(agent, root)) {
+    // You said yes today to these programs leaving the sandbox in this project. Each command is still checked, and this one is fine.
+    const leaving = onlyLeavesSandbox(verdict) && !policy.askEverySandboxExit ? programsIn(call) : null;
+    if (leaving && !companyAsks && core.work.mayLeaveSandbox(agent, root, leaving.keys)) {
       verdict.decision = "pass";
       verdict.tier = "medium";
-      verdict.summary = "Runs outside the sandbox, which you allowed in this project today";
-      for (const m of verdict.matches) if (m.ruleId === "outside-sandbox") Object.assign(m, { tier: "medium", reason: verdict.summary });
+      verdict.summary = `Runs outside the sandbox: you allowed ${listed(leaving.names)} here today`;
+      for (const m of verdict.matches) if (m.ruleId === "outside-sandbox" || m.ruleId === "unread-program") Object.assign(m, { tier: "medium", reason: verdict.summary });
     }
     // Urd can't tell what it would do. The agent can say it more plainly, which beats asking you to guess.
     const sentBack =
@@ -277,7 +295,7 @@ export function checkCalls(core: Daemon): void {
       const out = response.hookSpecificOutput as { permissionDecisionReason?: string } | undefined;
       if (out?.permissionDecisionReason) out.permissionDecisionReason = `This is the ${ordinal(burst)} request in 10 minutes. ${out.permissionDecisionReason}`;
     }
-    if (sentBack) response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `Urd couldn't check this command (#${entry.seq}): ${verdict.matches.filter((m) => m.tier === "high" && m.ruleId !== "outside-sandbox").map((m) => m.reason).slice(0, 3).join("; ")}. The user hasn't been asked. Send it again written out plainly: the real program name and real file paths in place of variables and $(...), one step at a time if that helps. It's then checked like any other command.` } };
+    if (sentBack) response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `Urd couldn't check this command (#${entry.seq}): ${verdict.matches.filter((m) => m.tier === "high" && m.ruleId !== "outside-sandbox" && m.ruleId !== "unread-program").map((m) => m.reason).slice(0, 3).join("; ")}. The user hasn't been asked. Send it again written out plainly: the real program name and real file paths in place of variables and $(...), one step at a time if that helps. It's then checked like any other command.` } };
     let allowedToRun = verdict.decision !== "deny" && !hiding;
     if (hiding) {
       // The hook reads the file, as you. If it can't, this is what's left: a no, and nothing shown.
@@ -515,12 +533,13 @@ export function checkCalls(core: Daemon): void {
     // How often this project has asked in the last hour: enough of it, and one broader yes is the better offer.
     const asksYou = verdict.decision === "ask" && !viaCompany && !grant && !standing && !trust && !shadowed && !pass;
     const askHour = asksYou ? core.work.countAsk(agent, root) : 0;
-    const daily = asksYou && onlyLeavesSandbox(verdict) && !policy.askEverySandboxExit && root !== null;
-    if (daily && plain) plain.why = `${plain.why} If you say yes, Urd won't ask about leaving the sandbox in ${projectOf(root)} again for 24 hours. It still checks every command.`.trim();
+    const daily = asksYou && root !== null ? leaving : null;
+    const then = daily ? ` If you say yes, Urd won't ask about ${listed(daily.names)} in ${projectOf(root)} again for 24 hours. It still checks every command.` : "";
+    if (daily && plain) plain.why = `${plain.why}${then}`.trim();
     if (asksYou) {
       const out = response.hookSpecificOutput as { permissionDecision?: string; permissionDecisionReason?: string } | undefined;
       if (out?.permissionDecision === "ask" && out.permissionDecisionReason) {
-        if (daily) out.permissionDecisionReason += ` If you say yes, Urd won't ask about leaving the sandbox in ${projectOf(root)} again for 24 hours. It still checks every command.`;
+        out.permissionDecisionReason += then;
         if (askHour >= OFFER_AT) out.permissionDecisionReason += ` That's ${askHour} questions in an hour here. To let it cook without asking you, run in Terminal: sudo urd cook 8`;
       }
     }
@@ -606,7 +625,7 @@ export function checkCalls(core: Daemon): void {
       if (answer === "allow" && asked.trust && call.session_id && !oneAtATime(verdict)) {
         core.startTrust({ agent, session: call.session_id, cwd: call.cwd ?? null, minutes: asked.trust, ...(planText !== null ? { plan: entry.seq } : {}) }, "Your phone");
       }
-      if (answer === "allow" && daily && root) core.work.left(agent, root);
+      if (answer === "allow" && daily && root) core.work.left(agent, root, daily);
       if (answer === "allow" && asked.work && isProject(root, userHome())) core.startWork({ agent, cwd: root, ...asked.work }, "Your phone");
       const frozenMeanwhile = core.state.frozen;
       const final = frozenMeanwhile ? "deny" : answer;
@@ -718,7 +737,7 @@ export function checkCalls(core: Daemon): void {
       if (browses) core.sessionTaint.visited(agent, call, taints);
     }
     // A yes on your phone makes a new tool known; a yes on screen shows when the tool runs.
-    if (daily && told === "ask") core.work.askedToLeave(agent, call, root);
+    if (daily && told === "ask") core.work.askedToLeave(agent, call, root, daily);
     if (odder.length && told === "ask") core.instructions.asked(agent, call.tool_use_id, odder);
     else if (odder.length && told === "allow") core.instructions.allowed(odder);
     // Agents that didn't start one another, passing files back and forth outside their projects.

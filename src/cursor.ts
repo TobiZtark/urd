@@ -17,6 +17,7 @@
  * Urd would ask about is denied with a message saying why, unless it was
  * approved on your phone. Urd never approves anything on its own.
  */
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { userHome } from "./paths.js";
@@ -47,13 +48,17 @@ function cwdOf(i: CursorInput): string | undefined {
   return (typeof i.cwd === "string" && i.cwd) || i.workspace_roots?.[0] || undefined;
 }
 
+/** Cursor gives a shell command no id before it runs. The same command in the same chat has the same one before and after. */
+export const shellId = (chat: unknown, command: string): string => `sh-${crypto.createHash("sha256").update(JSON.stringify([chat, command])).digest("hex").slice(0, 24)}`;
+
 /** Turn a Cursor permission event into the tool call Urd checks, or null if it isn't one Urd checks. */
 export function cursorToCall(i: CursorInput): ToolCall | null {
   const base = { session_id: i.conversation_id, cwd: cwdOf(i), hook_event_name: "PreToolUse" };
   switch (i.hook_event_name) {
     case "beforeShellExecution":
       if (typeof i.command !== "string") return null;
-      return { ...base, tool_name: "Bash", tool_input: { command: i.command } };
+      // Cursor says whether it will run this in its own sandbox.
+      return { ...base, tool_name: "Bash", tool_input: { command: i.command, ...(i.sandbox === false ? { dangerouslyDisableSandbox: true } : i.sandbox === true ? { _sandboxed: true } : {}) }, tool_use_id: shellId(i.conversation_id, i.command) };
     case "beforeReadFile":
       if (typeof i.file_path !== "string") return null;
       return { ...base, tool_name: "Read", tool_input: { file_path: i.file_path } };

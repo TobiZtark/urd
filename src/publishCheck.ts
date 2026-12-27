@@ -13,6 +13,7 @@
  * `urd hook` (as you) in production, or in the daemon in development mode.
  */
 import { execFileSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -76,6 +77,7 @@ export interface ProjectFacts {
   urd_scripts: Record<string, string> | null;
   urd_publish?: { files: string[] | null };
   urd_files?: Record<string, string>;
+  urd_unread?: Array<{ path: string; sha: string }>;
   urd_nearby_secrets?: string[];
 }
 
@@ -88,6 +90,8 @@ export function projectFacts(command: string, cwd: string): ProjectFacts {
   if (isPublish(command, scripts, cwd)) facts.urd_publish = { files: packageFiles(cwd, command) };
   const files = scriptFiles(command, cwd);
   if (Object.keys(files).length) facts.urd_files = files;
+  const unread = unreadPrograms(command, cwd);
+  if (unread.length) facts.urd_unread = unread;
   const recursiveGrep = /\b[ezf]?grep\b/.test(command) && /\s-[A-Za-z]*[rR]|--recursive|--dereference-recursive|recurse/.test(command);
   const hiddenSearch = /\b(rg|ag)\b/.test(command) && /--hidden|\s-uu|--unrestricted|\s-a\b|--all-types/.test(command);
   if (recursiveGrep || hiddenSearch) facts.urd_nearby_secrets = nearbySecrets(cwd);
@@ -131,6 +135,84 @@ export function scriptFiles(command: string, cwd: string): Record<string, string
   };
   visit(command, cwd, 0);
   return out;
+}
+
+/** Makes or fetches files, so a program that isn't there yet can be there by the time it's run. */
+const MAKES_PROGRAMS = /^(cc|gcc|g\+\+|c\+\+|clang(\+\+)?|go|rustc|cargo|swiftc|swift|zig|ghc|make|cmake|ninja|curl|wget|unzip|tar|gunzip|cp|mv|install|chmod|ln)$/;
+
+/** The project's top folder: where .git is, or the folder itself. */
+function projectTop(cwd: string): string {
+  for (let d = path.resolve(cwd), n = 0; n < 30; n++) {
+    if (fs.existsSync(path.join(d, ".git"))) return d;
+    const up = path.dirname(d);
+    if (up === d) break;
+    d = up;
+  }
+  return path.resolve(cwd);
+}
+
+/**
+ * Programs the command runs that Urd can't read: built or downloaded ones, and scripts too long to
+ * check. Only from where an agent could have put them (the project, temporary folders, Downloads):
+ * what you installed on your computer isn't in question here. With each one's fingerprint.
+ */
+export function unreadPrograms(command: string, cwd: string): Array<{ path: string; sha: string }> {
+  const home = os.homedir();
+  const reals = (p: string) => {
+    try {
+      return fs.realpathSync(p);
+    } catch {
+      return p;
+    }
+  };
+  const top = projectTop(cwd);
+  const places = [...(top === home || home.startsWith(top + "/") ? [cwd] : [top]), "/tmp", "/private/tmp", "/var/tmp", os.tmpdir(), path.join(home, "Downloads")].map(reals);
+  const out = new Map<string, string>();
+  let dir = cwd;
+  let makes = false;
+  for (const cmd of analyzeShell(command).commands) {
+    const arg = cmd.argv[1];
+    if ((cmd.argv[0] === "cd" || cmd.argv[0] === "pushd") && arg && !cmd.dynamicArgs?.[1] && !arg.startsWith("-")) {
+      dir = path.resolve(dir, arg.replace(/^~(?=\/|$)/, home));
+      continue;
+    }
+    const run = scriptRun(cmd);
+    if (MAKES_PROGRAMS.test(path.basename(cmd.argv[0] ?? ""))) makes = true;
+    if (!run || out.size >= 5) continue;
+    const abs = path.resolve(dir, run.path.replace(/^~(?=\/|$)/, home));
+    const at = reals(abs);
+    if (!places.some((p) => at.startsWith(p === "/" ? p : p + "/")) || /\/(node_modules|\.venv|venv)\//.test(at)) continue;
+    try {
+      const st = fs.statSync(at);
+      if (!st.isFile()) continue;
+      const fd = fs.openSync(at, "r");
+      try {
+        const head = Buffer.alloc(Math.min(st.size, MAX_SCRIPT));
+        fs.readSync(fd, head, 0, head.length, 0);
+        const readable = st.size <= MAX_SCRIPT && !head.includes(0) && (run.kind !== "auto" || head.subarray(0, 2).toString() === "#!");
+        // A plain text file with no first line saying what runs it: the shell reads it, and so can Urd, but it hasn't.
+        if (readable) continue;
+        const h = crypto.createHash("sha256").update(head).update(String(st.size));
+        const buf = Buffer.alloc(1 << 20);
+        for (let pos = head.length; pos < st.size && pos < 256 << 20; ) {
+          const n = fs.readSync(fd, buf, 0, buf.length, pos);
+          if (!n) break;
+          h.update(buf.subarray(0, n));
+          pos += n;
+        }
+        // Past what's fingerprinted, a change shows in its time instead.
+        if (st.size > 256 << 20) h.update(String(st.mtimeMs));
+        out.set(abs, h.digest("hex").slice(0, 16));
+      } finally {
+        fs.closeSync(fd);
+      }
+    } catch (e) {
+      // Not there yet, but something earlier in the same command may be about to put it there.
+      if ((e as NodeJS.ErrnoException).code === "ENOENT" && makes) out.set(abs, "new");
+      else if ((e as NodeJS.ErrnoException).code !== "ENOENT") out.set(abs, "locked");
+    }
+  }
+  return [...out].map(([p, sha]) => ({ path: p, sha }));
 }
 
 /** A Makefile that make would use, a test suite's conftest.py, and the project files a script imports. */

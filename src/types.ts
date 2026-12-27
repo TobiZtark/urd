@@ -40,6 +40,8 @@ export interface ToolCall {
   urd_scripts?: Record<string, string> | null;
   /** Added by Urd: the text of script files the command runs (bash x.sh, python x.py), read before it runs. */
   urd_files?: Record<string, string> | null;
+  /** Added by Urd: programs the command runs that Urd can't read, from where an agent could have put them. */
+  urd_unread?: Array<{ path: string; sha: string }>;
   /** Added by Urd: secrets files inside the folder a command works in, for recursive searches. */
   urd_nearby_secrets?: string[] | null;
   /** For a write to package.json: the scripts it has now, read by the hook (only you can read your project). */

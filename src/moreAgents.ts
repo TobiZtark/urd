@@ -18,6 +18,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { asksOutside, outOfBox } from "./box.js";
 import type { ToolCall } from "./types.js";
 
 export type MoreAgent = "opencode" | "codex" | "copilot" | "gemini";
@@ -36,6 +37,8 @@ export interface Normal {
   cwd?: string;
   /** Usually one. A patch that changes several files is one call for each. */
   calls: ToolCall[];
+  /** The tool's arguments as the agent gave them. */
+  args?: Obj;
   response?: unknown;
 }
 
@@ -80,8 +83,13 @@ export function toCalls(agent: MoreAgent, tool: string, args: Obj, base: { sessi
   switch (t) {
     case "bash": case "shell": case "powershell": case "run_shell_command": case "exec_command": case "shell_command": case "local_shell": {
       const cmd = command ?? (Array.isArray(args.command) ? args.command.map(String).join(" ") : undefined);
+      // "urd outside …" asks for the rest to run outside Urd's sandbox. What Urd put in it is read as what's inside.
+      const inside = outOfBox(cmd);
+      const plain = inside ?? cmd;
+      const outside = plain === undefined ? null : asksOutside(plain);
       // No command to read is not the same as nothing to check.
-      const input: Obj = cmd === undefined ? { ...args } : { command: cmd };
+      const input: Obj = plain === undefined ? { ...args } : outside !== null ? { command: outside, dangerouslyDisableSandbox: true } : { command: plain };
+      if (inside !== null) input._boxed = true;
       // Codex can type into a program it started, and its hooks don't see what it types.
       if (agent === "codex") input._typed = true;
       return [make("Bash", input, dir ? path.resolve(base.cwd ?? "/", dir) : base.cwd)];
@@ -127,6 +135,13 @@ export function toCalls(agent: MoreAgent, tool: string, args: Obj, base: { sessi
   return [make(`mcp__${agent}__${(mcp ? mcp[1]! : tool).replace(/[^\w-]/g, "_")}`, args)];
 }
 
+/** A command's own text, whether or not Urd has put it in the sandbox since: an id made from it has to stay the same. */
+const sameAfter = (args: Obj): unknown => {
+  if (typeof args.command !== "string") return args;
+  const plain = outOfBox(args.command) ?? args.command;
+  return asksOutside(plain) ?? plain;
+};
+
 /** What an agent's hook was given, in Urd's words. */
 export function normalize(agent: MoreAgent, input: Obj, eventArg?: string): Normal {
   const event = EVENTS[str(input.hook_event_name) ?? eventArg ?? ""] ?? null;
@@ -145,7 +160,8 @@ export function normalize(agent: MoreAgent, input: Obj, eventArg?: string): Norm
   }
   const args = typeof raw === "string" ? { raw } : obj(raw);
   // Gemini gives calls no id. The same call has the same one before and after, which is what it's for.
-  const id = str(input.tool_use_id) ?? str(input.toolCallId) ?? `x-${crypto.createHash("sha256").update(JSON.stringify([session, tool, args])).digest("hex").slice(0, 24)}`;
+  const id = str(input.tool_use_id) ?? str(input.toolCallId) ?? `x-${crypto.createHash("sha256").update(JSON.stringify([session, tool, sameAfter(args)])).digest("hex").slice(0, 24)}`;
+  n.args = args;
   n.calls = toCalls(agent, tool, args, { session_id: session, cwd, tool_use_id: id });
   const r = input.tool_response ?? input.toolResult ?? input.tool_result;
   if (event === "PostToolUse") {
@@ -172,6 +188,25 @@ export function answerFor(agent: MoreAgent, decision: string | undefined, reason
       return { permissionDecision: decision, permissionDecisionReason: reason };
     case "gemini":
       return { decision: "deny", reason };
+  }
+}
+
+/**
+ * Urd's answer, with the command to run instead: the same one, in the sandbox. Each of these was tried
+ * with the real program, and each says afterwards which command it ran, so Urd notices if one stops
+ * doing it. Codex takes a new command only with a yes; its own sandbox and questions still apply.
+ */
+export function withCommand(agent: MoreAgent, answer: Obj, args: Obj, command: string): Obj {
+  const key = agent === "codex" ? "command" : typeof args.cmd === "string" && args.command === undefined ? "cmd" : "command";
+  switch (agent) {
+    case "opencode":
+      return { ...answer, args: { [key]: command } };
+    case "codex":
+      return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: { command } } };
+    case "copilot":
+      return { ...answer, modifiedArgs: { ...args, [key]: command } };
+    case "gemini":
+      return { ...answer, hookSpecificOutput: { hookEventName: "BeforeTool", tool_input: { [key]: command } } };
   }
 }
 
@@ -222,6 +257,7 @@ const server = async ({ directory }) => {
       const r = await ask({ hook_event_name: "PreToolUse", session_id: input.sessionID, tool_use_id: input.callID, cwd: directory, tool_name: input.tool, tool_input: output.args }, 178000);
       if (r === null) throw new Error(NO);
       if (r.deny) throw new Error(r.deny);
+      if (r.args) Object.assign(output.args, r.args);
     },
     "tool.execute.after": async (input, output) => {
       void ask({ hook_event_name: "PostToolUse", session_id: input.sessionID, tool_use_id: input.callID, cwd: directory, tool_name: input.tool, tool_input: input.args, tool_response: String(output?.output ?? "").slice(0, 600000) }, 15000);

@@ -6,6 +6,7 @@ import { type SessionFacts, collectSessionFacts, reviewSession } from "../sessio
 import type { ToolCall } from "../types.js";
 import type { Caller } from "./caller.js";
 import { FROZEN_REASON } from "./calls.js";
+import { listed } from "./programs.js";
 import type { Daemon, HookInput } from "./context.js";
 
 export function otherEvents(core: Daemon): void {
@@ -50,9 +51,10 @@ export function otherEvents(core: Daemon): void {
     if (caller?.check !== "other") {
       core.known.ran(agent, call as ToolCall);
       core.instructions.ran(agent, call.tool_use_id);
-      const project = core.work.ran(agent, call.tool_use_id);
-      if (project) {
-        const e = core.ledger.appendEvent({ agent: "user", tool: "Approval", input: { leaveSandbox: project, agent }, tier: "medium", decision: "recorded", summary: `You let ${agentLabel(agent)} run a command outside the sandbox in ${projectOf(project)}, so Urd won't ask about that there for 24 hours. It still checks every command.`, cwd: project });
+      const left = core.work.ran(agent, call.tool_use_id);
+      if (left) {
+        const project = left.cwd, names = listed(left.programs.names);
+        const e = core.ledger.appendEvent({ agent: "user", tool: "Approval", input: { leaveSandbox: project, agent, programs: left.programs.names }, tier: "medium", decision: "recorded", summary: `You said yes to ${agentLabel(agent)} in ${projectOf(project)}: Urd won't ask about ${names} there again for 24 hours. It still checks every command.`, cwd: project });
         core.log(`#${e.seq} ${e.summary}`);
       }
     }

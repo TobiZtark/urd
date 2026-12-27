@@ -44,7 +44,7 @@ export function antigravityToCall(i: AntigravityInput): ToolCall | null {
   switch (name) {
     case "run_command":
       if (typeof a.CommandLine !== "string") return null;
-      return { ...base, tool_name: "Bash", tool_input: { command: a.CommandLine, ...(a.BypassSandbox ? { _bypass_sandbox: true } : {}) } };
+      return { ...base, tool_name: "Bash", tool_input: { command: a.CommandLine, ...(a.BypassSandbox ? { dangerouslyDisableSandbox: true } : {}) } };
     case "read_file":
     case "view_file":
       return p ? { ...base, tool_name: "Read", tool_input: { file_path: p } } : null;

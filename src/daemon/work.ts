@@ -8,13 +8,15 @@
  *   the rest. Nothing saved runs by itself: you approve it, and the agent has to try it again.
  * What Urd blocks outright stays blocked.
  *
- * Also here: which projects may leave the sandbox today. You say yes once, not at every command.
+ * Also here: which programs may leave the sandbox today, in which project. You say yes once for
+ * each, not at every command.
  */
 import path from "node:path";
 import type { ToolCall, Verdict } from "../types.js";
 import { TIER_ORDER } from "../types.js";
 import { readJson, writeJsonAtomic } from "./jsonFile.js";
 import { oneAtATime } from "./approvals.js";
+import type { Programs } from "./programs.js";
 import type { Scope } from "./scope.js";
 import { analyzeShell, programName } from "../shell.js";
 
@@ -26,7 +28,7 @@ export const OFFER_AT = 5;
 export const APPROVED_FOR_MS = 2 * 3_600_000;
 
 /** Goes ahead during work time. Anything not listed here is saved for you: new checks start out strict. */
-const COVERED = new Set(["outside-sandbox", "plan-approval"]);
+const COVERED = new Set(["outside-sandbox", "unread-program", "plan-approval"]);
 /** Goes ahead only once Urd has copied what's deleted, so it can be undone. */
 const WITH_COPY = new Set(["rm-recursive-force", "find-delete", "git-clean-force"]);
 
@@ -152,7 +154,7 @@ export interface Skipped {
 interface Saved {
   passes: WorkPass[];
   skipped: Skipped[];
-  sandbox: Array<{ agent: string; cwd: string; until: number }>;
+  sandbox: Array<{ agent: string; cwd: string; until: number; key: string; name: string }>;
 }
 
 /** What the phone sends, inside the signed answer: "work:480" or "work:480:push". */
@@ -166,25 +168,27 @@ export function parseWork(v: unknown): { minutes: number; push: boolean } | null
 export const within = (cwd: string | null | undefined, root: string): boolean =>
   !!cwd && (cwd === root || cwd.startsWith(root.endsWith("/") ? root : root + "/"));
 
+/** Questions one yes answers for a day, for the programs in it. */
+const LEAVES = new Set(["outside-sandbox", "unread-program"]);
 const HIGH = TIER_ORDER.indexOf("high");
 const asking = (v: Verdict) => v.matches.filter((m) => TIER_ORDER.indexOf(m.tier) >= HIGH);
 
 export const onlyLeavesSandbox = (v: Verdict): boolean => {
   const a = asking(v);
-  return v.decision === "ask" && a.length > 0 && a.every((m) => m.ruleId === "outside-sandbox");
+  return v.decision === "ask" && a.length > 0 && a.every((m) => LEAVES.has(m.ruleId));
 };
 
 /** Urd can't tell what it would do, and that's the only thing wrong with it. */
 export const onlyUnclear = (v: Verdict): boolean => {
   const a = asking(v);
-  return v.decision === "ask" && a.every((m) => ["dynamic-command", "unresolved-argument", "outside-sandbox"].includes(m.ruleId)) && a.some((m) => m.ruleId !== "outside-sandbox");
+  return v.decision === "ask" && a.every((m) => ["dynamic-command", "unresolved-argument"].includes(m.ruleId) || LEAVES.has(m.ruleId)) && a.some((m) => !LEAVES.has(m.ruleId));
 };
 
 export class WorkTime {
   private data: Saved;
   private readonly file: string;
   /** Asked about leaving the sandbox, not yet known to have run. */
-  private pending: Array<{ agent: string; id: string; cwd: string; at: number }> = [];
+  private pending: Array<{ agent: string; id: string; cwd: string; at: number; programs: Programs }> = [];
   /** Commands sent back to be written plainly: when, and which. */
   private sentBack = new Map<string, Array<{ at: number; text: string }>>();
   private asks = new Map<string, number[]>();
@@ -195,7 +199,7 @@ export class WorkTime {
     this.file = path.join(dataDir, "work.json");
     const d = readJson<Partial<Saved> | null>(this.file, null, onDamaged);
     const list = <T>(x: unknown): T[] => (Array.isArray(x) ? (x as T[]) : []);
-    this.data = { passes: list(d?.passes), skipped: list(d?.skipped), sandbox: list(d?.sandbox) };
+    this.data = { passes: list(d?.passes), skipped: list(d?.skipped), sandbox: list<Saved["sandbox"][number]>(d?.sandbox).filter((s) => typeof s?.key === "string") };
   }
 
   private save(): void {
@@ -345,30 +349,38 @@ export class WorkTime {
     }));
   }
 
-  // --- Leaving the sandbox: one question a day for each project ---
+  // --- Leaving the sandbox: one question a day for each program in each project ---
 
-  mayLeaveSandbox(agent: string, cwd: string | null | undefined): boolean {
-    return this.data.sandbox.some((s) => s.until > Date.now() && s.agent === agent && within(cwd, s.cwd));
+  mayLeaveSandbox(agent: string, cwd: string | null | undefined, keys: string[]): boolean {
+    const now = Date.now();
+    return keys.length > 0 && keys.every((k) => this.data.sandbox.some((s) => s.until > now && s.agent === agent && s.key === k && within(cwd, s.cwd)));
   }
 
-  askedToLeave(agent: string, call: ToolCall, cwd: string | null): void {
+  askedToLeave(agent: string, call: ToolCall, cwd: string | null, programs: Programs): void {
     if (!call.tool_use_id || !cwd) return;
     this.pending = this.pending.filter((p) => Date.now() - p.at < 3_600_000).slice(-200);
-    this.pending.push({ agent, id: call.tool_use_id, cwd, at: Date.now() });
+    this.pending.push({ agent, id: call.tool_use_id, cwd, at: Date.now(), programs });
   }
 
-  left(agent: string, cwd: string): void {
-    this.data.sandbox = [...this.data.sandbox.filter((s) => s.until > Date.now() && !(s.agent === agent && s.cwd === cwd)), { agent, cwd, until: Date.now() + 24 * 3_600_000 }];
+  left(agent: string, cwd: string, programs: Programs): void {
+    const until = Date.now() + 24 * 3_600_000;
+    const old = this.data.sandbox.filter((s) => s.until > Date.now() && !(s.agent === agent && s.cwd === cwd && programs.keys.includes(s.key)));
+    this.data.sandbox = [...old, ...programs.keys.map((key, i) => ({ agent, cwd, until, key, name: programs.names[i] ?? programs.names[0]! }))].slice(-500);
     this.save();
   }
 
-  /** A command ran. If you were asked about it leaving the sandbox, you said yes. Returns the project it was for. */
-  ran(agent: string, id: string | undefined): string | null {
+  /** What may leave today, for `urd sandbox`. */
+  leaving(): Array<{ agent: string; cwd: string; until: number; name: string }> {
+    return this.data.sandbox.filter((s) => s.until > Date.now()).map(({ agent, cwd, until, name }) => ({ agent, cwd, until, name }));
+  }
+
+  /** A command ran. If you were asked about it leaving the sandbox, you said yes. Returns the project and programs it was for. */
+  ran(agent: string, id: string | undefined): { cwd: string; programs: Programs } | null {
     const hit = id ? this.pending.find((p) => p.agent === agent && p.id === id) : undefined;
     if (!hit) return null;
     this.pending = this.pending.filter((p) => p !== hit);
-    this.left(agent, hit.cwd);
-    return hit.cwd;
+    this.left(agent, hit.cwd, hit.programs);
+    return hit;
   }
 
   /** Stopping agents takes it back. */

@@ -102,8 +102,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   core.company = company;
   // The policy in force, with the Fly.io app running Urd's relay (changing it from an agent is
   // tampering). The same object comes back until something changes, so the check workers reuse it.
-  let sandboxSeen = { at: 0, on: false };
-  let derived: { base: Policy; app: string | null; sandboxOn: boolean; p: Policy } | null = null;
+  let sandboxSeen = { at: 0, on: false, any: false };
+  let derived: { base: Policy; app: string | null; sandboxOn: boolean; sandboxed: boolean; p: Policy } | null = null;
   const policyNow = (): Policy => {
     const base = company ? company.mergeInto(policies.get(), builtInTiers()) : policies.get();
     let app: string | null = null;
@@ -115,10 +115,10 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     if (Date.now() - sandboxSeen.at > 5000) {
       // Strict: Claude Code never leaves it, so there's nothing to ask.
       const s = sandboxStatus();
-      sandboxSeen = { at: Date.now(), on: s.on && !s.strict };
+      sandboxSeen = { at: Date.now(), on: s.on && !s.strict, any: s.on };
     }
-    const sandboxOn = sandboxSeen.on;
-    if (!derived || derived.base !== base || derived.app !== app || derived.sandboxOn !== sandboxOn) derived = { base, app, sandboxOn, p: { ...base, urdRelayApp: app, sandboxOn } };
+    const sandboxOn = sandboxSeen.on, sandboxed = sandboxSeen.any;
+    if (!derived || derived.base !== base || derived.app !== app || derived.sandboxOn !== sandboxOn || derived.sandboxed !== sandboxed) derived = { base, app, sandboxOn, sandboxed, p: { ...base, urdRelayApp: app, sandboxOn, sandboxed } };
     return derived.p;
   };
   core.policyNow = policyNow;

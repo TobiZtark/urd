@@ -33,7 +33,7 @@ export interface Policy {
   askWebAfterSecret?: boolean;
   /** Ask about a command Urd can't read straight away, instead of having the agent write it plainly first. */
   askUnclear?: boolean;
-  /** Ask every time a command leaves the sandbox, instead of once a day for each project. */
+  /** Ask every time a command leaves the sandbox, instead of once a day for each program in each project. */
   askEverySandboxExit?: boolean;
   /** Ask before an agent reads a secrets file, instead of showing it with the values hidden. */
   askSecretReads?: boolean;
@@ -46,6 +46,8 @@ export interface Policy {
   urdRelayApp?: string | null;
   /** Claude Code's sandbox is on (sudo urd sandbox on), so leaving it is worth asking about. */
   sandboxOn?: boolean;
+  /** Agents' commands run in a sandbox: it's on, strict or not. */
+  sandboxed?: boolean;
   detectorTiers: Record<string, Tier>;
   rules: CustomRule[];
   /** A company policy merged in: its secrets can't be unlocked by this machine's "not secret" list. */
