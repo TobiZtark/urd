@@ -18,7 +18,7 @@
     <button type="button" data-tab="history">History</button>
     <button type="button" data-tab="settings">Settings</button>
   </nav>
-  <label class="searchbox">
+  <label class="searchbox"><span class="findglass" aria-hidden="true"></span>
     <svg aria-hidden="true" viewBox="0 0 20 20" width="17" height="17"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M13 13l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
     <input type="search" id="q" placeholder="Search: deleted, .env" aria-label="Search everything Urd recorded" autocomplete="off">
     <kbd aria-hidden="true">/</kbd>
@@ -54,7 +54,7 @@
     <p class="sub" id="story"></p>
     <div id="ribs"></div>
     <div class="tools"><div class="seg" role="group" aria-label="Show"><button type="button" data-kind="sessions">Sessions</button><button type="button" data-kind="all">Everything</button></div>
-      <span id="filters" class="tools"><select id="f-agent" aria-label="Agent"></select><select id="f-show" aria-label="Show"><option value="">Every action</option><option value="needed">Only what needed you</option><option value="blocked">Only what was blocked</option><option value="undo">Only what can be undone</option></select><label class="check"><input type="checkbox" id="f-notes"> Urd's own notes too</label></span>
+      <span id="filters" class="tools"><select id="f-agent" aria-label="Agent"></select><select id="f-show" aria-label="Show"><option value="">Every action</option><option value="needed">Only what needed you</option><option value="blocked">Only what was blocked</option><option value="undo">Only what can be undone</option></select><label class="check"><input class="sw" role="switch" type="checkbox" id="f-notes"> Urd's own notes too</label></span>
       <span class="tools end" id="exports"><button type="button" class="btn small" id="btn-csv">Download CSV</button><button type="button" class="btn small" id="btn-report">Printable report</button></span></div>
     <div id="understood" class="tools" aria-live="polite"></div>
     <div id="hist-list" class="scroll-x"></div>

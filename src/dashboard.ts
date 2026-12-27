@@ -25,6 +25,7 @@ const FILES: Record<string, { file: string; type: string }> = {
   "/app.css": { file: "dashboard/app.css", type: "text/css; charset=utf-8" },
   "/report.css": { file: "dashboard/report.css", type: "text/css; charset=utf-8" },
   "/glass.js": { file: "relay/public/glass.js", type: "text/javascript; charset=utf-8" },
+  "/motion.js": { file: "relay/public/motion.js", type: "text/javascript; charset=utf-8" },
   "/logo.svg": { file: "relay/public/logo-dark.svg", type: "image/svg+xml" },
   "/fonts/geist.woff2": { file: "relay/public/fonts/geist.woff2", type: "font/woff2" },
   "/fonts/geist-mono.woff2": { file: "relay/public/fonts/geist-mono.woff2", type: "font/woff2" },

@@ -3,6 +3,7 @@
 // It can stop agents, turn things down and put files back. It can't approve anything: that takes your
 // phone, or an administrator password.
 import { agentName, dot, Glass, KIND, keyOf, outOf, REACH, replayControls, RESULT, resultWords, ribs, ring, slotsFor, stepsFor, titleOf, total, who } from "./glass.js";
+import { arrive, flow, moving, pill, press, run, snap, spring } from "./motion.js";
 
 const base = location.pathname.replace(/\/(index\.html)?$/, "");
 const api = (p, opts) => fetch(base + "/api" + p, { cache: "no-store", ...opts }).then(async (r) => {
@@ -16,7 +17,7 @@ const el = (tag, cls, ...kids) => { const e = document.createElement(tag); if (c
 const btn = (label, cls, fn) => { const b = el("button", `btn ${cls || ""}`, label); b.type = "button"; b.onclick = () => Promise.resolve(fn(b)).catch((e) => toast(e.message, { bad: true })); return b; };
 /** Rebuild part of the page only when what it shows has changed, so what you've opened stays open. */
 const drawn = new WeakMap();
-const swap = (box, key, build) => { const k = JSON.stringify(key); if (drawn.get(box) === k) return; drawn.set(box, k); const r = build(); box.replaceChildren(...(Array.isArray(r) ? r : [r]).flat().filter(Boolean)); };
+const swap = (box, key, build) => { const k = JSON.stringify(key); if (drawn.get(box) === k) return; drawn.set(box, k); const kids = [build()].flat(3).filter(Boolean), one = kids.length === 1 && kids[0].matches?.(".table") && box.firstElementChild?.matches(".table"); one ? flow(box.firstElementChild, () => box.firstElementChild.replaceChildren(...kids[0].childNodes)) : flow(box, () => box.replaceChildren(...kids)); };
 
 const num = (n) => Number(n || 0).toLocaleString();
 const plural = (n, one, many) => `${num(n)} ${n === 1 ? one : many || one + "s"}`;
@@ -52,7 +53,7 @@ const goesTo = (a) => (a.into ? a.into : REACH[a.reach]);
 function rowOf(a, { time = when, on = false } = {}) {
   const out = outOf(a), res = el("span", `res c${KIND[out]}`, a.note ? null : dot(out), el("span", "", resultWords(a)));
   const b = el("button", `tr${on ? " on" : ""}`, el("span", "t", time(a.t)), el("span", "", who(a.agent)), el("span", "", a.project), el("span", "", el("span", "", titleOf(a)), a.cmd ? el("span", "cmd", a.cmd) : null), el("span", "far", a.note ? "" : goesTo(a)), res);
-  b.type = "button"; b.dataset.seq = a.seq; b.onclick = () => pick(a.seq); return b;
+  b.type = "button"; b.dataset.seq = b.dataset.key = a.seq; b.onclick = () => pick(a.seq); return b;
 }
 const headRow = () => { const r = el("div", "tr head", ...["Time", "Agent", "Project", "What it asked to do", "Goes as far as", "Result"].map((t) => el("span", "", t))); return r; };
 let toastTimer, toastDone;
@@ -60,11 +61,12 @@ function toast(text, { bad = false, undo, done } = {}) {
   clearTimeout(toastTimer); toastDone?.(); toastDone = done;
   const t = $("toast"), close = () => { clearTimeout(toastTimer); t.hidden = true; const d = toastDone; toastDone = null; d?.(); };
   const ok = btn("OK", "", close), back = undo && btn("Put it back", "", () => { clearTimeout(toastTimer); toastDone = null; t.hidden = true; undo(); });
-  t.className = bad ? "err" : ""; t.replaceChildren(text, ...[back, ok].filter(Boolean)); t.hidden = false; toastTimer = setTimeout(close, 7000);
+  t.className = bad ? "err" : ""; t.replaceChildren(text, ...[back, ok].filter(Boolean)); t.hidden = false; run(t, [{ transform: "translate(-50%, 46px) scale(.94)", opacity: 0 }, { transform: "translate(-50%, 0)", opacity: 1 }], spring(380, 25)); toastTimer = setTimeout(close, 7000);
 }
 
 /** Turn down something saved for you. It's sent after a few seconds, so a slip can be taken back. */
 function turnDown(a) {
+  document.querySelectorAll(`main:not([hidden]) article[data-key="${a.seq}"], main:not([hidden]) aside .panel[data-key="${a.seq}"]`).forEach(snap); // it breaks, as a blocked command does in the picture
   turning.set(a.seq, true); picked = null; render();
   toast("It won't run.", { undo: () => { turning.delete(a.seq); render(); }, done: () => { post("/work/dismiss", { id: String(a.seq) }).then(poll).catch((e) => toast(e.message, { bad: true })).finally(() => setTimeout(() => turning.delete(a.seq), 4000)); } });
 }
@@ -104,7 +106,7 @@ function detail(d, close) {
   if (held === "saved") parts.push(el("div", "acts", el("p", "say", d.saved.canApprove ? `${approveHow(d.saved)} Or in Terminal: sudo urd skipped allow ${a.seq}` : approveHow(d.saved)), btn("Don't run", "", () => turnDown(a))));
   if (a.undo) { const area = el("div", "in"); area.append(btn("See what undo would change", "main", () => previewUndo(a.seq, area))); parts.push(area); }
   const more = el("details", "", el("summary", "", "Technical details"), el("pre", "", JSON.stringify(d.input, null, 2)), el("p", "small-print", `Entry #${a.seq}, fingerprint ${d.hash.slice(0, 16)}…`)); parts.push(more);
-  return el("div", "panel", ...parts);
+  const panel = el("div", "panel", ...parts); panel.dataset.key = a.seq; panel.dataset.opened = "1"; return panel;
 }
 async function previewUndo(seq, area) {
   const say = (t, bad) => area.replaceChildren(el("p", bad ? "bad" : "", t)); say("Checking the files…");
@@ -135,8 +137,10 @@ async function rollback(ref, box, close) {
 }
 async function pick(seq) {
   picked = { seq, tab }; hist.roll = null; render();
-  try { const d = await api(`/action?seq=${seq}`); if (picked?.seq === seq) { picked.d = { ...d, tool: d.input && d.action.tool ? d.action.tool : d.tool }; render(); } } catch (e) { picked = null; render(); toast(e.message, { bad: true }); }
+  try { const d = await api(`/action?seq=${seq}`); if (picked?.seq === seq) { picked.d = { ...d, tool: d.input && d.action.tool ? d.action.tool : d.tool }; render(); opened(); } } catch (e) { picked = null; render(); toast(e.message, { bad: true }); }
 }
+/** What you picked grows out from the side it opens on. */
+function opened() { const p = document.querySelector("main:not([hidden]) aside .panel[data-opened]"); if (!p) return; glass.rest(420); run(p, [{ transform: "translateX(46px) scale(.96)", opacity: 0 }, { transform: "none", opacity: 1 }], spring(320, 27)); }
 const unpick = () => { picked = null; hist.roll = null; render(); };
 
 // ---- Now ---------------------------------------------------------------------------------------------------------
@@ -191,14 +195,14 @@ function renderWaiting() {
   const w = waitingList(), n = w.length;
   $("wait-head").textContent = n ? `${NUMBERS[n] || `${n} things`} ${n === 1 ? "is" : "are"} waiting for you` : "Nothing is waiting for you";
   $("wait-sub").textContent = n ? `${n === 1 ? "It hasn't" : "None of these has"} run. Approve on your phone, or say no here.` : "When an agent works without asking, what needs you is saved here and on your phone.";
-  swap($("wait-list"), w.map((a) => [a.seq, a.held, a.times]), () => w.map((a) => el("article", "card", el("div", "what", el("h2", "", titleOf(a)), a.why ? el("p", "", `${plain(a.why)}.`) : null, el("pre", "", a.cmd), el("p", "sub", `${agentName(a.agent)} in ${a.project}. ${a.to ? `Goes to ${a.to}. ` : ""}${a.times > 1 ? `Asked ${a.times} times, last` : "Asked"} at ${when(a.t)}.${a.canApprove === false ? " It has to be asked about when it happens." : ""}`)), el("div", "do", el("span", "wait-n", a.held === "asking" ? "Asking now, on your phone" : a.canApprove === false ? "" : "Approve on your phone"), a.held === "asking" ? null : btn("Don't run", "", () => turnDown(a)), btn("Details", "link", () => { goTab("now"); pick(a.seq); })))));
+  swap($("wait-list"), w.map((a) => [a.seq, a.held, a.times]), () => w.map((a) => el("article", "card", el("div", "what", el("h2", "", titleOf(a)), a.why ? el("p", "", `${plain(a.why)}.`) : null, el("pre", "", a.cmd), el("p", "sub", `${agentName(a.agent)} in ${a.project}. ${a.to ? `Goes to ${a.to}. ` : ""}${a.times > 1 ? `Asked ${a.times} times, last` : "Asked"} at ${when(a.t)}.${a.canApprove === false ? " It has to be asked about when it happens." : ""}`)), el("div", "do", el("span", "wait-n", a.held === "asking" ? "Asking now, on your phone" : a.canApprove === false ? "" : "Approve on your phone"), a.held === "asking" ? null : btn("Don't run", "", () => turnDown(a)), btn("Details", "link", () => { goTab("now"); pick(a.seq); })))).map((c, i) => { c.dataset.key = w[i].seq; return c; }));
 }
 
 // ---- Last 24 hours -------------------------------------------------------------------------------------------------------
 async function loadDay(force) {
   if (!force && day && Date.now() - dayAt < 30_000) return;
   dayAt = Date.now(); const end = Math.ceil(Date.now() / 60_000) * 60_000, edges = Array.from({ length: 145 }, (_, i) => end - (144 - i) * 600_000);
-  const d = await api("/activity?edges=" + edges.map((t) => new Date(t).toISOString()).join(",")); day = { ...d, edges }; if (tab === "day") render();
+  const d = await api("/activity?edges=" + edges.map((t) => new Date(t).toISOString()).join(",")); const first = !day; day = { ...d, edges }; if (tab === "day") { render(); if (first) showRing(); }
 }
 function renderDay() {
   loadDay().catch(() => {});
@@ -238,7 +242,7 @@ function stopReplay() { replaying = false; player?.replay(null); render(); }
 
 // ---- History --------------------------------------------------------------------------------------------------------------
 const TRIES = ["deleted", "secrets", "blocked 7d", "agent:cursor", ".env", "root"], PAGE = 50, SESS = 20;
-let slots = null, histTurn = 0;
+let slots = null, histTurn = 0, slotsShown = null;
 const bounds = () => { if (!slots) return {}; const i = hist.rib, a = i === null ? slots.edges[0] : slots.edges[i], b = i === null ? null : slots.edges[i + 1]; return { since: range === "all" && i === null ? "1970-01-01T00:00:00Z" : new Date(a).toISOString(), ...(b ? { until: new Date(b).toISOString() } : {}) }; };
 function pageQuery(before) {
   const p = new URLSearchParams({ limit: String(PAGE), ...bounds() }); if (before) p.set("before", before);
@@ -252,7 +256,7 @@ async function loadHistory(ribsToo = true) {
   if (ribsToo) jobs.push(api("/activity?edges=" + slots.edges.map((t) => new Date(t).toISOString()).join(",")), api("/summary?since=" + encodeURIComponent(new Date(slots.edges[0]).toISOString())));
   const [list, act, sm] = await Promise.all(jobs); if (mine !== histTurn) return;
   if (Array.isArray(list)) { hist.sessions = list.flatMap((x) => x.sessions); hist.total = list[0].total; } else { hist.rows = list.actions; hist.understood = list.understood; hist.indexing = list.indexing; fillAgents(list.agents); }
-  if (ribsToo) { histData = act; histSum = sm; } hist.v = (hist.v || 0) + 1; render();
+  const fresh = ribsToo && slotsShown !== slots; if (ribsToo) { histData = act; histSum = sm; slotsShown = slots; } hist.v = (hist.v || 0) + 1; render(); if (fresh) showRibs();
 }
 function fillAgents(list) { const s = $("f-agent"); if (s.options.length === list.length + 1) return; const keep = s.value; s.replaceChildren(new Option("All agents", ""), ...list.map((a) => new Option(agentName(a), a))); s.value = keep; }
 function renderHistory() {
@@ -343,7 +347,7 @@ function renderSettings() {
 function stopSheet(ref) {
   const d = $("dialog"), say = el("div"); say.setAttribute("aria-live", "polite");
   const stop = (label, body, words) => btn(label, "danger", async (b) => { b.disabled = true; try { await post("/stop", body); say.replaceChildren(el("p", "", el("strong", "", `Stopped ${words}. `), "Nothing new they ask for will run. A command that had already started may still finish.")); b.textContent = "Stopped"; poll(); } catch (e) { b.disabled = false; throw e; } });
-  const all = el("button", "stop-all", "Stop every agent"); all.type = "button"; all.onclick = async () => { all.disabled = true; try { await post("/freeze"); d.close(); toast("Every agent is stopped."); poll(); } catch (e) { all.disabled = false; toast(e.message, { bad: true }); } };
+  const all = el("button", "stop-all", "Stop every agent"); all.type = "button"; all.onclick = async () => { all.disabled = true; try { await post("/freeze"); shutDialog(); toast("Every agent is stopped."); poll(); } catch (e) { all.disabled = false; toast(e.message, { bad: true }); } };
   const line = (t, sub, b) => el("div", "row", el("div", "", t, el("small", "", sub)), b), rows = [];
   if (ref) {
     const name = agentName(ref.agent), proj = folderName(ref.cwd);
@@ -355,9 +359,11 @@ function stopSheet(ref) {
     for (const a of live.agents.filter((x) => !(x.parent && keys.has(x.parent)))) { const kids = live.agents.filter((x) => { let k = x, n = 0; while (k?.parent && n++ < 20) { if (k.parent === a.key) return true; k = live.agents.find((y) => y.key === k.parent); } return false; }).length, h = kids + a.helpers; rows.push(line(`${agentName(a.agent)} in ${a.project}`, `${h ? `with ${plural(h, "helper")} it started, ` : ""}last active ${ago(a.last)}`, a.state === "stopped" ? el("span", "bad", "Stopped") : stop("Stop", { scope: "family", agent: a.agent, session: a.session, cwd: a.cwd }, `${agentName(a.agent)} in ${a.project}${h ? " and its helpers" : ""}`))); }
     if (!rows.length) rows.push(el("p", "sub", "No agent has worked in the last half hour. You can still stop every agent, so nothing starts."));
   }
-  d.replaceChildren(el("div", "in", el("div", "line", el("h2", "", ref ? `Stop ${agentName(ref.agent)}` : "Stop which agents?"), btn("Close", "link", () => d.close())), status.frozen ? el("p", "bad", "Every agent is already stopped.") : all, el("div", "", ...rows), say, el("p", "small-print", "To let them run again, use your phone, or ", cmd("sudo urd resume"), " in Terminal.")));
-  if (!d.open) d.showModal();
+  d.replaceChildren(el("div", "in", el("div", "line", el("h2", "", ref ? `Stop ${agentName(ref.agent)}` : "Stop which agents?"), btn("Close", "link", shutDialog)), status.frozen ? el("p", "bad", "Every agent is already stopped.") : all, el("div", "", ...rows), say, el("p", "small-print", "To let them run again, use your phone, or ", cmd("sudo urd resume"), " in Terminal.")));
+  if (!d.open) { d.showModal(); glass.rest(500); run(d, [{ transform: "translateX(110%)" }, { transform: "none" }], spring(300, 28)); arrive(d.querySelectorAll(".row"), { from: "translateX(34px)", gap: 32, wait: 70 }); }
 }
+/** The panel slides out the way it came; nothing waits for it. */
+function shutDialog() { const d = $("dialog"); if (!d.open || d.dataset.going) return; if (!moving()) return d.close(); d.dataset.going = "1"; const end = () => { delete d.dataset.going; d.close(); }; run(d, [{ transform: "none" }, { transform: "translateX(112%)" }], { ms: 190, easing: "cubic-bezier(.4,0,.9,.6)" }).finished.then(end, end); }
 
 // ---- Keeping it current ------------------------------------------------------------------------------------------------------------------
 function render() {
@@ -372,7 +378,17 @@ function tickState() {
   const s = Math.max(0, Math.round((Date.now() - heardAt) / 1000)); $("state-sub").textContent = !heardAt ? "" : lost ? `Last heard from ${ago(lostSince)}` : `Updated ${s < 1 ? "just now" : `${s} sec ago`}`;
   const total_ = (status.approvalWaitSeconds || 120) * 1000; for (const e of document.querySelectorAll("[data-until]")) { const left = Math.max(0, e.dataset.until - Date.now()), sec_ = Math.ceil(left / 1000); if (e.className === "time") e.style.width = `${Math.min(100, (left / total_) * 100)}%`; else e.textContent = `${Math.floor(sec_ / 60)}:${String(sec_ % 60).padStart(2, "0")}`; }
 }
-function goTab(t) { if (replaying) { replaying = false; player?.replay(null); } if (t !== tab) { picked = null; hist.roll = null; } tab = t; document.title = `Urd: ${{ now: "Now", waiting: "Waiting", day: "Last 24 hours", history: "History", settings: "Settings" }[t]}`; if (t === "history") { slots = null; } render(); }
+function goTab(t) { const d = TABS.indexOf(t) - TABS.indexOf(tab); if (replaying) { replaying = false; player?.replay(null); } if (t !== tab) { picked = null; hist.roll = null; } tab = t; document.title = `Urd: ${{ now: "Now", waiting: "Waiting", day: "Last 24 hours", history: "History", settings: "Settings" }[t]}`; if (t === "history") { slots = null; } render(); entered(d); }
+// ---- Movement: what moves when. All of it is in motion.js, and nothing waits for it -----------------------------------------------------
+const TABS = ["now", "waiting", "day", "history", "settings"], showRing = () => run($("ring").firstElementChild, [{ transform: "rotate(-70deg) scale(.88)", opacity: 0 }, { transform: "none", opacity: 1 }], spring(130, 19)), showRibs = () => document.querySelectorAll("#ribs .bar").forEach((n, i) => run(n, [{ transform: "scaleY(0)" }, { transform: "none" }], spring(260, 19), { delay: Math.min(420, i * 14) }));
+function entered(d) {
+  if (!d) return; glass.rest(420);
+  run($(`tab-${tab}`), [{ transform: `translateX(${d > 0 ? 34 : -34}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], spring(420, 36));
+  if (tab === "waiting") arrive($("wait-list").children, { gap: 40 }); if (tab === "settings") arrive(document.querySelectorAll("#settings .set"), { gap: 34, wait: 40 }); if (tab === "day" && day) showRing(); if (tab === "history" && histData) showRibs();
+}
+for (const s of document.querySelectorAll(".seg")) pill(s, { drag: s.id !== "crumbs" });
+$("q").addEventListener("focus", () => run(document.querySelector(".findglass"), [{ transform: "scaleX(.86)" }, { transform: "none" }], spring(330, 22)));
+press(document.body, ".btn, .tr, .row-btn, .stop-all");
 let polling = false;
 async function poll() {
   if (polling) return; polling = true;
@@ -391,8 +407,8 @@ async function verify() { try { record = await api("/verify"); if (tab === "sett
 async function lineage() { try { const m = new Map(), walk = (t, parent) => { m.set(keyOf(t.agent, t.session), { parent, kids: t.children.length }); for (const c of t.children) walk(c, t.label); }; for (const t of (await api("/lineage")).trees) walk(t, null); family = m; } catch { /* only extra words */ } }
 
 for (const b of document.querySelectorAll("[data-tab]")) b.onclick = () => goTab(b.dataset.tab);
-for (const b of document.querySelectorAll("[data-view]")) b.onclick = () => { view = b.dataset.view; render(); };
-for (const b of document.querySelectorAll("[data-dview]")) b.onclick = () => { dview = b.dataset.dview; render(); };
+for (const b of document.querySelectorAll("[data-view]")) b.onclick = () => { if (view === b.dataset.view) return; view = b.dataset.view; glass.rest(300); render(); view === "map" ? run($("map"), [{ transform: "scale(.93)", opacity: 0 }, { transform: "none", opacity: 1 }], spring(260, 24)) : arrive(document.querySelectorAll("#now-list .table > *")); };
+for (const b of document.querySelectorAll("[data-dview]")) b.onclick = () => { if (dview === b.dataset.dview) return; dview = b.dataset.dview; render(); dview === "ring" ? showRing() : arrive(document.querySelectorAll("#day-list .table > *")); };
 const reload = () => loadHistory().catch((e) => toast(e.message, { bad: true }));
 for (const b of $("range").children) b.onclick = () => { range = b.dataset.range; hist.rib = null; hist.cursors = []; hist.pages = 1; reload(); };
 for (const b of document.querySelectorAll("[data-kind]")) b.onclick = () => { kind = b.dataset.kind; if (kind === "sessions") { $("q").value = ""; hist.scope = null; hist.tool = null; } hist.cursors = []; reload(); };
@@ -401,7 +417,8 @@ $("btn-csv").onclick = () => csv().catch((e) => toast(e.message, { bad: true }))
 $("btn-pause").onclick = () => { glass.paused = !glass.paused; $("btn-pause").textContent = glass.paused ? "Play picture" : "Pause picture"; };
 let typing; $("q").onkeydown = (e) => { if (e.key === "Enter") { clearTimeout(typing); search($("q").value.trim()); } }; $("q").oninput = () => { clearTimeout(typing); if (tab === "history") typing = setTimeout(() => search($("q").value.trim()), 350); };
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && picked && !$("dialog").open) unpick(); if (e.key !== "/" || e.metaKey || e.ctrlKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) return; e.preventDefault(); $("q").focus(); });
-$("dialog").onclick = (e) => { if (e.target === $("dialog")) $("dialog").close(); };
+$("dialog").onclick = (e) => { if (e.target === $("dialog")) shutDialog(); };
+$("dialog").addEventListener("cancel", (e) => { e.preventDefault(); shutDialog(); });
 
 goTab("now"); poll().then(verify).then(lineage);
 setInterval(poll, 3000); setInterval(tickState, 1000); setInterval(verify, 30_000); setInterval(lineage, 30_000);

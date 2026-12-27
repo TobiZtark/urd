@@ -69,7 +69,7 @@ test("it relays only read-only questions, and stopping agents is the one change 
 });
 
 test("the page never inserts record text as HTML", () => {
-  for (const f of ["dashboard/index.html", "dashboard/app.js", "relay/public/glass.js", "relay/public/app.js", "relay/public/index.html"]) {
+  for (const f of ["dashboard/index.html", "dashboard/app.js", "relay/public/glass.js", "relay/public/motion.js", "relay/public/app.js", "relay/public/index.html"]) {
     const page = fs.readFileSync(new URL("../../" + f, import.meta.url), "utf8");
     assert.doesNotMatch(page, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function/, f);
     assert.doesNotMatch(page, /<script>|\son\w+="/, `${f}: no script inside the page`);
@@ -163,4 +163,16 @@ test("the installers copy everything the dashboard page is made of", async () =>
     const sh = fs.readFileSync(path.join(process.cwd(), "scripts", script), "utf8");
     for (const dir of new Set(files.map((f) => (f.startsWith("relay/public/") ? "relay/public" : f.split("/")[0]!)))) assert.match(sh, new RegExp(`"\\$SRC_DIR/${dir}"`), `${script} copies ${dir}`);
   }
+});
+
+test("movement never sits between you and an answer", () => {
+  const read = (f: string) => fs.readFileSync(path.join(process.cwd(), f), "utf8");
+  const motion = read("relay/public/motion.js"), app = read("relay/public/app.js");
+  assert.doesNotMatch(motion, /fetch\(|XMLHttpRequest|import .* from|navigator\.credentials|indexedDB/, "motion.js only moves things");
+  assert.match(motion, /prefers-reduced-motion/);
+  assert.doesNotMatch(app, /[^.\w]confirm\(|[^.\w]alert\(/, "no browser pop-ups");
+  const answer = app.slice(app.indexOf("async function answer("), app.indexOf("function waitForComputer("));
+  assert.ok(answer.indexOf('await reply("reply"') < answer.indexOf("await yes.done()"), "sent first, then the tick");
+  const freeze = app.slice(app.indexOf("async function freeze("), app.indexOf("async function resume("));
+  assert.doesNotMatch(freeze, /sure\(|settled\(|finished/, "a stop goes out at once");
 });

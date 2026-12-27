@@ -251,6 +251,7 @@ The relay is a small server you deploy yourself: `fly launch` with the included 
 
 A few things to know:
 
+- **Nothing waits for an animation.** Answers and stops are sent the moment you give them, and the command you're approving, alerts and the time left stay still. With "reduce motion" on in your phone or computer's settings, nothing slides or grows.
 - **It shows what agents asked to do, and Urd decides before anything runs.** How far a command goes is worked out by reading it, with the same limits as [everything else Urd reads](#known-limits): a program can do something its command line doesn't say.
 - **Helpers inside a Claude Code session** are drawn from what Claude Code says about them. That's only used for drawing, never to decide anything.
 - **An agent Urd isn't connected to** can't be drawn. When Urd notices one running, both say so.

@@ -14,6 +14,7 @@
   <script type="module" src="/app.js"></script>
 </head>
 <body>
+<div id="app">
   <header class="top">
     <div class="bar">
       <img class="brand" src="/logo-dark.svg" alt="Urd" width="68" height="22">
@@ -22,7 +23,7 @@
         <button type="button" data-view="list">List</button>
       </div>
       <button id="go-search" class="round" type="button" aria-label="Search" hidden><svg width="19" height="19" viewBox="0 0 17 17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="m11 11 4 4"/></svg></button>
-      <button id="go-settings" class="round" type="button" aria-label="Settings and permissions" hidden><svg width="21" height="21" viewBox="0 0 21 21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2 6h9M17 6h2M2 15h3M11 15h8"/><circle cx="14" cy="6" r="2.6"/><circle cx="8" cy="15" r="2.6"/></svg></button>
+      <button id="go-settings" class="round" type="button" aria-label="Settings and permissions" aria-expanded="false" hidden><svg class="knobs" width="21" height="21" viewBox="0 0 21 21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path class="l1" d="M2 6h17"/><path class="l2" d="M2 15h17"/><circle class="a" cx="14" cy="6" r="2.6"/><circle class="b" cx="8" cy="15" r="2.6"/></svg></button>
     </div>
     <p id="state" class="state" hidden><i aria-hidden="true"></i><strong id="conn">Connecting…</strong><span id="fresh"></span></p>
   </header>
@@ -88,7 +89,7 @@
         <div id="day-body">
           <div id="ring-box"><div id="ring"></div><p id="ring-mid"></p></div>
           <button id="btn-replay" class="btn main wide" type="button" hidden>Replay it</button>
-          <form id="day-search" class="searchbox" role="search">
+          <form id="day-search" class="searchbox" role="search"><span class="findglass" aria-hidden="true"></span>
             <svg width="17" height="17" viewBox="0 0 17 17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="m11 11 4 4"/></svg>
             <input type="search" id="day-q" placeholder="Search the last 24 hours" enterkeyhint="search" autocomplete="off" aria-label="Search the last 24 hours">
           </form>
@@ -108,7 +109,7 @@
 
       <section id="tab-history" hidden>
         <h1 class="hide">History</h1>
-        <form id="search-form" class="searchbox" role="search">
+        <form id="search-form" class="searchbox" role="search"><span class="findglass" aria-hidden="true"></span>
           <svg width="17" height="17" viewBox="0 0 17 17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="m11 11 4 4"/></svg>
           <input type="search" id="search-q" placeholder="deleted, .env, blocked 7d" enterkeyhint="search" autocomplete="off" aria-label="Search the record on your computer">
         </form>
@@ -129,35 +130,40 @@
         <button id="search-older" class="btn wide" type="button" hidden>Show older</button>
       </section>
 
-      <section id="tab-settings" hidden>
-        <h1>Settings and permissions</h1>
-        <h2>Where requests go</h2>
-        <div class="seg modes" role="radiogroup" aria-label="Where requests go">
-          <button type="button" data-mode="here" role="radio">My computer</button>
-          <button type="button" data-mode="auto" role="radio">Automatic</button>
-          <button type="button" data-mode="away" role="radio">This phone</button>
-        </div>
-        <p class="sub" id="mode-help"></p>
-        <div id="settings"></div>
-        <h2>This phone</h2>
-        <label class="switch"><input type="checkbox" id="set-fp"><span>Ask for my fingerprint or face before approving</span></label>
-        <p class="fine" id="fp-note"></p>
-        <button id="btn-mute" class="btn wide" type="button">Mute alerts for an hour</button>
-        <p class="fine" id="phone-info"></p>
-        <button id="btn-unpair" class="btn wide danger" type="button">Unpair this phone</button>
-      </section>
     </div>
 
     <p id="error" class="error" role="alert" hidden></p>
   </main>
 
+</div>
+<div id="stage">
+  <section id="tab-settings" class="page" hidden>
+    <p id="state2" class="state"><i aria-hidden="true"></i><strong id="conn2"></strong><span id="fresh2"></span></p>
+    <h1 class="rise">Settings and permissions</h1>
+    <h2 class="rise">Where requests go</h2>
+    <div id="modes" class="seg modes rise" role="radiogroup" aria-label="Where requests go">
+      <button type="button" data-mode="here" role="radio">My computer</button>
+      <button type="button" data-mode="auto" role="radio">Automatic</button>
+      <button type="button" data-mode="away" role="radio">This phone</button>
+    </div>
+    <p class="sub rise" id="mode-help"></p>
+    <div id="settings" class="rise"></div>
+    <h2>This phone</h2>
+    <label class="switch"><span>Show the picture when Urd opens<small>Otherwise it starts with the list.</small></span><input class="sw" role="switch" type="checkbox" id="set-picture"></label>
+    <label class="switch"><span>Ask for my fingerprint or face before approving</span><input class="sw" role="switch" type="checkbox" id="set-fp"></label>
+    <p class="fine" id="fp-note"></p>
+    <button id="btn-mute" class="btn wide" type="button">Mute alerts for an hour</button>
+    <p class="fine" id="phone-info"></p>
+    <button id="btn-unpair" class="btn wide danger" type="button">Unpair this phone</button>
+  </section>
+  <button id="settings-x" class="round" type="button" aria-label="Close settings" hidden><svg class="knobs" width="21" height="21" viewBox="0 0 21 21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path class="l1" d="M2 6h17"/><path class="l2" d="M2 15h17"/><circle class="a" cx="14" cy="6" r="2.6"/><circle class="b" cx="8" cy="15" r="2.6"/></svg></button>
   <footer id="dock" class="dock" hidden>
     <div id="toast" role="status" hidden><p id="control-note"></p><button id="toast-ok" type="button">OK</button></div>
     <div class="stops">
       <button id="btn-freeze" class="btn danger" type="button">Stop agents…</button>
       <button id="btn-resume" class="btn main" type="button" hidden>Let all agents run again</button>
     </div>
-    <nav class="seg" aria-label="Sections">
+    <nav id="tabs" class="seg" aria-label="Sections">
       <button type="button" data-tab="now">Now</button>
       <button type="button" data-tab="waiting">Waiting <b id="n-waiting"></b></button>
       <button type="button" data-tab="day">24 hours</button>
@@ -172,9 +178,11 @@
 
   <div id="sheet-scrim" class="scrim" hidden></div>
   <div id="sheet" class="bottom" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+    <div class="grip" aria-hidden="true"><i></i></div>
     <h2 id="sheet-title">Stop</h2>
     <div id="sheet-options"></div>
     <button id="sheet-cancel" class="btn wide" type="button">Cancel</button>
   </div>
+</div>
 </body>
 </html>

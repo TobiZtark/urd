@@ -3,6 +3,7 @@
 // Text from the computer is always shown with textContent, never as HTML.
 import * as uc from "/urd-crypto.js";
 import { agentName, dot, Glass, KIND, outOf, replayControls, RESULT, resultWords, ribs, ring, slotsFor, stepsFor, titleOf, total, who } from "/glass.js";
+import { arrive, bloom, count as runUp, drawer, flow, grow, lift, moving, pill, press, run, snap, spring, unfurl } from "/motion.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -93,9 +94,17 @@ function show(view) {
 let toastTimer = null;
 function toast(text, bad) {
   clearTimeout(toastTimer);
-  $("control-note").textContent = text || "";
-  $("toast").hidden = !text;
-  $("toast").className = bad ? "err" : "";
+  const box = $("toast"), was = !box.hidden;
+  if (!text) {
+    if (was && !box.dataset.going) { box.dataset.going = "1"; const end = () => { if (box.dataset.going) { box.hidden = true; delete box.dataset.going; } }; run(box, [{ transform: "none", opacity: 1 }, { transform: "translateY(16px) scale(.96)", opacity: 0 }], { ms: 150, easing: "ease-in" }).finished.then(end, end); }
+    return;
+  }
+  delete box.dataset.going;
+  const same = was && $("control-note").textContent === text;
+  $("control-note").textContent = text;
+  box.hidden = false;
+  box.className = bad ? "err" : "";
+  if (!same) run(box, [{ transform: "translateY(30px) scale(.94)", opacity: 0 }, { transform: "none", opacity: 1 }], spring(380, 25));
   if (text && !pending) toastTimer = setTimeout(() => toast(""), bad ? 12_000 : 8000);
 }
 function error(msg) {
@@ -115,7 +124,8 @@ function swap(box, key, build) {
   const k = JSON.stringify(key);
   if (drawn.get(box) === k) return;
   drawn.set(box, k);
-  box.replaceChildren(...[build()].flat(3).filter(Boolean));
+  const kids = [build()].flat(3).filter(Boolean);
+  flow(box, () => box.replaceChildren(...kids));
 }
 const ago = (t) => {
   const s = (Date.now() - t) / 1000;
@@ -229,7 +239,9 @@ async function start() {
   key = await uc.sessionKey(await get("privateKey"), state.devicePubkey);
   $("phone-info").textContent = `This phone: ${state.phoneId}. Computer: ${state.deviceId}.`;
   show("main");
+  if (state.openList) view.now = "list";
   glass = new Glass($("map"), { phone: true, onPick: openAction, onProject: goProject });
+  setUpMotion();
   setupNotifications();
   setupFingerprint();
   render();
@@ -379,15 +391,88 @@ const SERIOUS = ["bait", "secret-out", "root-agent", "record-problem", "not-a-ho
 /** Blocks leave the picture after a minute; a touched decoy stays for as long as your computer reports it. */
 const heldNow = () => (live ? live.held.filter((h) => !turned.has(h.seq) && (h.held !== "blocked" || h.bait || Date.now() - h.t < 60_000)) : []);
 
+const TABS = ["now", "waiting", "day", "history"];
 function goTab(t) {
+  if (setting) openSettings(false);
+  const d = TABS.indexOf(t) - TABS.indexOf(tab);
   tab = t;
   if (replaying) stopReplay();
   toast("");
   scrollTo(0, 0);
+  quiet();
   if (t === "history" && !hist.at) loadHistory();
   if (t === "day") loadDay();
   render();
+  if (!d) return;
+  run($(`tab-${t}`), [{ transform: `translateX(${d > 0 ? 30 : -30}px)`, opacity: 0 }, { transform: "none", opacity: 1 }], spring(420, 36));
+  if (t === "waiting") arrive($("wait-list").children, { gap: 40 });
+  if (t === "day" && day) { showRing(); arrive($("day-list").children, { wait: 100 }); }
+  if (t === "history") { showRibs(); arrive($("hist-list").children, { wait: 120 }); }
 }
+
+// --- Movement ---
+// All of it is in motion.js; here is only what moves when. Nothing waits for it: an answer or a stop
+// is sent the moment you give it. What you're approving, alerts and the time left never move.
+let setting = false, sheetBox = null, page = null, bloomed = null, sheetDone = null;
+/** The picture holds still while something bigger moves. */
+const quiet = (ms = 420) => { glass?.rest(ms); player?.rest(ms); };
+const settled = (p, ms = 500) => Promise.race([p, new Promise((ok) => setTimeout(ok, ms))]);
+function setUpMotion() {
+  if (sheetBox) return;
+  const stage = $("stage");
+  sheetBox = drawer($("sheet"), $("sheet-scrim"), { behind: $("app"), thrown: (v) => closeSheet(v), onMove: (on) => (on ? quiet(900) : (glass?.go(), player?.go())) });
+  page = grow(stage);
+  bloomed = bloom($("settings-x"), $("tab-settings"), stage);
+  for (const id of ["tabs", "views", "modes", "range", "kinds"]) pill($(id));
+  for (const id of ["chips", "day-filter"]) pill($(id), { drag: false });
+  press(document.body);
+}
+function openSheet() {
+  for (const n of $("sheet-options").children) n.classList.add("rise");
+  sheetBox.show();
+}
+function closeSheet(speed) {
+  sheetBox?.close(typeof speed === "number" ? speed : 0);
+  sheetDone?.(false);
+  sheetDone = null;
+}
+/** A question in Urd's own drawer, for something that needs a second thought. True only if you say yes. */
+function sure(title, text, yes, danger = false) {
+  sheetDone?.(false);
+  return new Promise((ok) => {
+    $("sheet-title").textContent = title;
+    const go = button(yes, `wide ${danger ? "danger" : "main"}`, () => { sheetDone = null; closeSheet(); ok(true); });
+    $("sheet-options").replaceChildren(el("p", "sub", text), go);
+    sheetDone = ok;
+    openSheet();
+  });
+}
+function openSettings(on, back = false) {
+  if (setting === on) return;
+  setting = on;
+  quiet(560);
+  const b = $("go-settings").getBoundingClientRect(), x = $("settings-x"), f = $("stage").getBoundingClientRect();
+  if (on) {
+    if (b.width) Object.assign(x.style, { left: `${b.left - f.left}px`, top: `${b.top - f.top}px` });
+    x.hidden = false;
+    $("tab-settings").scrollTop = 0;
+    $("tab-settings").hidden = false; // drawn before it opens
+    toast("");
+    if (!history.state?.layer) history.pushState({ layer: 1 }, "");
+    render();
+  } else render();
+  document.body.classList.toggle("locked", on);
+  $("go-settings").setAttribute("aria-expanded", String(on));
+  requestAnimationFrame(() => { x.classList.toggle("isopen", on); });
+  settled(bloomed(on), 700).then(() => { if (!setting) { x.hidden = true; $("tab-settings").hidden = true; } });
+  if (on) x.focus({ preventScroll: true });
+  else { $("go-settings").focus({ preventScroll: true }); if (!back && history.state?.layer) history.back(); }
+}
+const showRing = () => run($("ring").firstElementChild, [{ transform: "rotate(-70deg) scale(.86)", opacity: 0 }, { transform: "none", opacity: 1 }], spring(130, 19));
+const showRibs = () => $("ribs").querySelectorAll(".bar").forEach((n, i) => run(n, [{ transform: "scaleY(0)" }, { transform: "none" }], spring(260, 19), { delay: Math.min(420, i * 14) }));
+/** The card in a list that something was opened from, wherever it is now. */
+const cardFor = (key) => [...document.querySelectorAll(`#app [data-key="${CSS.escape(key)}"]`)].find((n) => n.offsetParent && !n.closest(".same"));
+const keyed = (node, key) => { node.dataset.key = key; return node; };
 function goProject(name) {
   project = name;
   glass.focus(name);
@@ -401,7 +486,7 @@ function render() {
   let gone = false;
   for (const [id, a] of approvals) if (a.expires < now) { approvals.delete(id); gone ||= reviewing?.id === id; }
   for (const id of cards.keys()) if (!approvals.has(id)) cards.delete(id);
-  if (reviewing?.id && !approvals.has(reviewing.id)) {
+  if (reviewing?.id && !reviewing.leaving && !approvals.has(reviewing.id)) {
     closeReview();
     toast(gone ? "Time ran out, so the answer was no." : "It was answered somewhere else, or the agent stopped asking.");
   }
@@ -413,13 +498,15 @@ function render() {
   const silentFor = computerSilentFor < 3_600_000 ? `${Math.round(computerSilentFor / 60_000)} min` : `${Math.round(computerSilentFor / 3_600_000)} h`;
   const count = live ? live.agents.reduce((n, a) => n + 1 + (a.helpers || 0), 0) : 0;
   $("conn").textContent = !online ? "This phone can't reach Urd" : computerStopped ? "Urd was stopped on your computer" : silent ? `Your computer was last seen ${silentFor} ago` : pending ? "Waiting for your computer" : state.frozen ? "All agents are stopped" : live ? `Urd is checking ${plural(count, "agent")}` : "Connected to your computer";
-  $("state").className = "state " + (!online || silent ? "bad" : state.frozen ? "stopped" : "ok");
+  $("state").className = $("state2").className = "state " + (!online || silent ? "bad" : state.frozen ? "stopped" : "ok");
   const s = Math.round((now - liveAt) / 1000);
   $("fresh").textContent = !liveAt ? "" : s < 2 ? "Updated just now" : s < 90 ? `Updated ${s} sec ago` : `Updated ${Math.round(s / 60)} min ago`;
 
+  $("conn2").textContent = $("conn").textContent;
+  $("fresh2").textContent = $("fresh").textContent;
+
   for (const b of document.querySelectorAll("[data-tab]")) b.toggleAttribute("aria-current", false), b.dataset.tab === tab && b.setAttribute("aria-current", "page");
-  $("go-settings").setAttribute("aria-pressed", String(tab === "settings"));
-  for (const t of ["now", "waiting", "day", "history", "settings"]) $(`tab-${t}`).hidden = t !== tab;
+  for (const t of TABS) $(`tab-${t}`).hidden = t !== tab;
   $("views").hidden = !(tab in view) || replaying || !(live || tab === "day");
   for (const b of document.querySelectorAll("[data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === view[tab]));
   const n = approvals.size + saved().length;
@@ -429,12 +516,12 @@ function render() {
   if (tab === "now") renderNow(st, now, silent);
   else if (tab === "waiting") renderWaiting(n);
   else if (tab === "day") renderDay();
-  else if (tab === "history") renderHistory();
-  else renderSettings(st, now);
+  else renderHistory();
+  if (setting) renderSettings(st, now);
   renderReview(now);
 
   // In Settings it's in its place, under Stopped agents.
-  $("btn-freeze").hidden = !!state.frozen || pending === "stopping" || tab === "settings";
+  $("btn-freeze").hidden = !!state.frozen || pending === "stopping" || setting;
   $("btn-resume").hidden = !state.frozen || pending === "resuming";
   $("btn-resume").disabled = !!pending;
 }
@@ -442,6 +529,7 @@ function render() {
 /** One line in a list: what it asked to do, who, when, and how it ended. */
 function item(a, time = when) {
   const b = el("button", "item"), out = outOf(a), t = el("span", "t", titleOf(a));
+  b.dataset.key = a.seq;
   if (a.cmd) t.append(el("code", "", a.cmd));
   t.append(el("small", "", `${who(a.agent)}${a.project ? ` in ${a.project}` : ""}, ${time(a.t)}`));
   b.type = "button";
@@ -473,7 +561,7 @@ function renderNow(st, now, silent) {
     p.append(el("strong", "", `${short(reqTitle(a))}?`), el("small", "", `${agentName(a.agent || a.tool)} in ${a.project || "a project"}`));
     line.append(c, p);
     s.append(line, button("Review", "amber", () => openApproval(a)), bar);
-    return s;
+    return keyed(s, `q${a.id}`);
   }));
   for (const c of $("asking").querySelectorAll(".count")) c.textContent = mmss(c.dataset.until - now);
   for (const b of $("asking").querySelectorAll(".time")) b.style.width = `${Math.max(0, Math.min(100, ((b.dataset.until - now) / b.dataset.total) * 100))}%`;
@@ -489,7 +577,7 @@ function renderNow(st, now, silent) {
     if (x.kind === "new-domain" && x.host) acts.append(button("This site is fine", "", () => command({ type: "trust-site", host: x.host }, `${x.host} won't raise alerts again.`).then(() => dismiss(x))));
     acts.append(button("I've seen it", "link", () => dismiss(x)));
     s.append(p, acts);
-    return s;
+    return keyed(s, `n${x.at}${x.kind}`);
   };
   const cut = (list, n) => (allAlerts ? list : list.slice(0, n)), more = (list, n) => (list.length > n && !allAlerts ? button(`Show ${plural(list.length - n, "more alert")}`, "link", () => { allAlerts = true; render(); }) : null);
   swap($("alerts"), [bad.map((x) => [x.at, x.text]), allAlerts, minute], () => [...cut(bad, 2).map(strip), more(bad, 2)]);
@@ -513,9 +601,9 @@ function renderNow(st, now, silent) {
     t.append(el("small", "", `${agentName(f.agent)} in ${f.project}, ${ago(f.at)}`));
     line.append(t, el("span", "", n > 1 ? `${nth + 1} of ${n}` : ""));
     acts.append(button("Review", "main", () => openSaved(f)));
-    if (n > 1) acts.append(button("Next", "", () => { nth++; render(); }));
+    if (n > 1) acts.append(button("Next", "", () => { const old = $("first").firstElementChild; toss(old); nth++; render(); run($("first").firstElementChild, [{ transform: "translateY(10px) scale(.93)", opacity: 0 }, { transform: "none", opacity: 1 }], spring(360, 26)); }));
     c.append(line, acts);
-    return c;
+    return keyed(c, f.seq);
   });
 
   // An Urd from before 0.33 can't draw itself here. Everything else still works.
@@ -533,8 +621,8 @@ function renderNow(st, now, silent) {
       const mine = (a) => !project || a.project === project, held = heldNow().filter(mine), ids = new Set(held.map((h) => h.seq)), moving = recent.filter((a) => mine(a) && !ids.has(a.seq)).slice(0, 25);
       const time = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
       swap($("now-list"), [held.map((h) => [h.seq, h.held]), moving.map((a) => [a.seq, a.out])], () => [
-        held.length ? [el("h2", "listhead", "Held at the glass"), ...held.map((a) => item(a, time))] : null,
-        el("h2", "listhead", "Just now, newest first"),
+        held.length ? [keyed(el("h2", "listhead", "Held at the glass"), "h-held"), ...held.map((a) => item(a, time))] : null,
+        keyed(el("h2", "listhead", "Just now, newest first"), "h-now"),
         ...(moving.length ? moving.map((a) => item(a, time)) : [el("p", "empty", "Nothing in the last few minutes.")]),
       ]);
     }
@@ -564,12 +652,12 @@ function renderWaiting(n) {
     ...ask.map((a) => {
       const c = el("article", "want");
       c.append(el("h2", "", short(reqTitle(a))), el("p", "", `${agentName(a.agent || a.tool)} in ${a.project || "a project"} is asking now. No answer means no.`), button("Review", "amber", () => openApproval(a)));
-      return c;
+      return keyed(c, `q${a.id}`);
     }),
     ...wait.map((x) => {
       const c = el("article", "want");
       c.append(el("h2", "", short(x.explain)), el("p", "", `${plain(x.why)}.`), el("small", "", `${agentName(x.agent)} in ${x.project}. ${x.times > 1 ? `Asked ${x.times} times, last` : "Asked"} ${ago(x.at)}.`), button("Review", "main", () => openSaved(x)));
-      return c;
+      return keyed(c, x.seq);
     }),
   ]);
   $("btn-deny-all").hidden = !ask.length;
@@ -610,10 +698,11 @@ function grouped(list, scope) {
     const id = `${scope}|${k}`, open = openSame.has(id), b = item(l[0]);
     b.querySelector("small").textContent = `${who(l[0].agent)} in ${l[0].project}, ${plural(l.length, "time")}, last ${when(l[0].t)}`;
     b.querySelector("code")?.remove();
+    b.dataset.key = id;
     b.setAttribute("aria-expanded", String(open));
     b.onclick = () => { open ? openSame.delete(id) : openSame.add(id); render(); };
     if (!open) return b;
-    const inner = el("div", "same");
+    const inner = keyed(el("div", "same"), `${id}|in`);
     inner.append(...l.slice(0, 20).map((a) => item(a)), ...(l.length > 20 ? [el("p", "fine", `And ${num(l.length - 20)} more. Search to see them all.`)] : []));
     return [b, inner];
   });
@@ -628,9 +717,11 @@ async function loadDay() {
   } catch (e) {
     dayError = e.message;
   }
+  const first = !dayAt;
   dayAt = Date.now();
   dayBusy = false;
   render();
+  if (first && day && tab === "day") { showRing(); arrive($("day-list").children, { wait: 100 }); }
 }
 function renderDay() {
   $("day-body").hidden = replaying;
@@ -642,7 +733,8 @@ function renderDay() {
   // Saved for you some time in the last day isn't the same as still waiting.
   const notable = (day?.notable || []).map((e) => (e.out === "saved" && waiting.has(e.seq) ? { ...e, out: "waiting" } : e));
   const all = day ? day.slots.reduce((s, x) => s + total(x), 0) : 0;
-  $("day-sub").textContent = day ? `${num(wait)} waiting, ${num(day.blocked)} blocked, ${plural(all, "action")}.` : dayError ? `${dayError} If this stays, update Urd on your computer.` : "Asking your computer…";
+  if (day) swap($("day-sub"), [wait, day.blocked, all], () => { const n = el("span", "", num(all)); if (!$("day-sub").dataset.ran) { $("day-sub").dataset.ran = "1"; runUp(n, all); } return [document.createTextNode(`${num(wait)} waiting, ${num(day.blocked)} blocked, `), n, document.createTextNode(` ${all === 1 ? "action" : "actions"}.`)]; });
+  else $("day-sub").textContent = dayError ? `${dayError} If this stays, update Urd on your computer.` : "Asking your computer…";
   const map = view.day === "map", finding = !!dayView.q, pickKind = DAY_KINDS.find((k) => k[0] === dayView.show)[2], seen = notable.filter(pickKind);
   $("day-search").hidden = !day;
   $("day-filter").hidden = !day || finding || !notable.length;
@@ -679,7 +771,7 @@ function renderDay() {
       for (let i = a; i < a + 6; i++) { const s = day.slots[i]; for (let j = 0; j < s.length; j += 2) by.set(s[j], (by.get(s[j]) || 0) + s[j + 1]); }
       const n = [...by.values()].reduce((x, y) => x + y, 0), its = seen.filter((e) => e.t >= from && e.t < to), open = openHours.has(h);
       if (!its.length && (!n || dayView.show !== "all")) continue;
-      const row = el("div", "hour"), bar = el("i");
+      const row = keyed(el("div", "hour"), `h${from}`), bar = el("i");
       bar.style.width = `${Math.min(80, Math.round((n / Math.max(1, all)) * 400))}px`;
       row.append(el("b", "", clock(from)), bar, el("span", "", plural(n, "action")), button(open ? "Hide" : "Who did it", "link", () => { open ? openHours.delete(h) : openHours.add(h); render(); }));
       out.push(row, ...grouped(its, `h${from}`));
@@ -745,7 +837,7 @@ async function loadHistory(ribsToo = true, older = false) {
   render();
   try {
     const list = hist.kind === "all" ? ask("search", { q: hist.q, view: true, since, until, before: older ? hist.rows.at(-1)?.seq : undefined }) : ask("sessions", { since, until, offset: hist.sessions.length });
-    if (ribsToo) ask("activity", { edges: hist.slots.edges }).then((a) => { if (turn === hist.turn) { hist.act = a; hist.v++; render(); } }, () => {});
+    if (ribsToo) ask("activity", { edges: hist.slots.edges }).then((a) => { if (turn === hist.turn) { hist.act = a; hist.v++; render(); showRibs(); } }, () => {});
     const r = await list;
     if (turn !== hist.turn) return;
     if (hist.kind === "all") {
@@ -794,7 +886,7 @@ function renderHistory() {
     if (hist.kind === "all") return hist.rows.length ? hist.rows.map((x) => item(x)) : [el("p", "empty", hist.busy ? "Asking your computer…" : hist.q ? "Try fewer words, or an agent's name." : `Nothing ${words}.`)];
     if (!hist.sessions.length) return [el("p", "empty", hist.busy ? "Asking your computer…" : `No sessions ${words}. Try a longer time.`)];
     return hist.sessions.map((x) => {
-      const c = el("article", "session"), h = el("h2", "", `${agentName(x.agent)} in ${x.name}`), first = Date.parse(x.first_ts), last = Date.parse(x.last_ts);
+      const c = keyed(el("article", "session"), `${x.agent}${x.session_id}${x.cwd}`), h = el("h2", "", `${agentName(x.agent)} in ${x.name}`), first = Date.parse(x.first_ts), last = Date.parse(x.last_ts);
       h.append(el("span", "", Date.now() - last < 90_000 ? `${when(first)} to now` : clock(first) === clock(last) ? when(first) : `${when(first)} to ${sameDay(first, last) ? clock(last) : when(last)}`));
       c.append(h, el("p", "", `${[plural(x.calls, "action"), x.asked ? `${num(x.asked)} asked about` : "", x.blocked ? `${num(x.blocked)} blocked` : "", x.undoable ? `${num(x.undoable)} can be undone` : ""].filter(Boolean).join(", ")}.`), ...(x.actions.length ? x.actions.map((y) => item(y)) : [el("p", "fine", "Only everyday actions, like reading and searching files.")]));
       const acts = el("div", "acts");
@@ -808,7 +900,7 @@ function renderHistory() {
 }
 
 // --- Settings and permissions ---
-function setting(text, sub, ...actions) {
+function settingRow(text, sub, ...actions) {
   const r = el("div", "row"), b = el("div", "", text);
   if (sub) { const s = el("small"); s.append(...[sub].flat()); b.append(s); }
   r.append(b, ...actions.filter(Boolean));
@@ -824,6 +916,7 @@ function renderSettings(st, now) {
   const muted = st.mutedUntil && st.mutedUntil > now;
   $("btn-mute").textContent = muted ? `Alerts muted until ${clock(st.mutedUntil)}` : "Mute alerts for an hour";
   $("btn-mute").disabled = !!muted;
+  $("set-picture").checked = !state.openList;
 
   const work = (st.work || []).filter((x) => x.until > now), trusts = (st.trusts || []).filter((x) => x.until > now), grants = (st.grants || []).filter((x) => x.until > now), allow = st.allowances || [], stops = st.stops || [], ws = st.watches || [];
   const could = (st.workable || []).filter((r) => !work.some((w) => w.agent === r.agent && (r.cwd === w.cwd || r.cwd.startsWith(w.cwd + "/")))).slice(0, 6);
@@ -831,28 +924,28 @@ function renderSettings(st, now) {
   swap($("settings"), [work, trusts, grants, allow, stops, ws, could, sh, decisions, state.frozen, Math.floor(now / 60_000)], () => {
     const tag = (t) => el("span", "good", t), sec = (title, note, rows) => [el("h2", "", title), note ? el("p", "sub", note) : null, ...rows];
     const can = [
-      ...work.map((x) => setting(`${agentName(x.agent)} in ${x.project}`, [tag("Let it cook. "), `Until ${when(x.until)}${x.push ? ", and it may push to main" : ""}. ${num(x.approved)} approved without asking, ${num(x.waiting)} saved for you.`], button("End", "", () => command({ type: "work-end", id: x.id }, "Ended. A summary is on its way.")))),
-      ...trusts.map((x) => setting(`${agentName(x.agent)} in ${x.project}`, [tag("Trusted session. "), `${x.plan ? `Working on its plan (#${x.plan}). ` : ""}Until ${clock(x.until)}. ${x.used} of ${x.limit} actions approved so far.`], button("End", "", () => command({ type: "end-trust", id: x.id }, "Ended. A list of what it approved is on its way.")))),
-      ...grants.map((x) => setting(short(x.explain), [tag("Approved for a while. "), `${agentName(x.agent)} in ${x.project}, until ${clock(x.until)}.${x.covers ? ` Covers ${plain(x.covers)}.` : ""}`], button("End", "", () => command({ type: "revoke", grantId: x.id }, "Ended.")))),
-      ...allow.map((x) => setting(short(x.explain), [tag("Always allowed. "), `${agentName(x.agent)} in ${x.project}.${x.covers ? ` Covers ${plain(x.covers)}.` : ""}`], button("Remove", "", () => command({ type: "remove-allowance", id: x.id }, "Removed. It will ask you again.")))),
-      sh ? setting("Shadow mode", [tag("On while Urd learns how you work. "), `Until ${when(sh.until)}. ${plural(sh.quiet, "everyday action")} let through and recorded so far. Risky actions still ask; dangerous ones are still blocked.`], button("End", "", () => command({ type: "end-shadow" }, "Ended. Urd asks as usual again, and a summary is on its way."))) : null,
+      ...work.map((x) => settingRow(`${agentName(x.agent)} in ${x.project}`, [tag("Let it cook. "), `Until ${when(x.until)}${x.push ? ", and it may push to main" : ""}. ${num(x.approved)} approved without asking, ${num(x.waiting)} saved for you.`], button("End", "", () => command({ type: "work-end", id: x.id }, "Ended. A summary is on its way.")))),
+      ...trusts.map((x) => settingRow(`${agentName(x.agent)} in ${x.project}`, [tag("Trusted session. "), `${x.plan ? `Working on its plan (#${x.plan}). ` : ""}Until ${clock(x.until)}. ${x.used} of ${x.limit} actions approved so far.`], button("End", "", () => command({ type: "end-trust", id: x.id }, "Ended. A list of what it approved is on its way.")))),
+      ...grants.map((x) => settingRow(short(x.explain), [tag("Approved for a while. "), `${agentName(x.agent)} in ${x.project}, until ${clock(x.until)}.${x.covers ? ` Covers ${plain(x.covers)}.` : ""}`], button("End", "", () => command({ type: "revoke", grantId: x.id }, "Ended.")))),
+      ...allow.map((x) => settingRow(short(x.explain), [tag("Always allowed. "), `${agentName(x.agent)} in ${x.project}.${x.covers ? ` Covers ${plain(x.covers)}.` : ""}`], button("Remove", "", () => command({ type: "remove-allowance", id: x.id }, "Removed. It will ask you again.")))),
+      sh ? settingRow("Shadow mode", [tag("On while Urd learns how you work. "), `Until ${when(sh.until)}. ${plural(sh.quiet, "everyday action")} let through and recorded so far. Risky actions still ask; dangerous ones are still blocked.`], button("End", "", () => command({ type: "end-shadow" }, "Ended. Urd asks as usual again, and a summary is on its way."))) : null,
     ].filter(Boolean);
     return [
-      could.length && !state.frozen ? sec("Let an agent work without asking", null, could.map((r) => setting(`${agentName(r.agent)} in ${r.project}`, "Asks you about risky actions.", button("Let it cook…", "", () => openWorkSheet(r, r.cwd))))) : null,
-      sec("What can run without asking you", null, can.length ? [...can, grants.length > 1 ? button("End everything approved for a while", "wide", () => command({ type: "revoke", grantId: "all" }, "Ended.")) : null] : [setting("Nothing", "Every risky action asks you.")]),
-      sec("Stopped agents", null, state.frozen ? [setting("Every agent is stopped", "Let them run again with the button below.")] : stops.length ? stops.map((x) => setting(`${x.label.charAt(0).toUpperCase()}${x.label.slice(1)}`, `Stopped ${ago(Date.parse(x.at))}`, button("Let it run", "", async () => {
+      could.length && !state.frozen ? sec("Let an agent work without asking", null, could.map((r) => settingRow(`${agentName(r.agent)} in ${r.project}`, "Asks you about risky actions.", button("Let it cook…", "", () => openWorkSheet(r, r.cwd))))) : null,
+      sec("What can run without asking you", null, can.length ? [...can, grants.length > 1 ? button("End everything approved for a while", "wide", () => command({ type: "revoke", grantId: "all" }, "Ended.")) : null] : [settingRow("Nothing", "Every risky action asks you.")]),
+      sec("Stopped agents", null, state.frozen ? [settingRow("Every agent is stopped", "Let them run again with the button below.")] : stops.length ? stops.map((x) => settingRow(`${x.label.charAt(0).toUpperCase()}${x.label.slice(1)}`, `Stopped ${ago(Date.parse(x.at))}`, button("Let it run", "", async () => {
         if (!(await confirmIdentity())) return;
         await command({ type: "unstop", id: x.id }, "It can run again. Send the agent a new prompt to carry on.");
-      }))) : [setting("Nothing is stopped", "Stop every agent at once, or only one.", button("Stop agents…", "danger", openStopAll))]),
+      }))) : [settingRow("Nothing is stopped", "Stop every agent at once, or only one.", button("Stop agents…", "danger", openStopAll))]),
       stops.length && !state.frozen ? button("Stop more agents…", "wide danger", openStopAll) : null,
-      sec("Saved searches", ws.length ? "You get an alert when an agent does one of these." : null, ws.length ? ws.map((w) => setting(w.label, w.query, button("Remove", "", async () => {
+      sec("Saved searches", ws.length ? "You get an alert when an agent does one of these." : null, ws.length ? ws.map((w) => settingRow(w.label, w.query, button("Remove", "", async () => {
         if (!(await confirmIdentity())) return;
         await command({ type: "watch-remove", id: w.id }, "Removed. You won't get alerts for it any more.");
-      }))) : [setting("None yet", "Search in History, then choose Alert me when this happens.")]),
+      }))) : [settingRow("None yet", "Search in History, then choose Alert me when this happens.")]),
       decisions.length ? sec("Recent decisions", null, decisions.map((d) => {
         const ok = /^approved/.test(d.outcome), risky = /may have run|saved/i.test(d.outcome);
         const words = el("span", risky ? "c1" : ok ? "good" : "bad", `${d.outcome.charAt(0).toUpperCase()}${d.outcome.slice(1)}. `);
-        return setting(short(d.explain), [words, `${agentName(d.agent)} in ${d.project}, ${ago(d.at)}.`]);
+        return settingRow(short(d.explain), [words, `${agentName(d.agent)} in ${d.project}, ${ago(d.at)}.`]);
       })) : null,
     ];
   });
@@ -877,21 +970,52 @@ async function command(obj, done) {
 
 // --- One action, over everything ---
 function openReview(what, card) {
-  if (!reviewing) history.pushState({ layer: 1 }, "");
+  const again = !!reviewing;
+  if (!again && !history.state?.layer) history.pushState({ layer: 1 }, "");
   reviewing = what;
+  for (const n of card.querySelector(".in")?.children || []) n.classList.add("rise");
   $("review-body").replaceChildren(card);
-  $("review").hidden = false;
   document.body.classList.add("locked");
-  $("review-close").focus({ preventScroll: true });
   renderReview(Date.now());
+  quiet(520);
+  if (again) $("review").hidden = false;
+  else {
+    page.open(what.key && cardFor(what.key), $("review"));
+    // A second tap meant for the list can't land on an answer.
+    $("review").classList.add("opening");
+    setTimeout(() => $("review").classList.remove("opening"), 260);
+  }
+  $("review-close").focus({ preventScroll: true });
 }
-function closeReview(back = false) {
+/** Closes it back into its card. `how`: the card then lifts off (yes) or breaks in two (no), as `then` takes it out of the list. */
+async function closeReview(back = false, how = null, then = null) {
   if (!reviewing) return;
+  const key = reviewing.key;
   reviewing = null;
-  $("review").hidden = true;
-  $("review-body").replaceChildren();
-  document.body.classList.remove("locked");
-  if (!back && history.state?.layer) history.back();
+  quiet(how ? 900 : 420);
+  if (!setting) document.body.classList.remove("locked");
+  if (!back && !setting && history.state?.layer) history.back();
+  await settled(page.close(key && cardFor(key), $("review")), 450);
+  if (!reviewing) { $("review").hidden = true; $("review-body").replaceChildren(); }
+  if (!how) return;
+  const c = key && cardFor(key);
+  if (c) how === "no" ? snap(c) : lift(c);
+  then?.();
+}
+/** The next card comes up as this one goes. */
+const toss = (node) => lift(node);
+/** An answer on its way: the button reads your finger, then ticks once it's sent. */
+function answering(yes) {
+  const b = yes ? $("review-body").querySelector(".yes") : null;
+  b?.classList.add("reading");
+  return { no: () => b?.classList.remove("reading"), async done() { if (!b) return; b.classList.replace("reading", "done"); run(b, [{ transform: "scale(.94)" }, { transform: "scale(1)" }], spring(420, 15)); if (moving()) await new Promise((ok) => setTimeout(ok, 420)); } };
+}
+const PRINT = ["M8 12a10 10 0 0 1 18 0", "M6 20c1-4 1-11 11-11s10 7 10 11", "M11 26c1-3 1-5 1-7a5 5 0 0 1 10 0c0 3 0 5-1 8", "M17 19c0 4-.4 7-1.6 10"], TICK = ["m8 18 6.5 6.5L26 11"];
+function yesButton(onclick) {
+  const b = button("", "yes", onclick);
+  const draw = (cls, paths) => { const v = document.createElementNS("http://www.w3.org/2000/svg", "svg"); for (const [k, x] of [["class", cls], ["viewBox", "0 0 34 34"], ["width", "28"], ["height", "28"], ["aria-hidden", "true"]]) v.setAttribute(k, x); for (const d of paths) { const q = document.createElementNS("http://www.w3.org/2000/svg", "path"); q.setAttribute("d", d); q.setAttribute("pathLength", "1"); v.append(q); } return v; };
+  b.append(el("span", "", "Approve"), draw("print", PRINT), draw("tick", TICK));
+  return b;
 }
 function renderReview(now) {
   if (!reviewing) return;
@@ -902,7 +1026,7 @@ function renderReview(now) {
 function openApproval(a) {
   let c = cards.get(a.id);
   if (!c) cards.set(a.id, (c = approvalCard(a)));
-  openReview({ id: a.id, out: "asking", said: "Asking you now" }, c.card);
+  openReview({ id: a.id, key: `q${a.id}`, out: "asking", said: "Asking you now" }, c.card);
 }
 const steps = (a) => {
   const s = el("div", "steps");
@@ -942,28 +1066,43 @@ function openAction(a, keep) {
     const row = el("div", "answer");
     row.append(button("Don't run", "", async () => {
       await command({ type: "work-dismiss", id: String(s.seq) }, "It won't run. It stays in the record.");
-      turnedDown(s.seq);
+      await turnedDown(s.seq, "no");
     }));
-    if (s.canApprove) row.append(button("Approve", "", async () => {
-      if (!(await confirmIdentity())) return;
-      await command({ type: "work-allow", id: String(s.seq) }, "Approved. Tell the agent to try it again.");
-      turnedDown(s.seq);
+    if (s.canApprove) row.append(yesButton(async () => {
+      if (sending) return;
+      sending = true;
+      const b = answering(true);
+      try {
+        if (!(await confirmIdentity())) return b.no();
+        await command({ type: "work-allow", id: String(s.seq) }, "Approved. Tell the agent to try it again.");
+        await b.done();
+      } catch (e) {
+        b.no();
+        throw e;
+      } finally {
+        sending = false;
+      }
+      await turnedDown(s.seq, "yes");
     }));
     else foot.append(el("p", "sub", "This can't be approved ahead of time. Tell the agent to try it again, and answer when it asks."));
     foot.prepend(row);
   } else if (a.agent && a.agent !== "urd" && a.agent !== "user" && Date.now() - a.t < 1_800_000) foot.append(button(`Stop ${agentName(a.agent)}…`, "danger", () => openStopSheet({ agent: a.agent, session: a.session, cwd: a.root })));
   card.append(body, ...(foot.childNodes.length ? [foot] : []));
-  const mine = { seq: a.seq, out, said: resultWords({ ...a, out }) || "A note from Urd" };
+  const mine = { seq: a.seq, key: String(a.seq), out, said: resultWords({ ...a, out }) || "A note from Urd" };
   openReview(mine, card);
   ask("action", { seq: a.seq }).then((d) => { if (reviewing === mine) draw({ ...d.action, held: undefined }, d); }, () => { if (reviewing === mine) body.lastElementChild.textContent = "Your computer didn't send the rest."; });
 }
 /** Answered: gone from here at once. If your computer didn't get it, it comes back. */
-function turnedDown(seq) {
-  turned.add(seq);
-  setTimeout(() => turned.delete(seq), 15_000);
-  closeReview();
-  render();
+async function turnedDown(seq, how) {
+  await closeReview(false, how, () => {
+    turned.add(seq);
+    setTimeout(() => turned.delete(seq), 15_000);
+    glass.setWorld({ held: heldNow() });
+    render();
+  });
 }
+/** An answer is being sent: a second tap does nothing. */
+let sending = false;
 
 const cards = new Map();
 
@@ -1056,7 +1195,7 @@ function approvalCard(a) {
 
   const timer = el("div", "timer"), bar = el("div"), row = el("div", "answer");
   timer.append(bar);
-  row.append(button("Deny", "", () => answer(a, "deny")), button("Approve", "", () => answer(a, "allow")));
+  row.append(button("Deny", "", () => answer(a, "deny")), yesButton(() => answer(a, "allow")));
   foot.append(timer, row);
   card.append(body, foot);
   const tick = (now) => {
@@ -1113,7 +1252,7 @@ function openTrustSheet(a) {
     opts.push(b);
   }
   $("sheet-options").replaceChildren(...opts);
-  $("sheet").hidden = $("sheet-scrim").hidden = false;
+  openSheet();
 }
 
 // --- Work sheet: one yes for a stretch of work, from a request or from the home screen ---
@@ -1125,10 +1264,12 @@ function openWorkSheet(who, folder, request) {
     el("code", "", folder),
     el("p", "small muted", "Goes ahead: deleting files inside the project (Urd copies it first), running outside the sandbox and stopping Node.js programs. Saved for you instead: passwords and keys, sending data out, publishing, administrator access, wiping databases and force pushes. The agent carries on without those, and you decide later."),
   );
-  const label = el("label", "small");
+  const label = el("label", "switch");
   const push = el("input");
   push.type = "checkbox";
-  label.append(push, " It may also push to main");
+  push.className = "sw";
+  push.setAttribute("role", "switch");
+  label.append(el("span", "", "It may also push to main"), push);
   intro.append(label);
   const opts = [intro];
   const morning = new Date();
@@ -1154,7 +1295,7 @@ function openWorkSheet(who, folder, request) {
     opts.push(b);
   }
   $("sheet-options").replaceChildren(...opts);
-  $("sheet").hidden = $("sheet-scrim").hidden = false;
+  openSheet();
 }
 
 // --- Stop sheet: how much to stop ---
@@ -1174,7 +1315,7 @@ function openStopAll() {
     return b;
   });
   $("sheet-options").replaceChildren(all, ...(one.length ? [el("h3", "", "Or only one"), ...one] : []));
-  $("sheet").hidden = $("sheet-scrim").hidden = false;
+  openSheet();
 }
 
 function openStopSheet(ref) {
@@ -1199,10 +1340,7 @@ function openStopSheet(ref) {
   if (ref.agent) opt(`${agentName(ref.agent)}, everywhere`, "Every session of this agent stops.", { scope: "agent", agent: ref.agent });
   if (ref.cwd) opt(`Every agent in ${projectOf(ref.cwd)}`, "Agents in other projects carry on.", { scope: "project", cwd: ref.cwd });
   $("sheet-options").replaceChildren(...opts);
-  $("sheet").hidden = $("sheet-scrim").hidden = false;
-}
-function closeSheet() {
-  $("sheet").hidden = $("sheet-scrim").hidden = true;
+  openSheet();
 }
 
 // --- Actions ---
@@ -1246,21 +1384,32 @@ async function reply(kind, obj) {
 }
 
 async function answer(a, decision, extra = {}) {
+  if (sending) return;
+  sending = true;
+  const yes = answering(decision === "allow" && !extra.trust && !extra.minutes && !extra.always);
   try {
-    if (decision === "allow" && (a.burst || a.night) && !confirm(`${a.burst ? `This session has asked ${a.burst} times in 10 minutes. ` : ""}Approve: ${plain(a.explain || a.summary)}?`)) return;
-    if (decision === "allow" && !(await confirmIdentity())) return;
-    if (extra.always && !confirm(`Always allow ${a.covers || "this"} for ${agentName(a.agent)} in ${a.project}? It won't ask again until you remove it.`)) return;
+    const over = () => { if (!approvals.has(a.id)) throw new Error("It's no longer asking, so nothing was approved."); };
+    if (decision === "allow" && (a.burst || a.night) && !(await sure("Take a second look", `${a.burst ? `This session has asked ${a.burst} times in 10 minutes. ` : "It's late. "}Approve: ${plain(a.explain || a.summary)}?`, "Approve it"))) return yes.no();
+    if (extra.always && !(await sure("Always allow this?", `Always allow ${plain(a.covers || "this")} for ${agentName(a.agent)} in ${a.project}. It won't ask again until you remove it.`, "Always allow it"))) return yes.no();
     const works = String(extra.trust || "").startsWith("work:");
-    if (extra.trust && !works && !confirm(`Trust this ${agentName(a.agent)} session in ${a.project} for ${extra.trust} minutes?`)) return;
+    if (extra.trust && !works && !(await sure("Trust this session?", `${agentName(a.agent)} in ${a.project} won't ask for ${extra.trust} minutes, up to 40 actions.`, "Trust it"))) return yes.no();
+    if (decision === "allow") over();
+    if (decision === "allow" && !(await confirmIdentity())) return yes.no();
     const shown = decision === "allow" && a.signText ? { shown: await shownDigest(a) } : {};
     await reply("reply", { type: "reply", id: a.id, decision, ...extra, ...shown });
     answered.add(a.id);
-    approvals.delete(a.id);
-    if (reviewing?.id === a.id) closeReview();
+    const open = reviewing?.id === a.id;
+    if (open) reviewing.leaving = true;
     note(decision === "deny" ? "Denied." : works ? "Approved, and now it can cook. What needs you is saved under Waiting." : extra.trust ? `Approved, and this session is trusted for ${extra.trust} minutes. End it any time in Settings.` : extra.minutes ? `Approved, and ${a.covers || "the same kind of action"} for ${extra.minutes} minutes.` : extra.always ? "Approved, and always allowed here from now on." : "Approved.");
-    render();
+    await yes.done();
+    const gone = () => { approvals.delete(a.id); render(); };
+    if (open && reviewing?.id === a.id) await closeReview(false, decision === "deny" ? "no" : "yes", gone);
+    else gone();
   } catch (e) {
+    yes.no();
     error(e.message);
+  } finally {
+    sending = false;
   }
 }
 
@@ -1281,7 +1430,7 @@ async function freeze() {
 }
 
 async function resume() {
-  if (!confirm("Let all agents run again? They won't pick up where they left off; send your agent a new prompt.")) return;
+  if (!(await sure("Let all agents run again?", "They won't pick up where they left off. Send your agent a new prompt.", "Let them run"))) return;
   if (!(await confirmIdentity())) return;
   await reply("command", { type: "resume" });
   waitForComputer("resuming");
@@ -1444,17 +1593,23 @@ async function boot() {
   };
   $("btn-freeze").onclick = openStopAll;
   $("btn-resume").onclick = () => resume().catch((e) => error(e.message));
+  $("set-picture").onchange = () => { state.openList = !$("set-picture").checked; set("state", state).catch((e) => error(e.message)); };
   $("btn-notify").onclick = enableNotifications;
   $("toast-ok").onclick = () => toast("");
   $("review-close").onclick = () => closeReview();
-  addEventListener("popstate", () => { if (reviewing) closeReview(true); });
-  addEventListener("keydown", (e) => { if (e.key === "Escape") { if (!$("sheet").hidden) closeSheet(); else if (reviewing) closeReview(); } });
+  addEventListener("popstate", () => { if (!$("sheet").hidden && sheetBox?.open) closeSheet(); if (reviewing) closeReview(true); else if (setting) openSettings(false, true); });
+  addEventListener("keydown", (e) => { if (e.key === "Escape") { if (sheetBox?.open) closeSheet(); else if (reviewing) closeReview(); else if (setting) openSettings(false); } });
   for (const b of document.querySelectorAll("[data-tab]")) b.onclick = () => goTab(b.dataset.tab);
-  $("go-search").onclick = () => { goTab("history"); $("search-q").focus(); };
+  $("go-search").onclick = () => {
+    const from = $("go-search").getBoundingClientRect(), form = $("search-form");
+    goTab("history");
+    $("search-q").focus({ preventScroll: true });
+    unfurl({ getBoundingClientRect: () => from }, form, form.querySelector(".findglass"), form.querySelector("svg"));
+  };
   $("day-search").onsubmit = (e) => { e.preventDefault(); $("day-q").blur(); searchDay($("day-q").value); };
   $("day-q").oninput = () => { if (!$("day-q").value && dayView.q) searchDay(""); };
-  $("go-settings").onclick = () => goTab(tab === "settings" ? "now" : "settings");
-  for (const b of document.querySelectorAll("[data-view]")) b.onclick = () => { view[tab] = b.dataset.view; if (replaying) stopReplay(); render(); };
+  $("go-settings").onclick = $("settings-x").onclick = () => openSettings(!setting);
+  for (const b of document.querySelectorAll("[data-view]")) b.onclick = () => { if (view[tab] === b.dataset.view) return; view[tab] = b.dataset.view; if (replaying) stopReplay(); quiet(300); render(); const map = b.dataset.view === "map"; if (map) run($(tab === "now" ? "map" : "ring-box"), [{ transform: "scale(.9)", opacity: 0 }, { transform: "none", opacity: 1 }], spring(260, 24)); if (!map || tab === "day") arrive($(tab === "now" ? "now-list" : "day-list").children); };
   for (const b of document.querySelectorAll("[data-range]")) b.onclick = () => { hist.range = b.dataset.range; hist.rib = null; loadHistory(); };
   for (const b of document.querySelectorAll("[data-kind]")) b.onclick = () => { hist.kind = b.dataset.kind; if (hist.kind === "sessions") { hist.q = ""; $("search-q").value = ""; } loadHistory(false); };
   $("search-form").onsubmit = (e) => { e.preventDefault(); $("search-q").blur(); search($("search-q").value); };
@@ -1466,7 +1621,7 @@ async function boot() {
   $("sheet-scrim").onclick = closeSheet;
   for (const b of document.querySelectorAll(".modes button")) b.onclick = () => setMode(b.dataset.mode).catch((e) => error(e.message));
   $("btn-unpair").onclick = async () => {
-    if (!confirm("Unpair this phone? It will no longer get or answer requests.")) return;
+    if (!(await sure("Unpair this phone?", "It will no longer get or answer requests.", "Unpair it", true))) return;
     await clearAll();
     location.href = "/";
   };

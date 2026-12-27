@@ -51,6 +51,7 @@ const STATIC: Record<string, { file: string; type: string }> = {
   "/sw-basic.js": { file: "sw-basic.js", type: "text/javascript; charset=utf-8" },
   "/app.css": { file: "app.css", type: "text/css; charset=utf-8" },
   "/glass.js": { file: "glass.js", type: "text/javascript; charset=utf-8" },
+  "/motion.js": { file: "motion.js", type: "text/javascript; charset=utf-8" },
   "/fonts/geist.woff2": { file: "fonts/geist.woff2", type: "font/woff2" },
   "/fonts/geist-mono.woff2": { file: "fonts/geist-mono.woff2", type: "font/woff2" },
   "/manifest.webmanifest": { file: "manifest.webmanifest", type: "application/manifest+json" },

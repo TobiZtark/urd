@@ -58,15 +58,18 @@ export class Glass {
     this.sites = []; this.live = []; this.heldAt = new Map(); this.seen = new Set();
     this.T = 0; this.cam = { f: 0, p: 0 }; this.want = null; this.hits = []; this.paused = false; this.rep = null; this.last = 0;
     this.still = matchMedia("(prefers-reduced-motion: reduce)");
-    this.scratch = document.createElement("canvas");
+    this.panes = new Map(); this.glows = new Map(); this.restUntil = 0; this.cost = 0;
     this.io = "IntersectionObserver" in window ? new IntersectionObserver((e) => { this.away = !e[e.length - 1].isIntersecting; }) : null;
     this.io?.observe(canvas);
     canvas.addEventListener("click", (e) => { const h = this.hit(e); if (!h) return; if (h.site) this.onProject?.(h.site); else this.onPick?.(h.item); });
     canvas.addEventListener("mousemove", (e) => { canvas.style.cursor = this.hit(e) ? "pointer" : "default"; });
-    // About 30 pictures a second, none while hidden: light enough to leave open all day.
-    const loop = (n) => { this.raf = requestAnimationFrame(loop); if (n - this.last < (this.phone ? 40 : 30)) return; const dt = Math.min(0.1, (n - this.last) / 1000); this.last = n; if (!document.hidden && !this.away && canvas.isConnected) this.step(dt); };
+    // Up to about 30 pictures a second, fewer on a slow device, none while hidden: light enough to leave open all day.
+    const loop = (n) => { this.raf = requestAnimationFrame(loop); if (n - this.last < Math.max(this.phone ? 40 : 30, this.cost * 4) || n < this.restUntil) return; const dt = Math.min(0.1, (n - this.last) / 1000); this.last = n; if (!document.hidden && !this.away && canvas.isConnected) { const t = performance.now(); this.step(dt); this.cost = Math.min(30, this.cost * 0.9 + (performance.now() - t) * 0.1); } };
     this.raf = requestAnimationFrame(loop);
   }
+  /** Hold still for a moment while something bigger moves: your finger comes first. */
+  rest(ms = 420) { this.restUntil = Math.max(this.restUntil, performance.now() + ms); }
+  go() { this.restUntil = 0; }
   destroy() { cancelAnimationFrame(this.raf); this.io?.disconnect(); }
 
   // ---- What it's told ---------------------------------------------------------------------------
@@ -224,20 +227,35 @@ export class Glass {
   /** A ring of fluted glass. What passes behind it is bent and blurred, rib by rib. */
   wall(c, x, y, r, ry, h, front, al, busy) {
     if (al <= 0.01 || r < 4) return;
-    const s = front ? 1 : -1, n = Math.max(18, Math.round(r / (this.phone ? 3.2 : 4.6))), D = this.dpr;
+    if (busy && busy.length) this.bend(c, x, y, r, ry, h, front, al, busy);
+    if (this.cam.f > 0.001 && this.cam.f < 0.999) return this.pane(c, x, y, r, ry, h, front, al);
+    // Glass that isn't changing size is drawn once and kept: most of the picture's work, saved.
+    const D = this.dpr, id = `${r.toFixed(1)}|${ry.toFixed(1)}|${h.toFixed(1)}|${front}|${D}`, w = 2 * r + 6, t = ry + h + 6;
+    let q = this.panes.get(id);
+    if (!q) {
+      if (this.panes.size > 60) this.panes.clear();
+      q = document.createElement("canvas"); q.width = Math.ceil(w * D); q.height = Math.ceil(t * D);
+      const z = q.getContext("2d"); z.setTransform(D, 0, 0, D, 0, 0); this.pane(z, r + 3, front ? h + 3 : ry + h + 3, r, ry, h, front, 1); this.panes.set(id, q);
+    }
+    c.save(); c.globalAlpha = al; c.drawImage(q, x - r - 3, front ? y - h - 3 : y - ry - h - 3, q.width / D, q.height / D); c.restore();
+  }
+  /** The light of what moves behind the glass, split by its ribs. Only the light is drawn again: copying the picture would cost far more. */
+  bend(c, x, y, r, ry, h, front, al, busy) {
+    const s = front ? 1 : -1, n = Math.max(18, Math.round(r / (this.phone ? 3.2 : 4.6))), Q = 24, k = 64 / (2 * Q);
+    c.save(); c.beginPath(); c.ellipse(x, y, r, ry, 0, Math.PI, 0, front); c.lineTo(x + r, y - h); c.ellipse(x, y - h, r, ry, 0, 0, Math.PI, !front); c.closePath(); c.clip();
+    for (const v of busy) {
+      const q = this.light(v.col, "cc"), at = (px) => Math.floor((Math.acos(Math.max(-1, Math.min(1, (x - px) / r))) / Math.PI) * n);
+      for (let i = Math.max(0, at(v.x - Q)); i <= Math.min(n - 1, at(v.x + Q)); i++) {
+        const a0 = Math.PI + (Math.PI * i) / n, a1 = Math.PI + (Math.PI * (i + 1)) / n, p0 = x + r * Math.cos(a0), w = x + r * Math.cos(a1) - p0, sw = Math.min(64, w * 2.6 * k), sx = Math.max(0, Math.min(64 - sw, (p0 + w / 2 - v.x + Q) * k - sw / 2)), lift = s * (i % 2 ? 1.5 : -1.5);
+        c.globalAlpha = al * v.al * 0.9; c.drawImage(q, sx, 0, sw, 64, p0, v.y - Q + lift, w + 0.4, 2 * Q);
+      }
+    }
+    c.restore();
+  }
+  pane(c, x, y, r, ry, h, front, al) {
+    const s = front ? 1 : -1, n = Math.max(18, Math.round(r / (this.phone ? 3.2 : 4.6)));
     c.save(); c.globalAlpha = al;
     const body = () => { c.beginPath(); c.ellipse(x, y, r, ry, 0, Math.PI, 0, front); c.lineTo(x + r, y - h); c.ellipse(x, y - h, r, ry, 0, 0, Math.PI, !front); c.closePath(); };
-    if (busy) {
-      const bx = Math.max(0, Math.floor((x - r - 20) * D)), by = Math.max(0, Math.floor((front ? y - h - 6 : y - ry - h - 6) * D)), bw = Math.ceil((2 * r + 40) * D), bh = Math.ceil((ry + h + 12) * D), q = this.scratch;
-      if (q.width < bw || q.height < bh) { q.width = Math.max(q.width, bw); q.height = Math.max(q.height, bh); }
-      const z = q.getContext("2d"); z.clearRect(0, 0, bw, bh); z.drawImage(this.cv, bx, by, bw, bh, 0, 0, bw, bh);
-      c.save(); body(); c.clip(); c.fillStyle = "#0b1226"; c.globalAlpha = al * 0.9; c.fill();
-      for (let i = 0; i < n; i++) {
-        const a0 = Math.PI + (Math.PI * i) / n, a1 = Math.PI + (Math.PI * (i + 1)) / n, x0 = x + r * Math.cos(a0), x1 = x + r * Math.cos(a1), w = x1 - x0, ym = y + s * Math.abs(ry * Math.sin((a0 + a1) / 2)), sw = Math.max(1, w * 2.6 * D), sx = Math.max(0, Math.min(bw - sw, ((x0 + x1) / 2) * D - bx - sw / 2)), sy = Math.max(0, (ym - h - 4) * D - by), sh = Math.max(1, Math.min(bh - sy, (h + 8) * D));
-        c.globalAlpha = al * 0.62; c.drawImage(q, sx, sy, sw, sh, x0, ym - h - 4, w + 0.5, sh / D); c.globalAlpha = al * 0.38; c.drawImage(q, sx, sy, sw, sh, x0, ym - h - 1.5, w + 0.5, sh / D);
-      }
-      c.restore();
-    }
     body(); c.fillStyle = front ? "rgba(150,190,255,.07)" : "rgba(150,190,255,.09)"; c.fill();
     for (let b = 0; b < 3; b++) { c.beginPath(); for (let i = b; i <= n; i += 3) { const a = Math.PI + (Math.PI * i) / n, px = x + r * Math.cos(a), py = y + s * Math.abs(ry * Math.sin(a)); c.moveTo(px, py); c.lineTo(px, py - h); } c.strokeStyle = `rgba(196,220,255,${[0.3, 0.13, 0.2][b]})`; c.lineWidth = 1; c.stroke(); }
     c.beginPath(); c.ellipse(x, y - h, r, ry, 0, Math.PI, 0, front); c.strokeStyle = front ? "rgba(228,240,255,.9)" : "rgba(228,240,255,.55)"; c.lineWidth = 1.4; c.stroke();
@@ -250,12 +268,19 @@ export class Glass {
     const q = c.createLinearGradient(0, y + ry * Math.sin(an) - h, 0, y + ry * Math.sin(an)); q.addColorStop(0, col + (solid ? "d0" : "70")); q.addColorStop(1, col + (solid ? "58" : "14")); c.fillStyle = q; c.fill();
     c.beginPath(); u.forEach((a, i) => c[i ? "lineTo" : "moveTo"](x + r * Math.cos(a), y + ry * Math.sin(a) - h)); c.strokeStyle = col; c.lineWidth = 2.5; c.lineCap = "round"; c.stroke(); c.restore();
   }
+  /** A spot of light, drawn once for each colour. */
+  light(col, a) {
+    const id = col + a; let q = this.glows.get(id);
+    if (!q) { q = document.createElement("canvas"); q.width = q.height = 64; const z = q.getContext("2d"), g = z.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, col + a); g.addColorStop(1, col + "00"); z.fillStyle = g; z.fillRect(0, 0, 64, 64); this.glows.set(id, q); }
+    return q;
+  }
+  glow(c, x, y, r, col, a) { c.drawImage(this.light(col, a), x - r, y - r, 2 * r, 2 * r); }
   /** An agent: turning while it works, calm when idle, a still grid when stopped. */
   cloud(c, x, y, R, state, col, seed, al) {
     const n = R < 7 ? 14 : R < 14 ? 26 : R < 20 ? 60 : 120, t = this.still.matches ? 1 : this.rep ? this.rep.at / this.rep.rate : this.T, b = [[], [], []], s = R < 7 ? 1 : R < 20 ? 1.3 : 1.7, off = state === "stopped" || state === "unknown", work = state === "working";
     if (off) { const m = Math.ceil(Math.sqrt(n)); for (let i = 0; i < n; i++) b[1].push(x + (((i % m) / (m - 1)) * 2 - 1) * R * 0.72, y + ((Math.floor(i / m) / (m - 1)) * 2 - 1) * R * 0.72); }
     else for (let i = 0; i < n; i++) { const z = 1 - (2 * (i + 0.5)) / n, q = Math.sqrt(1 - z * z), w = i * 2.39996 + t * (work ? 1.25 : 0.18) * (1 + 0.35 * Math.sin(seed + (i % 5))), rr = R * (1 + (work ? 0.11 * Math.sin(t * 2.6 + i * 1.7 + seed) : 0.04 * Math.sin(t * 0.7 + i))), X = q * Math.cos(w), Z = q * Math.sin(w), Y = z * 0.94 + X * 0.18; b[Z > 0.35 ? 2 : Z > -0.3 ? 1 : 0].push(x + X * rr, y + Y * rr); }
-    c.save(); const g = c.createRadialGradient(x, y, 0, x, y, R * 1.7); g.addColorStop(0, col + (off ? "10" : "38")); g.addColorStop(1, col + "00"); c.globalAlpha = al; c.fillStyle = g; c.fillRect(x - R * 1.8, y - R * 1.8, R * 3.6, R * 3.6);
+    c.save(); c.globalAlpha = al; this.glow(c, x, y, R * 1.7, col, off ? "10" : "38");
     c.fillStyle = off ? "#93a3c4" : col; b.forEach((p, j) => { c.globalAlpha = al * [0.3, 0.6, 1][j]; const w = s + j * 0.35; for (let i = 0; i < p.length; i += 2) c.fillRect(p[i] - w / 2, p[i + 1] - w / 2, w, w); }); c.restore();
   }
   text(c, t, x, y, size, col, w, mono) { c.font = `${w || 400} ${size}px ${mono ? MONO : FONT}`; c.fillStyle = col; c.fillText(t, x, y); }
@@ -270,7 +295,7 @@ export class Glass {
     c.save(); c.globalAlpha = al; c.fillStyle = c.strokeStyle = col;
     if (o === 2) c.fillRect(x - 6, y - 6, 12, 12);
     else if (o === 1) { c.beginPath(); c.arc(x, y, 6, 0, 7); c.fillStyle = "#0a1122"; c.fill(); c.lineWidth = 2.6; c.stroke(); }
-    else { const g = c.createRadialGradient(x, y, 0, x, y, 13); g.addColorStop(0, col + "99"); g.addColorStop(1, col + "00"); c.fillStyle = g; c.fillRect(x - 14, y - 14, 28, 28); c.fillStyle = col; c.beginPath(); c.arc(x, y, 4, 0, 7); c.fill(); }
+    else { this.glow(c, x, y, 13, col, "99"); c.fillStyle = col; c.beginPath(); c.arc(x, y, 4, 0, 7); c.fill(); }
     c.restore();
   }
 
@@ -298,7 +323,7 @@ export class Glass {
       if (v.q.k > 0.2 && !(v.o === 0 && v.e.reach === 0)) { const A = this.along(this.agentAt(g, v.e), v.D, 0.2); c.save(); c.globalAlpha = v.al * (v.o ? 0.5 : 0.22); c.strokeStyle = v.col; c.lineWidth = v.o ? 1.4 : 1; if (v.o) c.setLineDash([2, 5]); c.beginPath(); c.moveTo(A[0], A[1]); if (v.q.k > 1) c.lineTo(v.D.P1[0], v.D.P1[1]); if (v.q.k > 2) c.lineTo(v.D.P2[0], v.D.P2[1]); c.lineTo(v.x, v.y); c.stroke(); c.restore(); }
       this.mark(c, v.x, v.y, v.o, v.col, v.al);
     };
-    const near = (x, y, r, ry, h, front) => ev.some((v) => { const bx = v.x - 14, by = v.y - 14, w = 28, q = 28; return bx < x + r && bx + w > x - r && (front ? by + q > y - h && by < y + ry : by < y && by + q > y - ry - h); });
+    const near = (x, y, r, ry, h, front) => ev.filter((v) => { const bx = v.x - 14, by = v.y - 14, w = 28, q = 28; return bx < x + r && bx + w > x - r && (front ? by + q > y - h && by < y + ry : by < y && by + q > y - ry - h); });
 
     // The floor, the back of your computer's edge, and what's beyond it.
     c.save(); c.beginPath(); c.ellipse(g.cx, g.cy, g.R * 1.14, g.Ry * 1.15, 0, 0, 7); c.setLineDash([2, 8]); c.strokeStyle = "rgba(180,212,255,.26)"; c.stroke(); c.setLineDash([]); const fl = c.createRadialGradient(g.cx, g.cy, 10, g.cx, g.cy, g.R); fl.addColorStop(0, "rgba(110,155,245,.14)"); fl.addColorStop(1, "rgba(110,155,245,.04)"); c.beginPath(); c.ellipse(g.cx, g.cy, g.R, g.Ry, 0, 0, 7); c.fillStyle = fl; c.fill(); c.restore();

@@ -4,7 +4,7 @@ name: Website
 on:
   push:
     branches: [main]
-    paths: ["site/**", "docs/benchmark.json", "relay/public/glass.js", "scripts/build-site.mjs", ".github/workflows/pages.yml"]
+    paths: ["site/**", "docs/benchmark.json", "relay/public/glass.js", "relay/public/motion.js", "scripts/build-site.mjs", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 permissions:

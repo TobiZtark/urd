@@ -2,6 +2,16 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.34.0: it moves
+
+Update the relay too (`fly deploy`): it serves the phone app.
+
+- **The phone app and the dashboard respond to you.** The highlight flows to the tab you choose, and you can slide it with a finger. Settings opens out of its button. Drawers spring up, follow your finger and close when you flick them away. A card grows into the page it opens. Approving draws a fingerprint, then a tick once it's sent; something you turn down breaks in two, like a blocked command in the picture. Lists slide into their new order, switches stretch, search grows out of its button, and the 24-hour ring and the history chart arrive.
+- **Nothing waits for it.** Answers and stops are sent the moment you give them. The command you're approving, alerts and the time left stay still. If your phone or computer is set to reduce motion, all of it is off.
+- **The picture is far lighter to draw,** about 17 times in our test, and it holds still for a moment while something bigger moves.
+- **The browser's own pop-up questions are gone** from the phone app. "Always allow", "Trust this session", "Let all agents run again" and "Unpair" ask in Urd's own drawer.
+- Settings on your phone can start Urd with the list instead of the picture.
+
 ## 0.33.3: room to breathe
 
 - **On your phone, the picture fills the space** between the top and the buttons, instead of sitting high with a gap under it.
