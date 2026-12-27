@@ -2,6 +2,14 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.33.2: a list you can manage
+
+On your phone:
+
+- **Last 24 hours:** show only what's waiting, blocked or approved. The same thing asked several times is one line that opens. The list starts short, with **Show more**. It has its own search, for just those 24 hours.
+- **Search is on every screen,** with the button at the top.
+- **"Stop…" is now "Stop agents…",** here and on the dashboard. In Settings it's under Stopped agents instead of floating over the page.
+
 ## 0.33.1: easier to see, easier to read
 
 - **In the picture, moving commands and their labels are always in front of the glass.** They were drawn behind it, so its ribs covered them. The phone also labels two at a time instead of one. This is in the phone app, the dashboard and the website.

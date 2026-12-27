@@ -64,7 +64,7 @@ urd tree                                            # which agent started which,
 urd stop --family --agent claude-code --session ID  # that session and every agent it started
 ```
 
-- **Stopping a family** covers the session and everything under it, including agents it starts after the stop. On your phone it's **Stop**, then **This session and every agent it started**.
+- **Stopping a family** covers the session and everything under it, including agents it starts after the stop. On your phone it's **Stop agents…**, the agent, then **This session and every agent it started**.
 - **A secret read by one agent counts for its whole family.** If one agent reads a `.env` and another it started (or that started it) then sends something out, Urd asks or blocks, the same as it would within one session.
 - **One agent starting many others quickly** (5 in 10 minutes) raises one alert, with how to stop them all.
 - The record notes each "started by", and the dashboard shows it under each session.
@@ -211,7 +211,7 @@ Starting shadow mode needs root, like trusting a session: an agent running `urd 
 
 ## Your phone
 
-Pair your phone once, and when you step away, Urd sends high-risk calls to your phone instead of waiting in a terminal nobody is watching. You get a notification, see exactly what the agent wants to run, and tap **Approve** or **Deny**; on a phone paired since 0.23, Approve asks for your fingerprint or face (so the notification itself only offers Deny, and Approve opens the app). **Stop…** is on every screen: one more tap stops every agent, or only one.
+Pair your phone once, and when you step away, Urd sends high-risk calls to your phone instead of waiting in a terminal nobody is watching. You get a notification, see exactly what the agent wants to run, and tap **Approve** or **Deny**; on a phone paired since 0.23, Approve asks for your fingerprint or face (so the notification itself only offers Deny, and Approve opens the app). **Stop agents…** is on every screen (in Settings, under Stopped agents): one more tap stops every agent, or pick only one.
 
 ```
 sudo urd pair --relay https://your-relay.fly.dev   # scan the QR code, check both screens show the same 6 digits
@@ -245,7 +245,7 @@ The relay is a small server you deploy yourself: `fly launch` with the included 
 
 - **Now.** Your projects as glass dishes inside a ring that stands for your computer. The agents working in each one are clusters of dots, with their helpers around them. Every command they ask to run moves out as far as it would go: inside its project, into your computer or another project, out to the internet, or to your passwords and keys. A question waits at the edge, in yellow, until you answer. Something blocked is stopped there, in red. **List** shows the same entries as text.
 - **Waiting.** What agents are asking now, and what was saved for you while one cooked. Nothing here has run.
-- **Last 24 hours.** A ring with a bar for every ten minutes, a circle for each time an agent needed you and a square for each block. **Replay it** plays the day back on the picture. The daily summary is on this page on your phone.
+- **Last 24 hours.** A ring with a bar for every ten minutes, a circle for each time an agent needed you and a square for each block. **Replay it** plays the day back on the picture. On your phone the list can show only what's waiting, blocked or approved, repeats are one line, a search covers just these 24 hours, and the daily summary is below.
 - **History.** Every session, or every entry, for today, 7 days, 30 days or since the start, with search (`deleted 7d`, `agent:cursor`, `.env`). Pick an entry to see the whole command, why Urd asked and how far it goes.
 - **Settings and permissions.** Everything that can run without asking you, each with a way to end it, stopped agents, saved searches and where requests go.
 

@@ -87,7 +87,7 @@ function digestParts(dg) {
 const views = ["unpaired", "pairing", "verify", "main"];
 function show(view) {
   for (const v of views) $(`view-${v}`).hidden = v !== view;
-  for (const id of ["dock", "state", "go-settings"]) $(id).hidden = view !== "main";
+  for (const id of ["dock", "state", "go-settings", "go-search"]) $(id).hidden = view !== "main";
 }
 /** Something to tell you: over the buttons at the bottom on the main screen, so it's seen from every section. */
 let toastTimer = null;
@@ -424,6 +424,7 @@ function render() {
   for (const b of document.querySelectorAll("[data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === view[tab]));
   const n = approvals.size + saved().length;
   $("n-waiting").textContent = n || "";
+  $("go-search").hidden = tab === "history"; // it has its own search box
 
   if (tab === "now") renderNow(st, now, silent);
   else if (tab === "waiting") renderWaiting(n);
@@ -432,7 +433,8 @@ function render() {
   else renderSettings(st, now);
   renderReview(now);
 
-  $("btn-freeze").hidden = !!state.frozen || pending === "stopping";
+  // In Settings it's in its place, under Stopped agents.
+  $("btn-freeze").hidden = !!state.frozen || pending === "stopping" || tab === "settings";
   $("btn-resume").hidden = !state.frozen || pending === "resuming";
   $("btn-resume").disabled = !!pending;
 }
@@ -574,7 +576,47 @@ function renderWaiting(n) {
 
 // --- Last 24 hours ---
 let day = null, dayAt = 0, dayError = "", dayBusy = false, replaying = false;
-const openHours = new Set();
+const openHours = new Set(), openSame = new Set();
+/** What the list below the ring shows: which results, how many, and a search of the same 24 hours. */
+const dayView = { show: "all", limit: 8, q: "", rows: null, busy: false, more: false, problem: "", turn: 0 };
+const DAY_KINDS = [["all", "Everything", () => true], ["you", "Waiting for you", (a) => a.out === "waiting"], ["blocked", "Blocked", (a) => a.out === "blocked"], ["yes", "Approved", (a) => a.out === "approved"], ["no", "Not run", (a) => ["saved", "denied"].includes(a.out)], ["other", "Other", (a) => !["waiting", "blocked", "approved", "saved", "denied"].includes(a.out)]];
+async function searchDay(q, older = false) {
+  const turn = ++dayView.turn;
+  dayView.q = q.trim();
+  dayView.problem = "";
+  if (!older) dayView.rows = dayView.q ? [] : null;
+  dayView.busy = !!dayView.q;
+  render();
+  if (!dayView.q) return;
+  try {
+    const r = await ask("search", { q: dayView.q, view: true, since: new Date(Date.now() - 86_400_000).toISOString(), before: older ? dayView.rows.at(-1)?.seq : undefined });
+    if (turn !== dayView.turn) return;
+    dayView.rows.push(...(r.actions || (r.entries || []).map(fromOld)));
+    dayView.more = !!r.more;
+  } catch (e) {
+    if (turn !== dayView.turn) return;
+    dayView.problem = e.message;
+  }
+  dayView.busy = false;
+  render();
+}
+/** The same thing asked again and again is one line, with the rest a tap away. */
+function grouped(list, scope) {
+  const by = new Map();
+  for (const a of list) { const k = [a.agent, a.project, titleOf(a), a.out].join("|"); by.has(k) ? by.get(k).push(a) : by.set(k, [a]); }
+  return [...by].map(([k, l]) => {
+    if (l.length === 1) return item(l[0]);
+    const id = `${scope}|${k}`, open = openSame.has(id), b = item(l[0]);
+    b.querySelector("small").textContent = `${who(l[0].agent)} in ${l[0].project}, ${plural(l.length, "time")}, last ${when(l[0].t)}`;
+    b.querySelector("code")?.remove();
+    b.setAttribute("aria-expanded", String(open));
+    b.onclick = () => { open ? openSame.delete(id) : openSame.add(id); render(); };
+    if (!open) return b;
+    const inner = el("div", "same");
+    inner.append(...l.slice(0, 20).map((a) => item(a)), ...(l.length > 20 ? [el("p", "fine", `And ${num(l.length - 20)} more. Search to see them all.`)] : []));
+    return [b, inner];
+  });
+}
 async function loadDay() {
   if (dayBusy || (day && Date.now() - dayAt < 60_000)) return;
   dayBusy = true;
@@ -600,29 +642,50 @@ function renderDay() {
   const notable = (day?.notable || []).map((e) => (e.out === "saved" && waiting.has(e.seq) ? { ...e, out: "waiting" } : e));
   const all = day ? day.slots.reduce((s, x) => s + total(x), 0) : 0;
   $("day-sub").textContent = day ? `${num(wait)} waiting, ${num(day.blocked)} blocked, ${plural(all, "action")}.` : dayError ? `${dayError} If this stays, update Urd on your computer.` : "Asking your computer…";
-  const map = view.day === "map";
+  const map = view.day === "map", finding = !!dayView.q, pickKind = DAY_KINDS.find((k) => k[0] === dayView.show)[2], seen = notable.filter(pickKind);
+  $("day-search").hidden = !day;
+  $("day-filter").hidden = !day || finding || !notable.length;
+  if (day) swap($("day-filter"), [dayAt, [...waiting], dayView.show], () => DAY_KINDS.map(([k, label, is]) => [k, label, notable.filter(is).length]).filter(([k, , n]) => k === "all" || n || k === dayView.show).map(([k, label, n]) => {
+    const b = el("button", "", label);
+    b.type = "button";
+    if (!day.more) b.append(el("b", "", num(n))); // with more than fit in the list, a count would be short
+    b.setAttribute("aria-pressed", String(k === dayView.show));
+    b.onclick = () => { dayView.show = k; dayView.limit = 8; render(); };
+    return b;
+  }));
+  if (finding) swap($("day-list"), ["find", dayView.turn, dayView.busy, dayView.rows.length, [...waiting], [...openSame]], () => {
+    const head = el("div", "acts found");
+    head.append(el("span", "", dayView.busy ? "Searching…" : dayView.problem || (dayView.rows.length ? `Found for “${dayView.q}”` : `Nothing for “${dayView.q}” in the last 24 hours.`)), button("Clear", "link", () => { $("day-q").value = ""; searchDay(""); }), button("Search all time", "link", () => { goTab("history"); $("search-q").value = dayView.q; search(dayView.q); }));
+    return [head, ...grouped(dayView.rows.map((e) => (e.out === "saved" && waiting.has(e.seq) ? { ...e, out: "waiting" } : e)), "find"), dayView.more && !dayView.busy ? button("Show older", "wide", () => searchDay(dayView.q, true)) : null];
+  });
   $("ring-box").hidden = !day || !map;
   $("btn-replay").hidden = !day || !all;
   if (day && map) {
     swap($("ring"), [dayAt, [...waiting]], () => { const box = el("div"); ring(box, { ...day, notable }, { phone: true, onPick: openAction }); return [...box.childNodes]; });
     $("ring-mid").replaceChildren(el("b", "", num(wait)), "waiting");
-    const top = notable.slice().sort((a, b) => (b.out === "waiting") - (a.out === "waiting") || (b.bait ? 1 : 0) - (a.bait ? 1 : 0) || b.t - a.t);
-    swap($("day-list"), ["ring", dayAt, [...waiting]], () => [...top.slice(0, 10).map((a) => item(a)), top.length > 10 ? button("See them all in the list", "link", () => { view.day = "list"; scrollTo(0, 0); render(); }) : null, !top.length ? el("p", "empty", "Nothing needed you, and nothing was blocked.") : null]);
-  } else if (day) swap($("day-list"), ["list", dayAt, [...openHours], [...waiting]], () => {
+    const top = seen.slice().sort((a, b) => (b.out === "waiting") - (a.out === "waiting") || (b.bait ? 1 : 0) - (a.bait ? 1 : 0) || b.t - a.t), rows = grouped(top, "day"), left = rows.length - dayView.limit;
+    if (!finding) swap($("day-list"), ["ring", dayAt, [...waiting], dayView.show, dayView.limit, [...openSame]], () => [
+      ...rows.slice(0, dayView.limit),
+      left > 0 ? button(`Show ${num(Math.min(left, 10))} more`, "wide", () => { dayView.limit += 10; render(); }) : null,
+      dayView.limit > 8 ? button("Show fewer", "link", () => { dayView.limit = 8; $("day-filter").scrollIntoView({ block: "center" }); render(); }) : null,
+      !top.length ? el("p", "empty", dayView.show === "all" ? "Nothing needed you, and nothing was blocked." : "None in the last 24 hours.") : null,
+      left <= 0 && day.more ? el("p", "fine", `${plural(day.more, "older one")} not listed here. Search to find them.`) : null,
+    ]);
+  } else if (day && !finding) swap($("day-list"), ["list", dayAt, [...openHours], [...waiting], dayView.show, [...openSame]], () => {
     const out = [];
     for (let h = 0; h < 24; h++) {
       const a = 144 - (h + 1) * 6, from = day.edges[a], to = day.edges[a + 6], by = new Map();
       for (let i = a; i < a + 6; i++) { const s = day.slots[i]; for (let j = 0; j < s.length; j += 2) by.set(s[j], (by.get(s[j]) || 0) + s[j + 1]); }
-      const n = [...by.values()].reduce((x, y) => x + y, 0), its = notable.filter((e) => e.t >= from && e.t < to), open = openHours.has(h);
-      if (!n && !its.length) continue;
+      const n = [...by.values()].reduce((x, y) => x + y, 0), its = seen.filter((e) => e.t >= from && e.t < to), open = openHours.has(h);
+      if (!its.length && (!n || dayView.show !== "all")) continue;
       const row = el("div", "hour"), bar = el("i");
       bar.style.width = `${Math.min(80, Math.round((n / Math.max(1, all)) * 400))}px`;
       row.append(el("b", "", clock(from)), bar, el("span", "", plural(n, "action")), button(open ? "Hide" : "Who did it", "link", () => { open ? openHours.delete(h) : openHours.add(h); render(); }));
-      out.push(row, ...its.map((e) => item(e, clock)));
+      out.push(row, ...grouped(its, `h${from}`));
       if (open) for (const [i, v] of [...by].sort((x, y) => y[1] - x[1])) { const w = el("div", "who"); w.append(el("span", "", `${agentName(day.who[i].agent)} in ${day.who[i].project}`), el("span", "", num(v))); out.push(w); }
     }
     if (day.more) out.push(el("p", "fine", `${plural(day.more, "older one")} not shown here. Search for them in History.`));
-    return out.length ? out : [el("p", "empty", "No agent has done anything in the last 24 hours.")];
+    return out.length ? out : [el("p", "empty", dayView.show === "all" ? "No agent has done anything in the last 24 hours." : "None in the last 24 hours.")];
   });
 
   // Daily summary, shown for a day
@@ -779,7 +842,8 @@ function renderSettings(st, now) {
       sec("Stopped agents", null, state.frozen ? [setting("Every agent is stopped", "Let them run again with the button below.")] : stops.length ? stops.map((x) => setting(`${x.label.charAt(0).toUpperCase()}${x.label.slice(1)}`, `Stopped ${ago(Date.parse(x.at))}`, button("Let it run", "", async () => {
         if (!(await confirmIdentity())) return;
         await command({ type: "unstop", id: x.id }, "It can run again. Send the agent a new prompt to carry on.");
-      }))) : [setting("Nothing is stopped")]),
+      }))) : [setting("Nothing is stopped", "Stop every agent at once, or only one.", button("Stop agents…", "danger", openStopAll))]),
+      stops.length && !state.frozen ? button("Stop more agents…", "wide danger", openStopAll) : null,
       sec("Saved searches", ws.length ? "You get an alert when an agent does one of these." : null, ws.length ? ws.map((w) => setting(w.label, w.query, button("Remove", "", async () => {
         if (!(await confirmIdentity())) return;
         await command({ type: "watch-remove", id: w.id }, "Removed. You won't get alerts for it any more.");
@@ -1385,6 +1449,9 @@ async function boot() {
   addEventListener("popstate", () => { if (reviewing) closeReview(true); });
   addEventListener("keydown", (e) => { if (e.key === "Escape") { if (!$("sheet").hidden) closeSheet(); else if (reviewing) closeReview(); } });
   for (const b of document.querySelectorAll("[data-tab]")) b.onclick = () => goTab(b.dataset.tab);
+  $("go-search").onclick = () => { goTab("history"); $("search-q").focus(); };
+  $("day-search").onsubmit = (e) => { e.preventDefault(); $("day-q").blur(); searchDay($("day-q").value); };
+  $("day-q").oninput = () => { if (!$("day-q").value && dayView.q) searchDay(""); };
   $("go-settings").onclick = () => goTab(tab === "settings" ? "now" : "settings");
   for (const b of document.querySelectorAll("[data-view]")) b.onclick = () => { view[tab] = b.dataset.view; if (replaying) stopReplay(); render(); };
   for (const b of document.querySelectorAll("[data-range]")) b.onclick = () => { hist.range = b.dataset.range; hist.rib = null; loadHistory(); };

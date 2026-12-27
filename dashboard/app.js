@@ -365,7 +365,7 @@ function render() {
   const n = waitingList().length, count = live.agents.reduce((s, a) => s + 1 + a.helpers, 0), stopped = live.agents.filter((a) => a.state === "stopped").reduce((s, a) => s + 1 + a.helpers, 0); $("n-waiting").textContent = n || "";
   $("state").className = `state ${lost ? "lost" : status.frozen || stopped ? "stopped" : "ok"}`;
   $("state-text").textContent = lost ? "Can't reach Urd" : status.frozen ? "All agents stopped" : count ? `Urd is checking ${plural(count - stopped, "agent")}${stopped ? `, ${stopped} stopped` : ""}` : "Urd is on";
-  $("btn-stop").hidden = lost; $("btn-stop").textContent = replaying && tab === "day" ? "Stop agents now" : "Stop…"; tickState();
+  $("btn-stop").hidden = lost; $("btn-stop").textContent = replaying && tab === "day" ? "Stop agents now" : "Stop agents…"; tickState();
   ({ now: renderNow, waiting: renderWaiting, day: renderDay, history: renderHistory, settings: renderSettings })[tab]();
 }
 function tickState() {

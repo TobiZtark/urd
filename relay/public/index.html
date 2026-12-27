@@ -21,6 +21,7 @@
         <button type="button" data-view="map">Picture</button>
         <button type="button" data-view="list">List</button>
       </div>
+      <button id="go-search" class="round" type="button" aria-label="Search" hidden><svg width="19" height="19" viewBox="0 0 17 17" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="m11 11 4 4"/></svg></button>
       <button id="go-settings" class="round" type="button" aria-label="Settings and permissions" hidden><svg width="21" height="21" viewBox="0 0 21 21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2 6h9M17 6h2M2 15h3M11 15h8"/><circle cx="14" cy="6" r="2.6"/><circle cx="8" cy="15" r="2.6"/></svg></button>
     </div>
     <p id="state" class="state" hidden><i aria-hidden="true"></i><strong id="conn">Connecting…</strong><span id="fresh"></span></p>
@@ -87,6 +88,11 @@
         <div id="day-body">
           <div id="ring-box"><div id="ring"></div><p id="ring-mid"></p></div>
           <button id="btn-replay" class="btn main wide" type="button" hidden>Replay it</button>
+          <form id="day-search" class="searchbox" role="search">
+            <svg width="17" height="17" viewBox="0 0 17 17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="m11 11 4 4"/></svg>
+            <input type="search" id="day-q" placeholder="Search the last 24 hours" enterkeyhint="search" autocomplete="off" aria-label="Search the last 24 hours">
+          </form>
+          <div id="day-filter" class="filter" role="group" aria-label="Show"></div>
           <div id="day-list"></div>
           <section id="sec-digest" hidden>
             <h2>Your daily summary</h2>
@@ -148,7 +154,7 @@
   <footer id="dock" class="dock" hidden>
     <div id="toast" role="status" hidden><p id="control-note"></p><button id="toast-ok" type="button">OK</button></div>
     <div class="stops">
-      <button id="btn-freeze" class="btn danger" type="button">Stop…</button>
+      <button id="btn-freeze" class="btn danger" type="button">Stop agents…</button>
       <button id="btn-resume" class="btn main" type="button" hidden>Let all agents run again</button>
     </div>
     <nav class="seg" aria-label="Sections">
