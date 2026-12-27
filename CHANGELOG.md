@@ -2,6 +2,16 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.35.0: firmer ground
+
+Nothing new to see: this makes Urd ready for what's next.
+
+- **Checking the whole record no longer holds up your agents.** Checking it (which an open dashboard does regularly), the daily copy, reports, and adding up long stretches of time used to run on the thread that answers agents, so all of them waited: 3.5 seconds with 200,000 entries in our test. They now run beside it. In the same test the slowest agent check during a full check of the record took 20 ms. If such a check can't be done, Urd says so; it never reports the record as intact.
+- **The dashboard checks a big record less often:** it waits at least 20 times as long as the last check took.
+- **Urd no longer depends on Perl** to tell which program is calling it. If your computer doesn't have it, macOS's own osascript or, on Linux, Python is asked instead. `urd doctor` says when that's so.
+- **A copy of the record that was cut short** (Urd stopped partway) is cleaned up at the next one.
+- **For contributors:** the daemon was one function of about 2,700 lines. It's now a short `server.ts` that starts eleven parts in `src/daemon/`, and what they share is written down in `context.ts`. The code was moved, not rewritten.
+
 ## 0.34.1: Map and Timeline
 
 - The live view of your agents is called **Map**, and the ring of the last 24 hours is called **Timeline**. Both were "Picture". **List** still has the same entries as each.

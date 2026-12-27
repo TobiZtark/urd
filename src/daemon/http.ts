@@ -30,8 +30,10 @@ export function readBody(req: http.IncomingMessage): Promise<string> {
   });
 }
 
-export function send(res: http.ServerResponse, status: number, body: object): void {
+/** Answer. Returns true, so a route can say it answered. */
+export function send(res: http.ServerResponse, status: number, body: object): true {
   const text = JSON.stringify(body);
   res.writeHead(status, { "content-type": "application/json", "content-length": Buffer.byteLength(text) });
   res.end(text);
+  return true;
 }

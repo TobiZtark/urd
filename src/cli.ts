@@ -1450,8 +1450,10 @@ async function doctor(args: string[]): Promise<number> {
   try {
     const r = await request(ep, "GET", "/health", undefined, 2000);
     health = r.json;
-    const h = r.json as { version: string; policyError: string | null; checkMs?: { recent: number; median: number; slowest: number } | null };
+    const h = r.json as { version: string; callerMethod?: string | null; policyError: string | null; checkMs?: { recent: number; median: number; slowest: number } | null };
     ok(`Daemon is running on ${describe(ep)} (version ${h.version})`);
+    if (ep.socket && h.callerMethod === null) bad("Urd can't tell which program is calling it: this computer has neither of the programs it asks with. Stopping agents and the dashboard are refused until it can");
+    else if (h.callerMethod && h.callerMethod !== "perl") ok(`Perl isn't on this computer; Urd asks ${h.callerMethod} which program is calling it instead`);
     if (h.policyError) bad(`Daemon kept an older policy because the file has an error: ${h.policyError}`);
     if (h.checkMs) {
       const t = h.checkMs;

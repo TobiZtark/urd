@@ -26,7 +26,7 @@ npm run build
 npm test          # about 290 tests, a few minutes
 ```
 
-- `src/` is TypeScript, compiled to `dist/`. The daemon is `server.ts`, the checks are `detectors.ts` and `shell.ts`, the policy is `policy.ts`.
+- `src/` is TypeScript, compiled to `dist/`. The daemon starts in `server.ts` and its parts are in `daemon/` (what they share is in `daemon/context.ts`), the checks are `detectors.ts` and `shell.ts`, the policy is `policy.ts`.
 - `test/bypass-cases.ts` lists attacks that must be stopped and ordinary work that must go through. A change to the checks needs a case there, both ways. Then run `npm run benchmark` to update the published results in `docs/benchmark.md` (CI fails if they're out of date).
 - The phone app (`relay/public`) and the dashboard (`dashboard/index.html`) are plain HTML, CSS and JavaScript, with no build step.
 - Write messages for people who aren't developers: plain words, say what happened and what to do next, no internal names.
