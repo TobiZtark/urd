@@ -31,9 +31,9 @@
   <div class="left">
     <div><h1 id="head"></h1><p class="sub" id="sub"></p></div>
     <div id="strips" class="strips"></div>
-    <div class="tools"><div class="seg" id="crumbs" role="group" aria-label="Projects"></div><div class="seg end" role="group" aria-label="View"><button type="button" data-view="map">Picture</button><button type="button" data-view="list">List</button></div></div>
+    <div class="tools"><div class="seg" id="crumbs" role="group" aria-label="Projects"></div><div class="seg end" role="group" aria-label="View"><button type="button" data-view="map">Map</button><button type="button" data-view="list">List</button></div></div>
     <div id="map-box"><canvas id="map" role="img" aria-label="Your projects as glass dishes inside your computer, with the commands agents ask to run. The list has the same entries."></canvas>
-      <div class="legend"><span><i class="k0"></i>Went ahead</span><span><i class="k1"></i>Waiting for you</span><span><i class="k2"></i>Blocked</span><span>Shows what agents asked to do. Urd decides before anything runs.</span><button type="button" class="btn small" id="btn-pause">Pause picture</button></div></div>
+      <div class="legend"><span><i class="k0"></i>Went ahead</span><span><i class="k1"></i>Waiting for you</span><span><i class="k2"></i>Blocked</span><span>Shows what agents asked to do. Urd decides before anything runs.</span><button type="button" class="btn small" id="btn-pause">Pause map</button></div></div>
     <div id="now-list" class="scroll-x" hidden></div>
   </div>
   <aside id="now-side" aria-label="Details"></aside>
@@ -41,7 +41,7 @@
 <main id="tab-waiting" class="narrow" hidden><h1 id="wait-head"></h1><p class="sub" id="wait-sub"></p><div id="wait-list"></div></main>
 <main id="tab-day" hidden>
   <div class="left">
-    <div class="tools" id="day-tools"><div class="seg end" role="group" aria-label="View"><button type="button" data-dview="ring">Picture</button><button type="button" data-dview="list">List</button></div></div>
+    <div class="tools" id="day-tools"><div class="seg end" role="group" aria-label="View"><button type="button" data-dview="ring">Timeline</button><button type="button" data-dview="list">List</button></div></div>
     <div id="ring-box"><div id="ring"></div><div id="ring-mid"></div><p class="note" id="ring-note"></p></div>
     <div id="day-list" class="scroll-x" hidden></div>
     <div id="replay" hidden><canvas id="replay-map" role="img" aria-label="A replay of the last 24 hours. The list has the same entries."></canvas><p class="tag">Replay, not live</p><div class="player" id="player"></div></div>

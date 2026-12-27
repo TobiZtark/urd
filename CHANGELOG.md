@@ -2,6 +2,10 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.34.1: Map and Timeline
+
+- The live view of your agents is called **Map**, and the ring of the last 24 hours is called **Timeline**. Both were "Picture". **List** still has the same entries as each.
+
 ## 0.34.0: it moves
 
 Update the relay too (`fly deploy`): it serves the phone app.

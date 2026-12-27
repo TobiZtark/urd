@@ -1,7 +1,7 @@
-// The picture on Urd's dashboard and phone app: your projects as glass dishes inside your computer,
+// The map on Urd's dashboard and phone app: your projects as glass dishes inside your computer,
 // and the commands agents ask to run, moving out as far as they'd go. Used by both, so they always
 // draw the same thing. It only draws what it's given: nothing is decided or fetched here, and every
-// view that has a picture also has a list with the same entries.
+// view that has a map also has a list with the same entries.
 
 const AGENTS = { "claude-code": "Claude Code", cursor: "Cursor", antigravity: "Antigravity", opencode: "OpenCode", codex: "Codex", copilot: "GitHub Copilot CLI", gemini: "Gemini CLI", shell: "Unnamed agent", local: "A program on this computer" };
 export const agentName = (a) => AGENTS[a] || (a && a.startsWith("mcp:") ? `MCP server "${a.slice(4)}"` : a || "An agent");
@@ -99,7 +99,7 @@ export class Glass {
     if (this.live.length > 40) this.live = this.live.slice(-40);
   }
   focus(name) { this.want = name || null; }
-  /** Play a stretch of the record on the same picture. `data` is what /activity returns, with its edges. */
+  /** Play a stretch of the record on the same map. `data` is what /activity returns, with its edges. */
   replay(data) {
     this.rep = null;
     if (!data) { this.seat(this.world.projects.map((p) => p.name), this.world.agents); return; }
@@ -115,7 +115,7 @@ export class Glass {
   // ---- Who sits where -----------------------------------------------------------------------------
   seat(names, agents) {
     const count = (n) => agents.filter((a) => a.project === n).reduce((s, a) => s + 1 + (a.helpers || 0), 0);
-    // Keep dishes where they were, so the picture doesn't shuffle as agents come and go.
+    // Keep dishes where they were, so the map doesn't shuffle as agents come and go.
     const kept = this.sites.filter((s) => !s.rest && names.includes(s.name)).map((s) => s.name);
     let list = [...kept, ...names.filter((n) => !kept.includes(n))];
     let rest = [];
@@ -229,7 +229,7 @@ export class Glass {
     if (al <= 0.01 || r < 4) return;
     if (busy && busy.length) this.bend(c, x, y, r, ry, h, front, al, busy);
     if (this.cam.f > 0.001 && this.cam.f < 0.999) return this.pane(c, x, y, r, ry, h, front, al);
-    // Glass that isn't changing size is drawn once and kept: most of the picture's work, saved.
+    // Glass that isn't changing size is drawn once and kept: most of the map's work, saved.
     const D = this.dpr, id = `${r.toFixed(1)}|${ry.toFixed(1)}|${h.toFixed(1)}|${front}|${D}`, w = 2 * r + 6, t = ry + h + 6;
     let q = this.panes.get(id);
     if (!q) {
@@ -239,7 +239,7 @@ export class Glass {
     }
     c.save(); c.globalAlpha = al; c.drawImage(q, x - r - 3, front ? y - h - 3 : y - ry - h - 3, q.width / D, q.height / D); c.restore();
   }
-  /** The light of what moves behind the glass, split by its ribs. Only the light is drawn again: copying the picture would cost far more. */
+  /** The light of what moves behind the glass, split by its ribs. Only the light is drawn again: copying the map would cost far more. */
   bend(c, x, y, r, ry, h, front, al, busy) {
     const s = front ? 1 : -1, n = Math.max(18, Math.round(r / (this.phone ? 3.2 : 4.6))), Q = 24, k = 64 / (2 * Q);
     c.save(); c.beginPath(); c.ellipse(x, y, r, ry, 0, Math.PI, 0, front); c.lineTo(x + r, y - h); c.ellipse(x, y - h, r, ry, 0, 0, Math.PI, !front); c.closePath(); c.clip();

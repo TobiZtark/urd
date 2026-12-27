@@ -1,7 +1,7 @@
 // Urd's motion, in one small file, shared by the phone app, the dashboard and the website. It only
 // moves what's already there: nothing here decides, sends or waits for anything. Two rules keep it smooth:
 //  1. Only `transform` and `opacity` move, so the browser's compositor runs it apart from the page's
-//     own work: a busy picture or a long list can't make it stutter.
+//     own work: a busy map or a long list can't make it stutter.
 //  2. Everything starts from where it is now, so a second tap or a swipe takes over mid-way.
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 export const moving = () => !still.matches && !!document.body.animate;
@@ -271,7 +271,7 @@ export function lift(node) {
   const g = ghost(node), end = () => g.remove();
   run(g, [{ transform: "none", opacity: 1 }, { transform: "translateX(76%) rotate(2deg)", opacity: 0 }], { ms: 260, easing: "cubic-bezier(.4,0,.8,.6)" }).finished.then(end, end);
 }
-/** Turned down: it breaks in two, the way a blocked command does in the picture. */
+/** Turned down: it breaks in two, the way a blocked command does in the map. */
 export function snap(node) {
   if (!seen(node)) return;
   const go = { ms: 440, easing: "cubic-bezier(.3,0,.8,.7)" };

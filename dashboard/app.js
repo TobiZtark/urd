@@ -66,7 +66,7 @@ function toast(text, { bad = false, undo, done } = {}) {
 
 /** Turn down something saved for you. It's sent after a few seconds, so a slip can be taken back. */
 function turnDown(a) {
-  document.querySelectorAll(`main:not([hidden]) article[data-key="${a.seq}"], main:not([hidden]) aside .panel[data-key="${a.seq}"]`).forEach(snap); // it breaks, as a blocked command does in the picture
+  document.querySelectorAll(`main:not([hidden]) article[data-key="${a.seq}"], main:not([hidden]) aside .panel[data-key="${a.seq}"]`).forEach(snap); // it breaks, as a blocked command does in the map
   turning.set(a.seq, true); picked = null; render();
   toast("It won't run.", { undo: () => { turning.delete(a.seq); render(); }, done: () => { post("/work/dismiss", { id: String(a.seq) }).then(poll).catch((e) => toast(e.message, { bad: true })).finally(() => setTimeout(() => turning.delete(a.seq), 4000)); } });
 }
@@ -414,7 +414,7 @@ for (const b of $("range").children) b.onclick = () => { range = b.dataset.range
 for (const b of document.querySelectorAll("[data-kind]")) b.onclick = () => { kind = b.dataset.kind; if (kind === "sessions") { $("q").value = ""; hist.scope = null; hist.tool = null; } hist.cursors = []; reload(); };
 for (const id of ["f-agent", "f-show", "f-notes"]) $(id).onchange = () => { hist.cursors = []; reload(); };
 $("btn-csv").onclick = () => csv().catch((e) => toast(e.message, { bad: true })); $("btn-report").onclick = report; $("btn-stop").onclick = () => stopSheet();
-$("btn-pause").onclick = () => { glass.paused = !glass.paused; $("btn-pause").textContent = glass.paused ? "Play picture" : "Pause picture"; };
+$("btn-pause").onclick = () => { glass.paused = !glass.paused; $("btn-pause").textContent = glass.paused ? "Play map" : "Pause map"; };
 let typing; $("q").onkeydown = (e) => { if (e.key === "Enter") { clearTimeout(typing); search($("q").value.trim()); } }; $("q").oninput = () => { clearTimeout(typing); if (tab === "history") typing = setTimeout(() => search($("q").value.trim()), 350); };
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && picked && !$("dialog").open) unpick(); if (e.key !== "/" || e.metaKey || e.ctrlKey || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || "")) return; e.preventDefault(); $("q").focus(); });
 $("dialog").onclick = (e) => { if (e.target === $("dialog")) shutDialog(); };

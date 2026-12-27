@@ -284,7 +284,7 @@ async function pump() {
   }
 }
 
-/** The picture: who is working, what they've just asked to do, and what's held for you. */
+/** The map: who is working, what they've just asked to do, and what's held for you. */
 let glass = null, player = null, live = null, liveAt = 0, lastSeq = 0, recent = [], liveFails = 0, liveNext = 0, looking = false;
 async function look() {
   if (looking || !online || document.visibilityState !== "visible" || Date.now() < liveNext) return;
@@ -388,7 +388,7 @@ let project = null, nth = 0, wantOpen = null, reviewing = null, allAlerts = fals
 const turned = new Set();
 const saved = () => (state.status?.skipped || []).filter((x) => !turned.has(x.seq));
 const SERIOUS = ["bait", "secret-out", "root-agent", "record-problem", "not-a-hook", "unseen", "instructions", "script-changed", "urd-recon", "mass-delete", "agent-notes", "crash-loop", "unclean-stop", "record-restored"];
-/** Blocks leave the picture after a minute; a touched decoy stays for as long as your computer reports it. */
+/** Blocks leave the map after a minute; a touched decoy stays for as long as your computer reports it. */
 const heldNow = () => (live ? live.held.filter((h) => !turned.has(h.seq) && (h.held !== "blocked" || h.bait || Date.now() - h.t < 60_000)) : []);
 
 const TABS = ["now", "waiting", "day", "history"];
@@ -414,7 +414,7 @@ function goTab(t) {
 // All of it is in motion.js; here is only what moves when. Nothing waits for it: an answer or a stop
 // is sent the moment you give it. What you're approving, alerts and the time left never move.
 let setting = false, sheetBox = null, page = null, bloomed = null, sheetDone = null;
-/** The picture holds still while something bigger moves. */
+/** The map holds still while something bigger moves. */
 const quiet = (ms = 420) => { glass?.rest(ms); player?.rest(ms); };
 const settled = (p, ms = 500) => Promise.race([p, new Promise((ok) => setTimeout(ok, ms))]);
 function setUpMotion() {
@@ -509,6 +509,8 @@ function render() {
   for (const t of TABS) $(`tab-${t}`).hidden = t !== tab;
   $("views").hidden = !(tab in view) || replaying || !(live || tab === "day");
   for (const b of document.querySelectorAll("[data-view]")) b.setAttribute("aria-pressed", String(b.dataset.view === view[tab]));
+  const viewName = tab === "day" ? "Timeline" : "Map", viewButton = document.querySelector('[data-view="map"]');
+  if (viewButton.textContent !== viewName) viewButton.textContent = viewName;
   const n = approvals.size + saved().length;
   $("n-waiting").textContent = n || "";
   $("go-search").hidden = tab === "history"; // it has its own search box
@@ -609,7 +611,7 @@ function renderNow(st, now, silent) {
   // An Urd from before 0.33 can't draw itself here. Everything else still works.
   const old = !live && liveFails > 1 && online && !silent;
   $("old").hidden = !old;
-  $("old-say").textContent = "There's no picture yet: Urd on your computer didn't send one. If this stays, update Urd there. Requests, alerts and stopping agents work as before.";
+  $("old-say").textContent = "There's no map yet: Urd on your computer didn't send one. If this stays, update Urd there. Requests, alerts and stopping agents work as before.";
   $("now-map").hidden = !live || view.now !== "map";
   $("tab-now").classList.toggle("fills", !$("now-map").hidden);
   $("now-list").hidden = !live || view.now !== "list";
@@ -1039,7 +1041,7 @@ const factList = (pairs) => { const d = el("dl", "facts"); for (const [k, v] of 
 function openSaved(x) {
   openAction({ seq: x.seq, t: x.at, agent: x.agent, project: x.project, words: plain(x.explain), cmd: x.what, out: "waiting" }, x);
 }
-/** Anything in a list or the picture. What the list has shows at once; the rest comes from your computer. */
+/** Anything in a list or the map. What the list has shows at once; the rest comes from your computer. */
 function openAction(a, keep) {
   const asking = [...approvals.values()].find((x) => x.seq === a.seq);
   if (asking) return openApproval(asking);
