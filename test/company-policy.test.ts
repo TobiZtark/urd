@@ -139,3 +139,18 @@ test("a company can send approvals to its approvers, for every check or only som
   assert.throws(() => verifyApprovalAnswer(answer, sign(answer), keyPem, { ...expect, request: "0".repeat(64) }), /different request/);
   assert.throws(() => verifyApprovalAnswer(answer, sign(answer, crypto.generateKeyPairSync("ed25519").privateKey), keyPem, expect), /signature doesn't match/);
 });
+
+test("joining a company never drops one of your own settings, and the company can turn the asking ones on", () => {
+  const strict = "version: 1\nunclear: ask\nleavingSandbox: ask\nsecretReads: ask\nafterSecret:\n  web: ask\n";
+  const asks = ["askUnclear", "askEverySandboxExit", "askSecretReads", "askWebAfterSecret"] as const;
+  const company = (yaml: string) => verifyCompanyPolicy(docFor(2, yaml), sign(docFor(2, yaml)), keyPem, org, 1);
+  const mine = parsePolicy(strict, "mine");
+  const merged = mergeCompany(mine, company("version: 1\n"), builtInTiers()) as unknown as Record<string, unknown>;
+  for (const k of asks) assert.equal(merged[k], true, `${k} stays on`);
+  // Whatever Urd learns next: nothing of yours may be missing after the merge.
+  for (const [k, v] of Object.entries(mine)) if (v !== undefined) assert.notEqual(merged[k], undefined, `${k} is still there`);
+  const theirs = mergeCompany(parsePolicy("version: 1\n", "mine"), company(strict), builtInTiers()) as unknown as Record<string, unknown>;
+  for (const k of asks) assert.equal(theirs[k], true, `the company turned ${k} on`);
+  const neither = mergeCompany(parsePolicy("version: 1\n", "mine"), company("version: 1\n"), builtInTiers()) as unknown as Record<string, unknown>;
+  for (const k of asks) assert.ok(!neither[k]);
+});

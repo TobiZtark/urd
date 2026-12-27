@@ -2,6 +2,11 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.37.1: joining a company keeps your own settings
+
+- **Fixed: joining a company's control centre could drop four of your own settings.** If your policy said to always ask about unclear commands (`unclear: ask`), leaving the sandbox (`leavingSandbox: ask`), reading secrets (`secretReads: ask`) or the web after a secret (`afterSecret: web: ask`), a computer with a company policy went back to Urd's defaults for them. Your settings now always stay. Computers that haven't joined a company weren't affected.
+- A company policy can turn those four on for every machine. It can't turn them off.
+
 ## 0.37.0: a lookout for agents Urd doesn't know
 
 - **The lookout** (`sudo urd lookout on`): a separate, small program with administrator rights that watches for what Urd itself can't see. It's off until you turn it on, and one command removes it. It alerts you when a program Urd doesn't know talks to an AI service and runs commands, when a program opens a decoy, and when one opens your keys or cloud logins without being one that normally does. It works after the fact and can miss things: [what it sees and what it can't](docs/how-it-works.md#the-lookout-agents-urd-doesnt-know).

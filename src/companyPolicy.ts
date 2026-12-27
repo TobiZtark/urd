@@ -86,6 +86,12 @@ export function mergeCompany(local: Policy, company: CompanyPolicy, builtIn: Rec
   for (const [k, t] of Object.entries(c.detectorTiers)) detectorTiers[k] = stricter(local.detectorTiers[k] ?? builtIn[k], t)!;
   const taken = new Set(local.rules.map((r) => r.id));
   return {
+    // Everything of yours first, so a setting added to Urd later can't be lost by joining a company.
+    ...local,
+    askUnclear: local.askUnclear || c.askUnclear,
+    askEverySandboxExit: local.askEverySandboxExit || c.askEverySandboxExit,
+    askSecretReads: local.askSecretReads || c.askSecretReads,
+    askWebAfterSecret: local.askWebAfterSecret || c.askWebAfterSecret,
     snapshots: {
       folderOnTiers: [...new Set([...local.snapshots.folderOnTiers, ...c.snapshots.folderOnTiers])],
       fileEdits: local.snapshots.fileEdits || c.snapshots.fileEdits,
