@@ -58,7 +58,7 @@ async function showWaiting() {
             continue;
           }
           await self.registration.showNotification(m.kind === "alert" ? "Urd alert" : "Your Urd digest", {
-            body: x.text,
+            body: x.short || x.text,
             icon: "/icon-192.png",
             badge: "/badge-96.png",
             tag: `${m.kind}-${m.id}`,

@@ -10,6 +10,48 @@ const el = (tag, cls, text) => {
   if (text !== undefined) e.textContent = text;
   return e;
 };
+/** The daily summary, in parts: the one thing to know, the numbers, then short lists. */
+function digestParts(dg) {
+  const d = dg.day;
+  if (!d || !Array.isArray(d.numbers)) return [el("p", "pre", dg.text)]; // from an Urd before 0.32.1
+  const num = (x) => Number(x || 0).toLocaleString();
+  const out = [el("p", "head", d.headline)];
+  if (dg.say) out.push(el("p", "say", dg.say));
+  const grid = el("dl", "nums");
+  for (const x of d.numbers) {
+    const cell = el("div");
+    cell.append(el("dt", "", x.label), el("dd", "", num(x.n)));
+    grid.append(cell);
+  }
+  out.push(grid);
+  const list = (title, items, more, folded) => {
+    if (!items || !items.length) return;
+    const ul = el("ul");
+    for (const [text, side, sub] of items) {
+      const li = el("li");
+      const words = el("span", "", text);
+      if (sub) words.append(el("small", "", sub));
+      li.append(words);
+      if (side) li.append(el("b", "", side));
+      ul.append(li);
+    }
+    if (more) ul.append(el("li", "more", `and ${num(more)} more`));
+    if (!folded) return out.push(el("h3", "", title), ul);
+    const box = el("details");
+    box.append(el("summary", "", title), ul);
+    out.push(box);
+  };
+  const times = (word) => (x) => [x.text, x.count > 1 ? `${num(x.count)} ${word}` : ""];
+  list("Worth a look", (d.look || []).map(times("alerts")), d.lookMore);
+  list("What Urd blocked", (d.blocked || []).map(times("times")), d.blockedMore, true);
+  list("Where they worked", (d.places || []).map((p) => [p.project, num(p.calls), p.agents]), d.placesMore, true);
+  if (d.secrets && d.secrets.length) {
+    const box = el("details");
+    box.append(el("summary", "", "After reading passwords or keys"), ...d.secrets.map((t) => el("p", "", t)));
+    out.push(box);
+  }
+  return out;
+}
 const views = ["unpaired", "pairing", "verify", "main"];
 function show(view) {
   for (const v of views) $(`view-${v}`).hidden = v !== view;
@@ -186,7 +228,7 @@ function handle(msg) {
     const read = msg.understood && msg.understood.length ? msg.understood.join(" · ") : `“${search.q}”`;
     search.said = `${search.rows.length ? "" : "Nothing found for "}${read}${msg.indexing ? ". Older entries are still being indexed" : ""}.`;
   } else if (msg.type === "digest") {
-    state.digest = { text: msg.text, by: msg.by, at: msg.at };
+    state.digest = { text: msg.text, by: msg.by, at: msg.at, day: msg.day, say: msg.say };
   } else if (msg.type === "status") {
     const was = pending;
     state.frozen = !!msg.frozen;
@@ -346,7 +388,15 @@ function render() {
   const dg = state.digest;
   const showDigest = dg && now - dg.at < 86_400_000;
   $("sec-digest").hidden = !showDigest;
-  if (showDigest) $("digest").replaceChildren(el("p", "", dg.text), el("p", "s", `${dg.by === "claude" ? "Written by Claude from masked summaries" : "Written by Urd"}, ${ago(dg.at)}.`));
+  if (showDigest) {
+    const box = $("digest");
+    // Drawn once per summary: redrawing would close the parts you've opened.
+    if (box.dataset.at !== String(dg.at)) {
+      box.dataset.at = String(dg.at);
+      box.replaceChildren(...digestParts(dg), el("p", "s"));
+    }
+    box.lastElementChild.textContent = `${dg.by === "claude" ? "Written by Claude from masked summaries, with the numbers from Urd's record" : "Written by Urd"}, ${ago(dg.at)}.`;
+  }
 
   // Recent decisions
   const decisions = g.decisions || [];

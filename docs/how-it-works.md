@@ -104,7 +104,7 @@ When an agent does see a real secret, Urd watches what leaves your computer for 
 - **How it recognises the secret.** Claude Code tells Urd what each command and file read showed the agent. Urd takes the passwords and keys out of that and keeps fingerprints of them, in memory only, never the values. Everything on its way out is compared with those: as it is, in pieces of ten characters or more, and in base64, hex, web encoding or backwards.
 - **When Urd can't tell, it asks**, as it always did: if the output hasn't arrived, was cut short, or is still running in the background, and after a decoy is touched. Cursor and Antigravity don't send Urd that output, so there it asks about each page. The other connected agents do.
 - **Links from search results and pages** the agent opened don't count as new addresses.
-- **Afterwards you get one line** in the record and the daily digest: what was read, which websites were opened, and whether Urd found anything.
+- **Afterwards you get one line** in the record and the daily summary (on your phone, under "After reading passwords or keys"): what was read, which websites were opened, and whether Urd found anything.
 - **What it can miss:** a disguise it doesn't know (encryption, for example), and a secret sent a few characters at a time. Weak passwords that are ordinary words aren't compared, because they'd match ordinary text.
 
 To be asked about every page and search instead, put this in your policy:

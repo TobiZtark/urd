@@ -2,6 +2,13 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.32.1: a daily summary you can read
+
+- **On your phone, the daily summary is laid out instead of one long paragraph:** the one thing to know, the day's numbers, and up to three things worth a look. What Urd blocked, where agents worked, and what happened after a password was read are one tap away.
+- **Repeats are counted once.** Fourteen new websites are one line, and so are five alerts about the same thing. The most serious comes first.
+- **The numbers say who decided.** Things that went ahead because of Let it cook, a trusted session or an earlier yes were counted as "approved by you", and things saved for you as "denied". They have their own numbers now, and a busy day's alerts are no longer cut off at 10 in the count.
+- The notification is one or two lines, and `urd digest` prints one thing per line.
+
 ## 0.32.0: three more protections
 
 From reading public reports of attacks by and on AI agents in 2025 and 2026.

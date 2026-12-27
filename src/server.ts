@@ -15,7 +15,7 @@ import { agentLabel, explainCall, explainEntry, explainForPerson, projectOf, red
 import { noteStart } from "./daemon/crashes.js";
 import { Lineage, lineageKey, type LineageNode, type TreeNode } from "./daemon/lineage.js";
 import { backupDue, backupRecord, listBackups, restoredMark, type RestoredNote } from "./daemon/backups.js";
-import { AlertWatcher, digestFacts, readAdvisorConfig, baitIn, markersOf, packsBait, touchesBait, writeDigest, type Alert, type Bait } from "./advisor.js";
+import { AlertWatcher, digestDay, digestFacts, digestShort, readAdvisorConfig, baitIn, markersOf, packsBait, touchesBait, writeDigest, type Alert, type Bait } from "./advisor.js";
 import { antigravityResponse, antigravityToCall, type AntigravityInput } from "./antigravity.js";
 import { CURSOR_PERMISSION_EVENTS, cursorResponse, cursorToCall, type CursorInput } from "./cursor.js";
 import { isMoreAgent, MORE_AGENTS } from "./moreAgents.js";
@@ -53,7 +53,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.32.0";
+export const VERSION = "0.32.1";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -311,13 +311,14 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     }
     f.calls = src.counts.reduce((n, c) => n + c.calls, 0);
     f.agents = [...by.values()].sort((a, b) => b.calls - a.calls);
-    return { facts: f, ...(await writeDigest(f, readAdvisorConfig(dataDir))) };
+    return { facts: f, day: digestDay(f), ...(await writeDigest(f, readAdvisorConfig(dataDir))) };
   };
   const sendDigest = async () => {
     const d = await digestNow();
     const e = ledger.appendEvent({ agent: "urd", tool: "Digest", input: { by: d.by, calls: d.facts.calls }, tier: "low", decision: "recorded", summary: `Daily digest sent to your phone (${d.by === "claude" ? "written by Claude" : "written by Urd"})` });
     log(`#${e.seq} ${e.summary}`);
-    link.notify("digest", { text: d.text, by: d.by });
+    // `text` is for a phone app from before 0.32.1; newer ones lay out `day`.
+    link.notify("digest", { text: d.text, by: d.by, short: digestShort(d.facts), day: d.day, ...(d.say ? { say: d.say } : {}) });
     return d;
   };
   // A mark that Urd is running, refreshed every minute and removed on a clean stop. Finding it at
