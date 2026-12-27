@@ -10,7 +10,7 @@ export const MODES: readonly Mode[] = ["auto", "here", "away"];
 /** A stop that covers part of the agents: one session, one agent everywhere, or every agent in one project. */
 export interface Stop {
   id: string;
-  scope: "session" | "agent" | "project" | "family";
+  scope: "session" | "agent" | "project" | "family" | "company";
   agent?: string;
   session?: string;
   cwd?: string;
@@ -18,6 +18,11 @@ export interface Stop {
   label: string;
   at: string;
   by: string;
+  /** From the company's control centre: its name. Never saved here: company.ts keeps the signed list. */
+  company?: string;
+  note?: string;
+  /** What to run to put it right, when the company requires something that's missing. */
+  fix?: string;
 }
 
 /** What survives a restart: the mode, whether all agents are stopped, and partial stops. */

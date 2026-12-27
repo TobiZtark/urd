@@ -35,7 +35,8 @@ import { inBox, testBox } from "./box.js";
 import { sandboxMissing, sandboxStatus, turnSandboxOff, turnSandboxOn } from "./claudeSandbox.js";
 import { CHECK_TIME_LIMIT_MS } from "./limits.js";
 import { RotatingFile } from "./daemon/rotatingFile.js";
-import { enroll, fleetPath, machineKeyPath, readFleet } from "./fleet.js";
+import { enroll, FleetLink, fleetPath, machineKeyPath, readFleet } from "./fleet.js";
+import { companyStopsPath } from "./daemon/company.js";
 import { prepareUndo, runUndo } from "./undo.js";
 import { runMcpProxy, wrapMcpConfig } from "./mcpProxy.js";
 import { plantBait, readAdvisorConfig } from "./advisor.js";
@@ -938,6 +939,9 @@ If something you need stops working: sudo urd sandbox off`);
           ? "Agents weren't stopped, so nothing changed."
           : "Agents can run again. They don't pick up where they left off: send your agent a new prompt to continue.",
       );
+      const co = (r.json as { company?: { name: string; stops: Array<{ label: string; by: string; note: string }>; fix: string[] } }).company;
+      for (const x of co?.stops ?? []) console.log(`Still stopped by ${co!.name}: ${x.label} (${x.by}${x.note ? `: "${x.note}"` : ""}). Only ${co!.name} can lift this, in its Urd control centre.`);
+      if (co?.fix.length) console.log(`Still stopped until you do what ${co.name} requires. Run: ${co.fix.join(", then ")}`);
       return 0;
     }
 
@@ -949,6 +953,9 @@ If something you need stops working: sudo urd sandbox off`);
       };
       console.log(st.frozen ? `Agents: ALL STOPPED by ${st.frozenBy} at ${st.frozenAt}` : "Agents: running");
       const extra = st as unknown as { stops?: Array<{ id: string; label: string; by: string }>; allowances?: Array<{ id: string; explain: string; agent: string; project: string }> };
+      const co = (st as unknown as { company?: { name: string; stops: Array<{ label: string; by: string }>; missing: Array<{ say: string; fix: string }>; blocking: boolean } | null }).company;
+      for (const x of co?.stops ?? []) console.log(`Stopped by ${co!.name}: ${x.label} (${x.by}; only ${co!.name} can lift this)`);
+      for (const m of co?.missing ?? []) console.log(`${co!.name} requires ${m.say}${co!.blocking ? ", and agents don't run until it is" : ""}: ${m.fix}`);
       for (const x of extra.stops ?? []) console.log(`Stopped: ${x.label} (by ${x.by}; sudo urd resume --id ${x.id})`);
       for (const a of extra.allowances ?? []) console.log(`Always allowed: ${a.explain} (${a.agent} in ${a.project})`);
       const sh = (st as unknown as { shadow?: { until: number; quiet: number } | null }).shadow;
@@ -1605,6 +1612,10 @@ async function doctor(args: string[]): Promise<number> {
       else if (cp?.version) ok(`${f.org}'s company policy v${cp.version} applied${cp.publishedBy ? `, published by ${cp.publishedBy}` : ""}; your own policy can add to it, not loosen it`);
       if (cp?.approvals === "approvers") ok(`Actions that need a yes go to ${f.org}'s approvers in its control centre, not to you or your phone`);
     }
+    const co = (st as unknown as { company?: { name: string; stops: Array<{ label: string; by: string; note?: string }>; missing: Array<{ say: string; fix: string }>; blocking: boolean; cook: boolean | number; shadow: boolean } | null }).company;
+    for (const x of co?.stops ?? []) warn(`${co!.name} has stopped ${x.label} (${x.by}${x.note ? `: "${x.note}"` : ""}). Only ${co!.name} can lift this`);
+    for (const m of co?.missing ?? []) (co!.blocking ? bad : warn)(`${co!.name} requires ${m.say}${co!.blocking ? ", and agents don't run here until it is" : ""}. Run: ${m.fix}`);
+    if (co && (co.cook !== true || !co.shadow)) ok(`${co.name}'s rules: Let it cook ${co.cook === false ? "is off" : co.cook === true ? "is allowed" : `lasts at most ${co.cook} hours`}${co.shadow ? "" : ", shadow mode is off"}`);
     if (st.frozen) warn("All agents are stopped (frozen). Resume with: sudo urd resume");
     if (st.phones?.length) ok(`${st.phones.length} phone(s) paired through ${st.relay}; Urd waits ${st.approvalWaitSeconds ?? 120}s for an answer`);
     for (const p of (st.phones ?? []) as Array<{ id?: string; name: string; paired?: string; signed?: boolean; signsText?: boolean }>) {
@@ -1970,9 +1981,12 @@ async function unenrollCommand(): Promise<number> {
     console.error("Leaving a company needs sudo. Run: sudo urd unenroll");
     return 1;
   }
+  // Said by this machine, signed, while it still can: the company shouldn't have to notice it went quiet.
+  const told = await new FleetLink(dir, cfg, VERSION).leave();
   fs.rmSync(fleetPath(dir), { force: true });
   fs.rmSync(machineKeyPath(dir), { force: true });
-  console.log(`Left ${cfg.org.name}. Restart Urd for it to stop checking in. The company's control centre will show the machine as quiet; an admin can remove it there.`);
+  fs.rmSync(companyStopsPath(dir), { force: true });
+  console.log(`Left ${cfg.org.name}. ${told ? "Its admins have been told." : "Its control centre couldn't be reached to say so; it will show this machine as quiet."} Restart Urd for it to stop checking in: ${process.platform === "darwin" ? "sudo launchctl kickstart -k system/dev.urd.daemon" : "sudo systemctl restart urd"}`);
   return 0;
 }
 

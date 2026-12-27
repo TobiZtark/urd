@@ -110,7 +110,7 @@ export class FleetLink {
     return this.key;
   }
 
-  async post(urlPath: string, body: unknown): Promise<Record<string, unknown>> {
+  async post(urlPath: string, body: unknown, opts: { timeoutMs?: number; signal?: AbortSignal } = {}, tries = 0): Promise<Record<string, unknown>> {
     const text = JSON.stringify(body);
     // Always later than the last request, even if the clock steps back.
     const time = String((this.lastTime = Math.max(Date.now(), this.lastTime + 1)));
@@ -119,9 +119,14 @@ export class FleetLink {
       method: "POST",
       headers: { "content-type": "application/json", "x-urd-machine": this.cfg.machineId, "x-urd-time": time, "x-urd-signature": sig },
       body: text,
-      signal: AbortSignal.timeout(20_000),
+      signal: opts.signal ? AbortSignal.any([opts.signal, AbortSignal.timeout(opts.timeoutMs ?? 20_000)]) : AbortSignal.timeout(opts.timeoutMs ?? 20_000),
     });
     const j = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+    // Two requests sent together can arrive the other way round, and the earlier one is refused unread. Sign it again.
+    if (res.status === 409 && tries < 4) {
+      await new Promise((r) => setTimeout(r, 20 + Math.random() * 120 * (tries + 1)));
+      return this.post(urlPath, body, opts, tries + 1);
+    }
     if (res.status === 403 && j.revoked) {
       this.state = { ...this.state, ok: false, revoked: true, error: "This machine was removed from the company" };
       throw new Error(this.state.error!);
@@ -191,6 +196,16 @@ export class FleetLink {
       }
     }
     return { problem: "timeout" };
+  }
+
+  /** Leaving: the company hears it from this machine, signed, rather than finding it quiet. */
+  async leave(): Promise<boolean> {
+    try {
+      await this.post("/api/v1/leave", {}, { timeoutMs: 8000 });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private syncing = false;

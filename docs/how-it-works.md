@@ -326,6 +326,28 @@ A few things to know:
 - **npm scripts.** `npm run release`, `pnpm build` and `npm test` are judged by what the script runs, including npm's automatic pre/post scripts. Ordinary housekeeping inside the project, like `rm -rf dist`, stays quiet, because snapshots cover the project folder. Anything that reaches outside the project, publishes, or touches secrets is reported.
 - **When you're away and the phone doesn't answer in time, the answer is no**, because nobody is at the terminal. The agent is told to wait for you. In Claude Code's bypass-permissions and `dontAsk` modes, which may skip prompts, Urd denies instead of asking.
 
+## A computer that has joined a company
+
+This is optional. Urd works entirely on its own, and contacts no company unless someone joins the computer to one with `sudo urd enroll <address> <token>`. The control centre itself, Urd Control, is a separate paid product.
+
+**What the company can do here**
+
+- **Add rules.** Its policy adds to yours. It can make Urd stricter, never looser.
+- **Require the sandbox or the lookout.** Urd tells you which is off and the command that turns it on. The company chooses whether agents may run until then.
+- **Limit what quietens Urd.** It can cap how long Let it cook may last, or turn it off, and turn shadow mode off.
+- **Stop agents:** all of them, or one agent or session. It arrives in about a second while the computer is online, and as soon as it's back if it isn't. What's already running finishes; nothing new starts.
+- **Answer risky requests** through its own approvers instead of you, if its policy says so.
+
+It can't read your files, run anything on your computer, or start an agent.
+
+**What the company sees:** the record of what agents did here, with keys and passwords hidden as they are in your own copy; which agents are working and in which projects, by folder name; whether Urd, the sandbox, the lookout, shadow mode and Let it cook are on; the computer's name, its system, and its version of Urd.
+
+**Why a stop can be trusted.** The list of stops is signed with the company's key, which this computer pinned when it joined, and each list has a higher number than the last. A changed or older list is refused. Only the company can lift its stop: not your phone, not `sudo urd resume`.
+
+**Leaving.** `sudo urd unenroll` takes the computer out, which ends the company's stops and rules on it. It needs an administrator's password, and the company's admins are told if the control centre can be reached. So this isn't a way to hold a computer against someone who administers it; it makes sure the company knows.
+
+**If the control centre can't be reached,** Urd carries on with the last rules and stops it got. Requests that need the company's approvers are answered no.
+
 ## The four risk tiers
 
 | Tier | What happens | Examples |

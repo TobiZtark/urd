@@ -14,6 +14,10 @@ PREFIX=/usr/local
 echo "0/4 Unlocking files locked with urd lock"
 [[ -x $PREFIX/lib/urd/bin/urd ]] && $PREFIX/lib/urd/bin/urd unlock --all || true
 
+# Joined to a company: leave it, so its admins hear this from Urd rather than wondering why it went quiet.
+URD_LIB=$PREFIX/lib/urd
+if [[ -f "$PREFIX/var/urd/fleet.json" && -x "$URD_LIB/bin/urd" ]]; then "$URD_LIB/bin/urd" unenroll 2>/dev/null | head -1 || true; fi
+
 # Remove the hook first, so Claude Code stops waiting on Urd before Urd goes away.
 echo "1/4 Disconnecting Claude Code, Cursor and Antigravity"
 rm -f "/Library/Application Support/ClaudeCode/managed-settings.d/50-urd.json"

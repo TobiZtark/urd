@@ -146,6 +146,10 @@ export class Lineage {
     return this.chainOf(key).at(-1) ?? key;
   }
 
+  list(): LineageNode[] {
+    return [...this.nodes.values()];
+  }
+
   children(key: string): LineageNode[] {
     return [...this.nodes.values()].filter((n) => n.parent === key);
   }

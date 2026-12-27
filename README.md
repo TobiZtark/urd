@@ -92,7 +92,7 @@ sudo urd lookout on     Watch for agents Urd doesn't know
 
 ## Status
 
-Version 0.37, in beta. Used daily with Claude Code, Cursor and Antigravity on macOS, and tested on Linux. OpenCode, Codex, GitHub Copilot CLI and Gemini CLI are new since 0.30. Found a way around Urd? Please report it privately; see [SECURITY.md](SECURITY.md).
+Version 0.38, in beta. Used daily with Claude Code, Cursor and Antigravity on macOS, and tested on Linux. OpenCode, Codex, GitHub Copilot CLI and Gemini CLI are new since 0.30. Found a way around Urd? Please report it privately; see [SECURITY.md](SECURITY.md).
 
 ## License
 

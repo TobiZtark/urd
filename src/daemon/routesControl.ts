@@ -149,6 +149,7 @@ export async function controlRoutes(core: Daemon, { req, res, url, gone }: Asked
     const b = JSON.parse(await readBody(req)) as { token?: string; hours?: unknown };
     if (!core.tokenOk(b.token)) return send(res, 403, { error: "Shadow mode means Urd stops asking about everyday actions, so it needs root: sudo urd shadow on" });
     if (core.state.frozen) return send(res, 409, { error: "Agents are stopped. Resume them first." });
+    if (core.companyStatus()?.shadow === false) return send(res, 403, { error: `${core.companyStatus()!.name} has turned shadow mode off` });
     const hours = Number(b.hours ?? 48);
     if (!Number.isInteger(hours) || hours < 1 || hours > SHADOW_MAX_HOURS) return send(res, 400, { error: `Shadow mode lasts 1 to ${SHADOW_MAX_HOURS} hours` });
     const s = core.shadow.start(hours, "You (sudo urd shadow on)");
@@ -169,6 +170,7 @@ export async function controlRoutes(core: Daemon, { req, res, url, gone }: Asked
     const b = JSON.parse(await readBody(req)) as { token?: string; agent?: unknown; cwd?: unknown; minutes?: unknown; push?: unknown };
     if (!core.tokenOk(b.token)) return send(res, 403, { error: "Let it cook means Urd stops asking for a while, so it needs root: sudo urd cook, or your phone" });
     if (core.state.frozen) return send(res, 409, { error: "Agents are stopped. Resume them first." });
+    if (core.companyStatus()?.cook === false) return send(res, 403, { error: `${core.companyStatus()!.name} has turned Let it cook off` });
     const p = typeof b.agent === "string" && typeof b.cwd === "string" ? core.startWork({ agent: b.agent, cwd: b.cwd, minutes: Number(b.minutes), push: b.push === true }, "You (sudo urd cook)") : null;
     return p ? send(res, 200, { work: core.work.list().find((x) => x.id === p.id) }) : send(res, 400, { error: "Couldn't start it: it lasts 30 minutes to 16 hours, in one project folder" });
   }
@@ -241,7 +243,8 @@ export async function controlRoutes(core: Daemon, { req, res, url, gone }: Asked
     }
     // sudo urd resume: everything; sudo urd resume --id X: just that stop.
     const n = core.removeStops(body.id ?? "all", "the command line");
+    const company = core.companyStatus();
     const changed = body.id ? n > 0 : core.resume("the command line") || n > 0;
-    return send(res, 200, { frozen: false, already: !changed });
+    return send(res, 200, { frozen: false, already: !changed, ...(company && (company.stops.length || company.blocking) ? { company: { name: company.name, stops: company.stops.map((x) => ({ label: x.label, by: x.by, note: x.note ?? "" })), fix: company.blocking ? company.missing.map((m) => m.fix) : [] } } : {}) });
   }
 }

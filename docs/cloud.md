@@ -50,6 +50,8 @@ Install and join in one step:
 sudo urd install --user ubuntu --enroll https://control.example.com urd_enroll_…
 ```
 
+The company can [stop agents on these machines and set rules for them](how-it-works.md#a-computer-that-has-joined-a-company) like on any other. A token's name becomes the machines' team in the control centre, so give each group of servers its own.
+
 ### In a startup script (cloud-init, EC2 user data, GCE startup script, Azure custom data)
 
 These run as root, so there's no `sudo`. Keep the token in your cloud's secret store and read it at boot, rather than writing it into the script.

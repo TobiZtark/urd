@@ -497,7 +497,7 @@ export function checkCalls(core: Daemon): void {
           : `${org}'s control centre couldn't be reached${"detail" in asked && asked.detail ? ` (${asked.detail})` : ""}`;
       }
       // Stopped while waiting: no, whatever the answer.
-      const final = core.state.frozen ? "deny" : (answer?.answer ?? "deny");
+      const final = core.state.frozen || core.stopFor(agent, call.session_id, call.cwd) ? "deny" : (answer?.answer ?? "deny");
       const ev = core.ledger.appendEvent({
         agent: "user",
         tool: "Approval",
@@ -627,7 +627,7 @@ export function checkCalls(core: Daemon): void {
       }
       if (answer === "allow" && daily && root) core.work.left(agent, root, daily);
       if (answer === "allow" && asked.work && isProject(root, userHome())) core.startWork({ agent, cwd: root, ...asked.work }, "Your phone");
-      const frozenMeanwhile = core.state.frozen;
+      const frozenMeanwhile = core.state.frozen || !!core.stopFor(agent, call.session_id, call.cwd);
       const final = frozenMeanwhile ? "deny" : answer;
       const a = core.ledger.appendEvent({
         agent: "user",

@@ -41,6 +41,79 @@ function readApprovals(yaml: string): CompanyApprovals {
   return { by, checks: checks as string[] | null, waitMinutes: wait };
 }
 
+/** What a company requires of its machines, and how far Urd may be quietened on them. */
+export interface CompanyRules {
+  sandbox: boolean;
+  lookout: boolean;
+  /** Agents don't run where something required is missing, rather than only telling people. */
+  stopWithout: boolean;
+  /** Let it cook: off, on, or at most this many hours. */
+  cook: boolean | number;
+  shadow: boolean;
+}
+
+function readRules(yaml: string): CompanyRules {
+  const d = (parseYaml(yaml) ?? {}) as Record<string, unknown>;
+  const set = (v: unknown, where: string): Record<string, unknown> => {
+    if (v === undefined || v === null) return {};
+    if (typeof v !== "object" || Array.isArray(v)) throw new Error(`${where} should be a set of settings`);
+    return v as Record<string, unknown>;
+  };
+  const yes = (v: unknown, where: string): boolean => {
+    if (v === undefined || v === null || v === false || v === "off" || v === "no") return false;
+    if (v === true || v === "on" || v === "yes") return true;
+    throw new Error(`${where} should be on or off`);
+  };
+  const need = set(d.require, "require");
+  if (need.otherwise !== undefined && need.otherwise !== "tell" && need.otherwise !== "stop") throw new Error("require: otherwise should be tell or stop");
+  let cook: boolean | number = true;
+  if (d.letItCook !== undefined && d.letItCook !== null) {
+    if (typeof d.letItCook === "object" && !Array.isArray(d.letItCook)) {
+      const h = (d.letItCook as Record<string, unknown>).maxHours;
+      if (typeof h !== "number" || !(h >= 0.5 && h <= 16)) throw new Error("letItCook: maxHours should be from 0.5 to 16");
+      cook = h;
+    } else cook = yes(d.letItCook, "letItCook");
+  }
+  return { sandbox: yes(need.sandbox, "require: sandbox"), lookout: yes(need.lookout, "require: lookout"), stopWithout: need.otherwise === "stop", cook, shadow: d.shadowMode === undefined || d.shadowMode === null ? true : yes(d.shadowMode, "shadowMode") };
+}
+
+/** One stop from the company. Without a machine it's every machine; without an agent, every agent. */
+export interface CompanyStop {
+  id: string;
+  machine: string | null;
+  agent: string | null;
+  session: string | null;
+  by: string;
+  at: string;
+  note: string;
+}
+export interface CompanyStops {
+  version: number;
+  stops: CompanyStop[];
+}
+
+/** Check a signed list of stops. Throws, in words, if it isn't the company's or is older than the one in force. */
+export function verifyCompanyStops(doc: string, sig: string, keyPem: string, org: { id: string }, notBelow: number): CompanyStops {
+  if (!crypto.verify(null, Buffer.from(doc), crypto.createPublicKey(keyPem), Buffer.from(sig, "base64"))) throw new Error("its signature doesn't match the company's key");
+  const d = JSON.parse(doc) as Record<string, unknown>;
+  // The same key signs policies and approvals: the kind keeps one from passing as another.
+  if (d.kind !== "urd-company-stops") throw new Error("it isn't a list of stops");
+  if (d.org !== org.id) throw new Error("it's for a different company");
+  if (typeof d.version !== "number" || !Number.isSafeInteger(d.version) || d.version < 1) throw new Error("it has no version");
+  if (d.version < notBelow) throw new Error(`it's version ${d.version}, older than version ${notBelow} already in force`);
+  if (!Array.isArray(d.stops)) throw new Error("it has no list in it");
+  const text = (v: unknown, n: number) => (typeof v === "string" ? v.replace(/[\x00-\x1f\x7f]+/g, " ").slice(0, n) : "");
+  return {
+    version: d.version,
+    stops: (d.stops as Array<Record<string, unknown>>).slice(0, 500).map((x) => {
+      if (!x || typeof x.id !== "string") throw new Error("a stop in it has no id");
+      // A narrower stop Urd can't read must not turn into one for everybody, or for nobody.
+      for (const k of ["machine", "agent", "session"]) if (x[k] !== null && x[k] !== undefined && typeof x[k] !== "string") throw new Error("a stop in it can't be read");
+      return { id: text(x.id, 40), machine: (x.machine as string) || null, agent: (x.agent as string) || null, session: (x.session as string) || null, by: text(x.by, 200), at: text(x.at, 40), note: text(x.note, 300) };
+    }),
+  };
+}
+
 export interface CompanyPolicy {
   org: { id: string; name: string };
   version: number;
@@ -49,6 +122,7 @@ export interface CompanyPolicy {
   publishedBy: string;
   policy: Policy;
   approvals: CompanyApprovals;
+  rules: CompanyRules;
 }
 
 export const companyPolicyPath = (dir: string) => path.join(dir, "company-policy.json");
@@ -73,7 +147,8 @@ export function verifyCompanyPolicy(doc: string, sig: string, keyPem: string, or
   if (typeof d.yaml !== "string") throw new Error("it has no policy in it");
   const policy = parsePolicy(d.yaml, `${org.name}'s company policy v${d.version}`);
   const approvals = readApprovals(d.yaml);
-  return { org, version: d.version, yaml: d.yaml, publishedAt: String(d.publishedAt ?? ""), publishedBy: String(d.publishedBy ?? ""), policy, approvals };
+  const rules = readRules(d.yaml);
+  return { org, version: d.version, yaml: d.yaml, publishedAt: String(d.publishedAt ?? ""), publishedBy: String(d.publishedBy ?? ""), policy, approvals, rules };
 }
 
 const stricter = (a: Tier | undefined, b: Tier | undefined): Tier | undefined => (!a ? b : !b ? a : tierRank(b) > tierRank(a) ? b : a);

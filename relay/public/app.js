@@ -497,7 +497,7 @@ function render() {
   const silent = online && (computerStopped || computerSilentFor > 5 * 60_000);
   const silentFor = computerSilentFor < 3_600_000 ? `${Math.round(computerSilentFor / 60_000)} min` : `${Math.round(computerSilentFor / 3_600_000)} h`;
   const count = live ? live.agents.reduce((n, a) => n + 1 + (a.helpers || 0), 0) : 0;
-  $("conn").textContent = !online ? "This phone can't reach Urd" : computerStopped ? "Urd was stopped on your computer" : silent ? `Your computer was last seen ${silentFor} ago` : pending ? "Waiting for your computer" : state.frozen ? "All agents are stopped" : live ? `Urd is checking ${plural(count, "agent")}` : "Connected to your computer";
+  $("conn").textContent = !online ? "This phone can't reach Urd" : computerStopped ? "Urd was stopped on your computer" : silent ? `Your computer was last seen ${silentFor} ago` : pending ? "Waiting for your computer" : state.frozen || st.company?.stops?.some((x) => !x.agent) || st.company?.blocking ? "All agents are stopped" : live ? `Urd is checking ${plural(count, "agent")}` : "Connected to your computer";
   $("state").className = $("state2").className = "state " + (!online || silent ? "bad" : state.frozen ? "stopped" : "ok");
   const s = Math.round((now - liveAt) / 1000);
   $("fresh").textContent = !liveAt ? "" : s < 2 ? "Updated just now" : s < 90 ? `Updated ${s} sec ago` : `Updated ${Math.round(s / 60)} min ago`;
@@ -553,6 +553,9 @@ function renderNow(st, now, silent) {
   else if (live ? live.agents.some((a) => a.state === "working") : working.length) [title, sub] = ["Nothing is waiting for you", live ? "Your agents are working. Nothing needs you." : `${working.map((w) => `${agentName(w.agent)} in ${w.project}`).join(", ")} ${working.length === 1 ? "is" : "are"} working.`];
   else [title, sub] = ["Nothing is waiting for you", st.glance || live ? "No agent is working right now." : "Waiting to hear from your computer…"];
   if (!state.frozen && stops) sub += ` ${stops === 1 ? "1 stop is" : `${stops} stops are`} in place.`;
+  // The company's stop comes before everything else here: nothing on this phone can lift it.
+  const co = st.company;
+  if (co?.stops.some((x) => !x.agent) || co?.blocking) [title, sub] = [co.blocking && !co.stops.length ? "Agents don't run on your computer now" : `${co.name} stopped your agents`, co.blocking && !co.stops.length ? `${co.name} requires ${co.missing.map((m) => m.say).join(" and ")}. See Settings.` : `${co.stops.find((x) => !x.agent)?.note ? `"${co.stops.find((x) => !x.agent).note}" ` : ""}Only ${co.name} can let them run again.`];
   $("hero-state").textContent = title;
   $("hero-sub").textContent = sub;
 
@@ -928,7 +931,7 @@ function renderSettings(st, now) {
   const work = (st.work || []).filter((x) => x.until > now), trusts = (st.trusts || []).filter((x) => x.until > now), grants = (st.grants || []).filter((x) => x.until > now), allow = st.allowances || [], stops = st.stops || [], ws = st.watches || [];
   const could = (st.workable || []).filter((r) => !work.some((w) => w.agent === r.agent && (r.cwd === w.cwd || r.cwd.startsWith(w.cwd + "/")))).slice(0, 6);
   const sh = st.shadow && st.shadow.until > now ? st.shadow : null, decisions = st.glance?.decisions || [];
-  swap($("settings"), [work, trusts, grants, allow, stops, ws, could, sh, decisions, st.lookout, state.frozen, Math.floor(now / 60_000)], () => {
+  swap($("settings"), [work, trusts, grants, allow, stops, ws, could, sh, decisions, st.lookout, st.company, state.frozen, Math.floor(now / 60_000)], () => {
     const tag = (t) => el("span", "good", t), sec = (title, note, rows) => [el("h2", "", title), note ? el("p", "sub", note) : null, ...rows];
     const can = [
       ...work.map((x) => settingRow(`${agentName(x.agent)} in ${x.project}`, [tag("Let it cook. "), `Until ${when(x.until)}${x.push ? ", and it may push to main" : ""}. ${num(x.approved)} approved without asking, ${num(x.waiting)} saved for you.`], button("End", "", () => command({ type: "work-end", id: x.id }, "Ended. A summary is on its way.")))),
@@ -938,8 +941,9 @@ function renderSettings(st, now) {
       sh ? settingRow("Shadow mode", [tag("On while Urd learns how you work. "), `Until ${when(sh.until)}. ${plural(sh.quiet, "everyday action")} let through and recorded so far. Risky actions still ask; dangerous ones are still blocked.`], button("End", "", () => command({ type: "end-shadow" }, "Ended. Urd asks as usual again, and a summary is on its way."))) : null,
     ].filter(Boolean);
     return [
-      could.length && !state.frozen ? sec("Let an agent work without asking", null, could.map((r) => settingRow(`${agentName(r.agent)} in ${r.project}`, "Asks you about risky actions.", button("Let it cook…", "", () => openWorkSheet(r, r.cwd))))) : null,
+      could.length && !state.frozen && !st.company?.stops.some((x) => !x.agent) && st.company?.cook !== false ? sec("Let an agent work without asking", typeof st.company?.cook === "number" ? `${st.company.name} allows at most ${plural(st.company.cook, "hour")}.` : null, could.map((r) => settingRow(`${agentName(r.agent)} in ${r.project}`, "Asks you about risky actions.", button("Let it cook…", "", () => openWorkSheet(r, r.cwd))))) : null,
       sec("What can run without asking you", null, can.length ? [...can, grants.length > 1 ? button("End everything approved for a while", "wide", () => command({ type: "revoke", grantId: "all" }, "Ended.")) : null] : [settingRow("Nothing", "Every risky action asks you.")]),
+      ...companyRows(st.company, sec),
       sec("Stopped agents", null, state.frozen ? [settingRow("Every agent is stopped", "Let them run again with the button below.")] : stops.length ? stops.map((x) => settingRow(`${x.label.charAt(0).toUpperCase()}${x.label.slice(1)}`, `Stopped ${ago(Date.parse(x.at))}`, button("Let it run", "", async () => {
         if (!(await confirmIdentity())) return;
         await command({ type: "unstop", id: x.id }, "It can run again. Send the agent a new prompt to carry on.");
@@ -957,6 +961,18 @@ function renderSettings(st, now) {
       })) : null,
     ];
   });
+}
+
+/** What the company this computer joined has stopped or requires. An Urd from before 0.38 doesn't say. */
+function companyRows(c, sec) {
+  if (!c) return [];
+  const rows = [
+    ...c.stops.map((x) => settingRow(`${c.name} stopped ${x.label}`, `${x.note ? `"${x.note}" ` : ""}${x.by}, ${ago(Date.parse(x.at))}. Only ${c.name} can lift this.`)),
+    ...c.missing.map((m) => settingRow(`${c.name} requires ${m.say}`, [c.blocking ? "Agents don't run until it is. At your computer: " : "Turn it on at your computer: ", el("code", "", m.fix)])),
+    c.cook === false ? settingRow("Let it cook is off", `${c.name} has turned it off.`) : null,
+    c.shadow ? null : settingRow("Shadow mode is off", `${c.name} has turned it off.`),
+  ].filter(Boolean);
+  return [sec(c.name, `Your computer has joined ${c.name}'s control centre.`, rows.length ? rows : [settingRow("Nothing is stopped", "Everything it requires is on.")])];
 }
 
 /** What the lookout sees. An Urd from before 0.37 doesn't say. */

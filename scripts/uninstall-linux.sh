@@ -13,6 +13,10 @@ LIB=/opt/urd
 echo "1/5 Unlocking files locked with urd lock"
 [[ -x "$LIB/bin/urd" ]] && "$LIB/bin/urd" unlock --all || true
 
+# Joined to a company: leave it, so its admins hear this from Urd rather than wondering why it went quiet.
+URD_LIB=/opt/urd
+if [[ -f "/var/lib/urd/fleet.json" && -x "$URD_LIB/bin/urd" ]]; then "$URD_LIB/bin/urd" unenroll 2>/dev/null | head -1 || true; fi
+
 # Remove the hooks first, so agents stop waiting on Urd before Urd goes away.
 echo "2/5 Disconnecting Claude Code, Cursor and Antigravity"
 rm -f /etc/claude-code/managed-settings.d/50-urd.json /etc/claude-code/managed-settings.d/60-urd-sandbox.json

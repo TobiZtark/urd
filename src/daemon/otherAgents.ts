@@ -2,6 +2,7 @@
 import path from "node:path";
 import { type Proc, agentsAsRoot, findUnconnected, listProcessesAsync, runHint, unconnectedText } from "../agents.js";
 import { agentLabel } from "../explain.js";
+import { projectOf } from "../explain.js";
 import { FleetLink } from "../fleet.js";
 import { VERSION } from "../version.js";
 import type { Daemon } from "./context.js";
@@ -105,7 +106,19 @@ export function watchOtherAgents(core: Daemon): void {
   core.fleet = fleet;
   const checkIn = () => {
     if (!fleet || core.closed || fleet.state.revoked) return;
+    const company = core.companyStatus?.(), look = core.lookout?.status(), now = Date.now();
     void fleet.heartbeat({
+      sandbox: core.policyNow().sandboxed === true,
+      lookout: look ? { on: look.on, files: look.files.on, unknown: look.programs.length } : undefined,
+      cooking: core.work.list().map((w) => ({ agent: w.agent, project: w.project, until: w.until })).slice(0, 10),
+      saved: core.work.waiting().length,
+      shadow: core.shadow.active(),
+      stopsVersion: core.companyStopsVersion?.() ?? 0,
+      stops: core.state.stops.length,
+      missing: company?.missing.map((x) => x.what) ?? [],
+      blocking: company?.blocking ?? false,
+      // Who's at work, so the company can stop one agent rather than all of them.
+      working: core.lineage.list().filter((n) => now - n.lastSeen < 30 * 60_000).sort((a, b) => b.lastSeen - a.lastSeen).slice(0, 20).map((n) => ({ agent: n.agent, session: n.session, project: projectOf(n.cwd), last: n.lastSeen })),
       daemon: true,
       frozen: core.state.frozen,
       agents: [...hookSeen.values()].filter((t) => Date.now() - t < 6 * 3_600_000).length,
@@ -115,16 +128,19 @@ export function watchOtherAgents(core: Daemon): void {
     }, core.ledger.publicKeyPem(), core.ledger.keyEndorsement()).then(async () => {
       if (fleet.state.revoked) return core.log("this machine was removed from the company's control centre; check-ins stopped");
       // A newer company policy: fetch it, check the company signed it, apply it. Told at the next check-in.
-      if (core.company && fleet.policyVersion && fleet.policyVersion !== core.company.current?.version) {
-        core.company.latest = fleet.policyVersion;
-        try {
-          const got = await fleet.fetchPolicy();
-          if (got) core.company.apply(got.doc, got.sig);
-        } catch (e) {
-          core.company.error = `couldn't fetch version ${fleet.policyVersion}: ${(e as Error).message}`;
-        }
-      }
+      await core.fetchCompanyPolicy();
     });
+  };
+  core.checkInNow = checkIn;
+  core.fetchCompanyPolicy = async () => {
+    if (!fleet || !core.company || !fleet.policyVersion || fleet.policyVersion === core.company.current?.version) return;
+    core.company.latest = fleet.policyVersion;
+    try {
+      const got = await fleet.fetchPolicy();
+      if (got && core.company.apply(got.doc, got.sig)) core.keepCompanyRules();
+    } catch (e) {
+      core.company.error = `couldn't fetch version ${fleet.policyVersion}: ${(e as Error).message}`;
+    }
   };
   const fleetTimer = fleet ? setInterval(checkIn, Math.max(15, fleet.cfg.heartbeatSeconds) * 1000) : null;
   core.fleetTimer = fleetTimer;

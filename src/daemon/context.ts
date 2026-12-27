@@ -5,6 +5,7 @@ import { type Alert, AlertWatcher, type Bait, type DigestDay, type DigestFacts }
 import type { Proc, Unconnected } from "../agents.js";
 import { CheckPool } from "../checkPool.js";
 import { CompanyPolicyStore } from "../companyPolicy.js";
+import type { CompanyStatus } from "./company.js";
 import type { FileDiff } from "../diff.js";
 import { type FleetConfig, FleetLink } from "../fleet.js";
 import type { InstructionFile } from "../instructions.js";
@@ -74,6 +75,8 @@ export interface DaemonOptions {
   callerOf?: (req: http.IncomingMessage) => Promise<Caller | null>;
   /** Is this caller root, in place of asking the operating system (tests). */
   isRoot?: (req: http.IncomingMessage) => boolean;
+  /** How long after starting before "the lookout isn't on" counts, and the first look for company stops (tests). */
+  settleMs?: number;
   /** The file that starts the lookout, when it's turned on (tests). */
   lookoutUnit?: string;
 }
@@ -180,6 +183,9 @@ export interface Daemon {
   fleetTimer: NodeJS.Timeout | null;
   recordTimer: NodeJS.Timeout | null;
   firstCheckIn: NodeJS.Timeout | null;
+  /** Check in with the company now, rather than at the next minute. */
+  checkInNow: () => void;
+  fetchCompanyPolicy: () => Promise<void>;
 
   // --- from lookout.ts ---
   lookout: {
@@ -241,6 +247,16 @@ export interface Daemon {
   stoppedReason: (x: Stop) => string;
   addStop: (scope: Stop["scope"], t: { agent?: string; session?: string; cwd?: string; }, by: string) => Stop | { error: string; };
   removeStops: (id: string, by: string) => number;
+  enactStop: (stop: Stop, why: string) => void;
+
+  // --- from company.ts ---
+  companyStatus: () => CompanyStatus | null;
+  /** Take a newer signed list of the company's stops. Throws if it isn't the company's. */
+  applyCompanyStops: (doc: string, sig: string) => boolean;
+  keepCompanyRules: () => void;
+  companyStopsVersion: () => number;
+  closeCompany?: () => void;
+
   removeAllowance: (id: string, by: string) => void;
   addWatch: (query: string, by: string) => ReturnType<Watches["add"]>;
   removeWatch: (id: string, by: string) => number;

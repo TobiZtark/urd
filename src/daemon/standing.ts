@@ -67,6 +67,7 @@ export function standingYes(core: Daemon): void {
     workable: core.work.recent().filter((r) => isProject(r.cwd, userHome()) && core.link.canSign()).map((r) => ({ agent: r.agent, cwd: r.cwd, project: projectOf(r.cwd) })),
     shadow: core.shadow.active() ? { until: core.shadow.state()!.until, quiet: core.shadow.state()!.quietActions } : null,
     stops: core.state.stops,
+    company: core.companyStatus?.() ?? null,
     allowances: core.approvals.allowanceList(),
     watches: core.watches.list().map((w) => ({ id: w.id, query: w.query, label: w.label })),
     mutedUntil: core.alertsMutedUntil > Date.now() ? core.alertsMutedUntil : null,
@@ -113,7 +114,7 @@ export function standingYes(core: Daemon): void {
   core.endTrust = endTrust;
   /** Start trusting a session. Loosening, so only from your phone (with your fingerprint) or sudo. */
   const startTrust = (t: { agent: string; session: string; cwd: string | null; minutes: number; plan?: number }, by: string): Trust | null => {
-    if (core.state.frozen || !TRUST_MINUTES.includes(t.minutes)) return null;
+    if (core.state.frozen || core.stopFor(t.agent, t.session, t.cwd) || !TRUST_MINUTES.includes(t.minutes)) return null;
     const trust = core.approvals.addTrust({ id: crypto.randomUUID().slice(0, 8), agent: t.agent, session: t.session, cwd: t.cwd, project: projectOf(t.cwd), until: Date.now() + t.minutes * 60_000, by, ...(t.plan ? { plan: t.plan } : {}) });
     const until = new Date(trust.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     const e = core.ledger.appendEvent({
@@ -171,7 +172,11 @@ export function standingYes(core: Daemon): void {
   core.endWork = endWork;
   /** Start work time. Loosening, so only from your phone (with your fingerprint) or sudo. */
   const startWork = (w: { agent: string; cwd: string; minutes: number; push: boolean }, by: string): WorkPass | null => {
-    if (core.state.frozen || !isProject(w.cwd, userHome()) || !parseWork(`work:${w.minutes}`)) return null;
+    if (core.state.frozen || core.stopFor(w.agent, undefined, w.cwd) || !isProject(w.cwd, userHome()) || !parseWork(`work:${w.minutes}`)) return null;
+    // The company's limit is the most it can last here.
+    const cook = core.companyStatus()?.cook ?? true;
+    if (cook === false) return null;
+    if (typeof cook === "number") w = { ...w, minutes: Math.min(w.minutes, Math.floor(cook * 60)) };
     const { pass } = core.work.start({ id: crypto.randomUUID().slice(0, 8), agent: w.agent, cwd: w.cwd, project: projectOf(w.cwd), until: Date.now() + w.minutes * 60_000, by, push: w.push });
     const until = new Date(pass.until).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
     const e = core.ledger.appendEvent({

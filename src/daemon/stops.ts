@@ -62,6 +62,7 @@ export function stopsAndWatches(core: Daemon): void {
   /** Does this stop cover a call from this agent, session and folder? */
   const covers = (x: Stop, agent: string, session: string | null | undefined, cwd: string | null | undefined): boolean =>
     (x.scope === "agent" && x.agent === agent) ||
+    (x.scope === "company" && (!x.agent || x.agent === agent) && (!x.session || x.session === session)) ||
     (x.scope === "session" && x.agent === agent && !!session && x.session === session) ||
     (x.scope === "project" && !!x.cwd && inside(cwd, x.cwd)) ||
     // A session and every agent it started, including ones it starts after the stop.
@@ -72,6 +73,18 @@ export function stopsAndWatches(core: Daemon): void {
   const stoppedReason = (x: Stop) =>
     `Urd has stopped ${x.label}, so this was not run. Don't try another way. Tell the user; they can let it run again from their phone or with: sudo urd resume`;
   core.stoppedReason = stoppedReason;
+  /** What a new stop ends: questions still waiting, and everything that let its agents run without asking. */
+  const enactStop = (stop: Stop, why: string): void => {
+    // Requests from it that are still waiting on the phone: no.
+    for (const w of core.waitingNow.values()) {
+      if (covers(stop, w.agent, w.session, w.cwd)) w.cancel.abort();
+    }
+    core.approvals.endGrants((g) => (stop.scope === "agent" && g.agent === stop.agent) || (stop.scope === "project" && inside(g.cwd, stop.cwd!)) || (stop.scope === "company" && (!stop.agent || g.agent === stop.agent)));
+    for (const tr of core.approvals.endTrusts((x) => covers(stop, x.agent, x.session, x.cwd))) core.trustEnded(tr, why);
+    for (const p of core.work.end((x) => covers(stop, x.agent, undefined, x.cwd))) core.workEnded(p, why);
+    core.work.noLeaving((s) => covers(stop, s.agent, undefined, s.cwd));
+  };
+  core.enactStop = enactStop;
   const addStop = (scope: Stop["scope"], t: { agent?: string; session?: string; cwd?: string }, by: string): Stop | { error: string } => {
     if (scope === "agent" && !t.agent) return { error: "which agent?" };
     if ((scope === "session" || scope === "family") && (!t.agent || !t.session)) return { error: "which session?" };
@@ -88,14 +101,7 @@ export function stopsAndWatches(core: Daemon): void {
     if (existing) return existing;
     const stop: Stop = { id: crypto.randomUUID().slice(0, 8), scope, agent: scope === "project" ? undefined : t.agent, session: scope === "session" || scope === "family" ? t.session : undefined, cwd: scope === "agent" ? undefined : t.cwd, label, at: new Date().toISOString(), by };
     core.setState({ stops: [...core.state.stops, stop] });
-    // Requests from it that are still waiting on the phone: no.
-    for (const w of core.waitingNow.values()) {
-      if (covers(stop, w.agent, w.session, w.cwd)) w.cancel.abort();
-    }
-    core.approvals.endGrants((g) => (scope === "agent" && g.agent === stop.agent) || (scope === "project" && inside(g.cwd, stop.cwd!)));
-    for (const tr of core.approvals.endTrusts((x) => covers(stop, x.agent, x.session, x.cwd))) core.trustEnded(tr, `${label} was stopped`);
-    for (const p of core.work.end((x) => covers(stop, x.agent, undefined, x.cwd))) core.workEnded(p, `${label} was stopped`);
-    core.work.noLeaving((s) => covers(stop, s.agent, undefined, s.cwd));
+    enactStop(stop, `${label} was stopped`);
     const e = core.ledger.appendEvent({ agent: who(by), tool: "Freeze", input: { stop }, tier: "low", decision: "recorded", summary: `Stopped ${label}, by ${by}` });
     core.log(`#${e.seq} ${e.summary}`);
     core.link.notifyStatus(core.state.frozen, core.statusExtra());

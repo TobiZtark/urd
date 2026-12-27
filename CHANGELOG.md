@@ -2,6 +2,17 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.38.0: your company can stop agents too
+
+For computers that have joined a company's control centre. If yours hasn't, nothing changes: Urd still works entirely on its own, and talks to no company.
+
+- **A company can stop agents from its control centre:** every agent on every computer, one computer, one agent on it, or one session. It arrives in about a second. What an agent has already started runs to its end; nothing new starts, and questions still waiting are answered no. You see who stopped them and why, on the dashboard, on your phone and in `urd status`.
+- **Only the company can lift its stop.** Your phone and `sudo urd resume` can't. Each list of stops is signed with the key your computer pinned when it joined, and numbered, so nobody in between can make one up or bring an old list back. A stop holds across restarts.
+- **A company policy can now require the sandbox and the lookout,** limit or turn off Let it cook, and turn off shadow mode. If something required is off, Urd tells you the one command that turns it on. The company chooses whether agents may run until then.
+- **Leaving is said out loud.** `sudo urd unenroll`, and uninstalling Urd, tell the company's admins. Before, the computer only went quiet.
+- **Company rules arrive within seconds** rather than at the next check-in.
+- What the company sees grew a little: which agents are working and in which projects (by folder name), and whether the sandbox, the lookout, shadow mode and Let it cook are on. [The whole list](docs/how-it-works.md#a-computer-that-has-joined-a-company).
+
 ## 0.37.1: joining a company keeps your own settings
 
 - **Fixed: joining a company's control centre could drop four of your own settings.** If your policy said to always ask about unclear commands (`unclear: ask`), leaving the sandbox (`leavingSandbox: ask`), reading secrets (`secretReads: ask`) or the web after a secret (`afterSecret: web: ask`), a computer with a company policy went back to Urd's defaults for them. Your settings now always stay. Computers that haven't joined a company weren't affected.

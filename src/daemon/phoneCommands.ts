@@ -30,7 +30,11 @@ export function connectPhone(core: Daemon): void {
       else if (c.type === "watch-add" && c.query) core.addWatch(c.query, `phone "${c.phoneName}"`);
       else if (c.type === "watch-remove" && c.id) core.removeWatch(c.id, `phone "${c.phoneName}"`);
       else if (c.type === "end-trust") core.endTrust(c.id ?? "all", `phone "${c.phoneName}"`);
-      else if (c.type === "work" && c.work && c.agent && c.cwd && c.id === `${c.agent}|${c.cwd}`) core.startWork({ agent: c.agent, cwd: c.cwd, ...c.work }, `Phone "${c.phoneName}"`);
+      else if (c.type === "work" && c.work && c.agent && c.cwd && c.id === `${c.agent}|${c.cwd}`) {
+        const co = core.companyStatus();
+        if (co?.cook === false) link.notify("alert", { kind: "company-requires", text: `${co.name} has turned Let it cook off, so it didn't start.`, agent: c.agent, project: "", host: null, cwd: null, session: null });
+        else core.startWork({ agent: c.agent, cwd: c.cwd, ...c.work }, `Phone "${c.phoneName}"`);
+      }
       else if (c.type === "work-end") core.endWork(c.id ?? "all", `phone "${c.phoneName}"`);
       else if (c.type === "work-allow") core.allowSkipped(Number(c.id), `phone "${c.phoneName}"`);
       else if (c.type === "work-dismiss") core.dismissSkipped(c.id ?? "");

@@ -6,6 +6,7 @@ import { AlertWatcher } from "./advisor.js";
 import { CheckPool } from "./checkPool.js";
 import { sandboxStatus } from "./claudeSandbox.js";
 import { CompanyPolicyStore } from "./companyPolicy.js";
+import { companyControl } from "./daemon/company.js";
 import { startAlerts } from "./daemon/alerts.js";
 import { Approvals } from "./daemon/approvals.js";
 import { type Caller, peerOf, whoIsCalling } from "./daemon/caller.js";
@@ -268,6 +269,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   standingYes(core);
   connectPhone(core);
   stopsAndWatches(core);
+  companyControl(core);
   liveViews(core);
   checkCalls(core);
   otherEvents(core);
@@ -334,6 +336,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           new Promise<void>((r) => {
             core.closed = true;
             core.lookout.close();
+            core.closeCompany?.();
             checks.close();
             lineage.close();
             if (indexTimer) clearInterval(indexTimer);
