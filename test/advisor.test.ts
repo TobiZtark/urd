@@ -151,6 +151,7 @@ test("a busy day still reads at a glance: repeats counted once, three of each at
 test("the phone draws a summary once, so the parts you open stay open", () => {
   const app = fs.readFileSync(path.join(process.cwd(), "relay", "public", "app.js"), "utf8");
   assert.match(app, /box\.dataset\.at !== String\(dg\.at\)/);
+  assert.match(app, /digestParts\(made \? \{ \.\.\.dg, day: dayFrom\(day\), made \} : dg\)/, "one from an older Urd is laid out too");
   const sw = fs.readFileSync(path.join(process.cwd(), "relay", "public", "sw.js"), "utf8");
   assert.match(sw, /x\.short \|\| x\.text/);
 });

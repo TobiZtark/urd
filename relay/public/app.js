@@ -11,13 +11,38 @@ const el = (tag, cls, text) => {
   if (text !== undefined) e.textContent = text;
   return e;
 };
+const asSent = (dg) => {
+  const box = el("details");
+  box.append(el("summary", "", "The text as it was sent"), el("p", "pre", dg.text));
+  return box;
+};
+/** A summary from an older Urd has no parts. Lay the same 24 hours out from the record instead. */
+function dayFrom(act) {
+  const by = new Map(), kinds = new Map();
+  for (const s of act.slots) for (let i = 0; i < s.length; i += 2) {
+    const w = act.who[s[i]], p = by.get(w.project) || { project: w.project, agents: new Set(), calls: 0 };
+    p.agents.add(agentName(w.agent));
+    p.calls += s[i + 1];
+    by.set(w.project, p);
+  }
+  for (const e of act.notable) if (e.out === "blocked") kinds.set(titleOf(e), (kinds.get(titleOf(e)) || 0) + 1);
+  const places = [...by.values()].sort((a, b) => b.calls - a.calls), blocked = [...kinds].sort((a, b) => b[1] - a[1]), calls = places.reduce((n, p) => n + p.calls, 0);
+  return {
+    headline: act.blocked ? `Urd blocked ${plural(act.blocked, "action")}` : calls ? "Nothing was blocked" : "No agent activity",
+    numbers: [{ n: calls, label: calls === 1 ? "action" : "actions" }, { n: act.needed, label: "needed you" }, { n: act.blocked, label: "blocked by Urd" }],
+    blocked: blocked.slice(0, 3).map(([text, count]) => ({ text, count })),
+    blockedMore: Math.max(0, blocked.length - 3),
+    places: places.slice(0, 3).map((p) => ({ project: p.project, agents: [...p.agents].slice(0, 3).join(", "), calls: p.calls })),
+    placesMore: Math.max(0, places.length - 3),
+  };
+}
 /** The daily summary, in parts: the one thing to know, the numbers, then short lists. */
 function digestParts(dg) {
   const d = dg.day;
-  if (!d || !Array.isArray(d.numbers)) return [el("p", "pre", dg.text)]; // from an Urd before 0.32.1
+  // From an Urd before 0.32.1: one block of text. It's there if you want it, never in your way.
+  if (!d || !Array.isArray(d.numbers)) return [el("p", "say", "This one was written by an older Urd, as one long text."), asSent(dg)];
   const num = (x) => Number(x || 0).toLocaleString();
   const out = [el("p", "head", d.headline)];
-  if (dg.say) out.push(el("p", "say", dg.say));
   const grid = el("dl", "nums");
   for (const x of d.numbers) {
     const cell = el("div");
@@ -46,6 +71,12 @@ function digestParts(dg) {
   list("Worth a look", (d.look || []).map(times("alerts")), d.lookMore);
   list("What Urd blocked", (d.blocked || []).map(times("times")), d.blockedMore, true);
   list("Where they worked", (d.places || []).map((p) => [p.project, num(p.calls), p.agents]), d.placesMore, true);
+  if (dg.say) {
+    const box = el("details");
+    box.append(el("summary", "", "In Claude's words"), ...dg.say.split(/\n+/).filter(Boolean).map((t) => el("p", "", t)));
+    out.push(box);
+  }
+  if (dg.made) out.push(asSent(dg));
   if (d.secrets && d.secrets.length) {
     const box = el("details");
     box.append(el("summary", "", "After reading passwords or keys"), ...d.secrets.map((t) => el("p", "", t)));
@@ -601,11 +632,13 @@ function renderDay() {
   if (showDigest) {
     const box = $("digest");
     // Drawn once per summary: redrawing would close the parts you've opened.
-    if (box.dataset.at !== String(dg.at)) {
+    const made = !dg.day && !!day?.slots;
+    if (box.dataset.at !== String(dg.at) || box.dataset.made !== String(made)) {
       box.dataset.at = String(dg.at);
-      box.replaceChildren(...digestParts(dg), el("p", "s"));
+      box.dataset.made = String(made);
+      box.replaceChildren(...digestParts(made ? { ...dg, day: dayFrom(day), made } : dg), el("p", "s"));
     }
-    box.lastElementChild.textContent = `${dg.by === "claude" ? "Written by Claude from masked summaries, with the numbers from Urd's record" : "Written by Urd"}, ${ago(dg.at)}.`;
+    box.lastElementChild.textContent = made ? "Worked out on this phone from Urd's record of the last 24 hours. The next one comes from your computer, laid out like this." : `${dg.by === "claude" ? "Written by Claude from masked summaries, with the numbers from Urd's record" : "Written by Urd"}, ${ago(dg.at)}.`;
     sawDigest();
   }
 }

@@ -2,6 +2,11 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.33.1: easier to see, easier to read
+
+- **In the picture, moving commands and their labels are always in front of the glass.** They were drawn behind it, so its ribs covered them. The phone also labels two at a time instead of one. This is in the phone app, the dashboard and the website.
+- **On your phone, a daily summary sent by an older Urd is laid out too,** from the record, instead of showing as one long text. What Claude wrote is one tap away.
+
 ## 0.33.0: see how far every command goes
 
 A new dashboard and a new phone app, in dark glass. Update the relay too (`fly deploy`): it serves the phone app.

@@ -285,10 +285,10 @@ export class Glass {
     const boxes = [];
     g.d.forEach((d) => { if (d.al > 0.5) for (const a of d.s.groups) if (a.seat) boxes.push([d.x + (a.seat[0] - 34) * d.z * g.sx, d.y + (a.seat[1] - 30) * d.z * g.sy, 68 * d.z * g.sx, 60 * d.z * g.sy]); if (ph) boxes.push([d.x - 24, d.y - d.ry - d.h - 18, 48, 16]); else if (g.f < 0.5) boxes.push([d.x - 52, d.y - d.ry - d.h - 34, 104, 34]); else if (d.i !== g.F) boxes.push([d.x - d.r, d.y - d.ry - d.h - 18, d.r * 2, d.ry * 2 + d.h + 18]); });
     boxes.push([g.v.x - 36, g.v.y + g.v.ry + 2, 72, 16]); for (const v of ev) if (v.o) boxes.push([v.x - 8, v.y - 8, 16, 16]);
-    let room = ph ? 1 : 3;
-    for (const v of ev.slice().sort((a, b) => (b.o > 0) - (a.o > 0) || (b.e.out === "asking") - (a.e.out === "asking") || b.e.t - a.e.t)) {
+    let room = ph ? 2 : 3;
+    for (const v of ev.slice().sort((a, b) => (b.o > 0) - (a.o > 0) || (b.e.out === "asking") - (a.e.out === "asking") || (ph ? (b.e.reach > 0) - (a.e.reach > 0) : 0) || b.e.t - a.e.t)) {
       if ((ph || !v.o) && (room <= 0 || v.q.check)) continue;
-      if (!v.o && v.e.reach === 0 && g.f < 0.5 && !this.rep && this.sites.length > 2) continue;
+      if (!ph && !v.o && v.e.reach === 0 && g.f < 0.5 && !this.rep && this.sites.length > 2) continue;
       const z = this.size(c, v.e, v.q), sp = [[14, -z.h / 2], [-z.w - 14, -z.h / 2], [-z.w / 2, 14], [-z.w / 2, -z.h - 16], [14, 10], [-z.w - 14, 10], [14, -z.h - 10], [-z.w - 14, -z.h - 10]];
       const pick = (v.x < g.cx ? [1, 0, 5, 7, 2, 3, 4, 6] : [0, 1, 4, 6, 2, 3, 5, 7]).find((i) => { const x = v.x + sp[i][0], y = v.y + sp[i][1]; return x > 4 && y > 4 && x + z.w < W - 4 && y + z.h < H - 4 && !boxes.some((b) => x < b[0] + b[2] + 5 && x + z.w + 5 > b[0] && y < b[1] + b[3] + 5 && y + z.h + 5 > b[1]); });
       if (pick == null) continue;
@@ -296,9 +296,9 @@ export class Glass {
     }
     const put = (v) => {
       if (v.q.k > 0.2 && !(v.o === 0 && v.e.reach === 0)) { const A = this.along(this.agentAt(g, v.e), v.D, 0.2); c.save(); c.globalAlpha = v.al * (v.o ? 0.5 : 0.22); c.strokeStyle = v.col; c.lineWidth = v.o ? 1.4 : 1; if (v.o) c.setLineDash([2, 5]); c.beginPath(); c.moveTo(A[0], A[1]); if (v.q.k > 1) c.lineTo(v.D.P1[0], v.D.P1[1]); if (v.q.k > 2) c.lineTo(v.D.P2[0], v.D.P2[1]); c.lineTo(v.x, v.y); c.stroke(); c.restore(); }
-      this.mark(c, v.x, v.y, v.o, v.col, v.al); if (v.z && !v.o) this.pill(c, v.bx, v.by, v.z, v.col, v.al, false);
+      this.mark(c, v.x, v.y, v.o, v.col, v.al);
     };
-    const near = (x, y, r, ry, h, front) => ev.some((v) => { const p = v.z && !v.o, bx = p ? v.bx : v.x - 14, by = p ? v.by : v.y - 14, w = p ? v.z.w : 28, q = p ? v.z.h : 28; return bx < x + r && bx + w > x - r && (front ? by + q > y - h && by < y + ry : by < y && by + q > y - ry - h); });
+    const near = (x, y, r, ry, h, front) => ev.some((v) => { const bx = v.x - 14, by = v.y - 14, w = 28, q = 28; return bx < x + r && bx + w > x - r && (front ? by + q > y - h && by < y + ry : by < y && by + q > y - ry - h); });
 
     // The floor, the back of your computer's edge, and what's beyond it.
     c.save(); c.beginPath(); c.ellipse(g.cx, g.cy, g.R * 1.14, g.Ry * 1.15, 0, 0, 7); c.setLineDash([2, 8]); c.strokeStyle = "rgba(180,212,255,.26)"; c.stroke(); c.setLineDash([]); const fl = c.createRadialGradient(g.cx, g.cy, 10, g.cx, g.cy, g.R); fl.addColorStop(0, "rgba(110,155,245,.14)"); fl.addColorStop(1, "rgba(110,155,245,.04)"); c.beginPath(); c.ellipse(g.cx, g.cy, g.R, g.Ry, 0, 0, 7); c.fillStyle = fl; c.fill(); c.restore();
@@ -346,6 +346,9 @@ export class Glass {
     this.wall(c, g.cx, g.cy, g.R, g.Ry, g.h, true, 1, near(g.cx, g.cy, g.R, g.Ry, g.h, true));
     for (const v of ev) { if (v.e.reach !== 2 || v.e.into) continue; if (v.o && v.o < 3 && v.q.done) this.lit(c, g.cx, g.cy, g.R, g.Ry, g.h, v.D.an2, ph ? 0.16 : 0.11, v.col, v.al * (v.o === 1 ? 0.72 + 0.18 * Math.sin(time * 1.8) : 0.9), true); else if (!v.o && v.q.moving) { const n = 1 - Math.min(1, Math.abs(v.q.k - 2.02) / 0.25); if (n > 0) this.lit(c, g.cx, g.cy, g.R, g.Ry, g.h, v.D.an2, 0.09, "#dcecff", n * 0.8 * v.al, false); } }
     ev.filter(outF).forEach(put); late.forEach((f) => f());
+    // What's moving is drawn again in front of all the glass, with its words: the glass bends the light behind it, but never hides it.
+    for (const v of ev) if (!v.o) this.mark(c, v.x, v.y, v.o, v.col, v.al);
+    for (const v of ev) if (v.z && !v.o) this.pill(c, v.bx, v.by, v.z, v.col, v.al, false);
 
     // What's held: drawn last and sharp, so it can always be read.
     for (const v of ev) {
