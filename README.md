@@ -30,6 +30,8 @@ It runs on your machine, approvals can come from your phone, and if Urd can't ch
 - **A sandbox for what commands don't show.** `sudo urd sandbox on` runs Claude Code's commands in the operating system's sandbox, so even a compiled program can't change files outside your project. Leaving it asks you, once a day in each project.
 - **Agents don't see your secrets.** An agent that opens `.env` gets the names with the values hidden, without asking you. A real value takes your yes.
 - **Thinks like an attacker.** Once Claude Code has seen a real secret, Urd looks for it in every web address and search, even disguised, and blocks it. Commands and tools that send data out ask first. Commands hidden in quotes, escapes, variables, base64, `bash -c`, scripts or package.json scripts are read the way the shell would run them.
+- **Reads the instructions agents follow.** A skill or `CLAUDE.md` that tells an agent to hide something from you, ignore its rules or send your keys away asks you first, or warns you when the session starts with it.
+- **Notices agents looking around.** Scanning a network asks you, and two unrelated agents passing files back and forth gets an alert.
 - **A record you can trust.** Every action is in a hash-chained, signed record. Search it, export it, and `urd verify` shows whether anything was changed or removed. Urd checks it daily and keeps checked copies, so a damaged record can be brought back.
 - **Hard to switch off.** Urd runs as its own system user, with root-owned hooks and policy, so an agent running as you can't turn it off.
 - **Agents without hooks** (Aider, Goose…) run through `urd run`, with the operating system's sandbox around them.
@@ -87,7 +89,7 @@ sudo urd sandbox on     Run Claude Code's commands in the system's sandbox
 
 ## Status
 
-Version 0.31, in beta. Used daily with Claude Code, Cursor and Antigravity on macOS, and tested on Linux. OpenCode, Codex, GitHub Copilot CLI and Gemini CLI are new since 0.30. Found a way around Urd? Please report it privately; see [SECURITY.md](SECURITY.md).
+Version 0.32, in beta. Used daily with Claude Code, Cursor and Antigravity on macOS, and tested on Linux. OpenCode, Codex, GitHub Copilot CLI and Gemini CLI are new since 0.30. Found a way around Urd? Please report it privately; see [SECURITY.md](SECURITY.md).
 
 ## License
 

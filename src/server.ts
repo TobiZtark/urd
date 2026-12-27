@@ -40,6 +40,9 @@ import { peerOf, whoIsCalling, type Caller } from "./daemon/caller.js";
 import { DecisionLog, type DecidedBy } from "./daemon/decisionLog.js";
 import { Shadow, shadowCovers, SHADOW_MAX_HOURS } from "./shadow.js";
 import { APPROVED_FOR_MS, isProject, onlyLeavesSandbox, onlyUnclear, parseWork, within, WorkTime, OFFER_AT, type Skipped, type WorkPass } from "./daemon/work.js";
+import { InstructionsSeen } from "./daemon/instructionsSeen.js";
+import { Notes, sharedFiles } from "./daemon/notes.js";
+import { instructionFacts, instructionSign, startingInstructions, type InstructionFile } from "./instructions.js";
 import { KnownTools } from "./daemon/knownTools.js";
 import { scopeOf, scopeWords } from "./daemon/scope.js";
 import { sandboxStatus } from "./claudeSandbox.js";
@@ -50,7 +53,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.31.2";
+export const VERSION = "0.32.0";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -229,6 +232,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   /** When urd notify was last asked to compare Claude Code's session files with the record. First after 5 minutes. */
   let lastSessionCheck = Date.now() - 25 * 60_000;
   const work = new WorkTime(dataDir, (why) => log(why));
+  const instructions = new InstructionsSeen(dataDir);
+  const notes = new Notes();
   const known = new KnownTools(dataDir, () => ledger.mcpToolsUsed());
   const shadow = new Shadow(path.join(dataDir, "shadow.json"), (why) => log(why));
   const sessionTaint = new SessionTaint();
@@ -1005,6 +1010,10 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     if (snapshotsInDaemon && call.urd_scripts === undefined && call.tool_name === "Bash" && typeof cmd === "string") {
       Object.assign(call, projectFacts(cmd, call.cwd ?? process.cwd()));
     }
+    if (snapshotsInDaemon && call.urd_instructions === undefined) call.urd_instructions = instructionFacts(call.tool_name, call.tool_input, call.cwd ?? process.cwd());
+    // Read here, then set aside: the record keeps what was found, not the whole file.
+    const loads = instructionList(call.urd_instructions);
+    delete call.urd_instructions;
     const checked = await checks.check(call, policy);
     let decidedBy: DecidedBy = "policy";
     let problem: string | undefined = checked.problem;
@@ -1051,6 +1060,22 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       if (tierRank(verdict.tier) < tierRank("high")) {
         verdict.tier = "high";
         verdict.decision = "ask";
+        verdict.summary = reason;
+      }
+    }
+    // A skill or instruction file about to be loaded: new ones are noted, and one with a warning sign asks you.
+    const odder: InstructionFile[] = [];
+    for (const f of loads) {
+      noteInstructions(f, agent, call);
+      const sign = instructionSign(f.text);
+      if (!sign || instructions.isOk(f)) continue;
+      odder.push(f);
+      const tier = policy.detectorTiers["agent-instructions"] ?? "high";
+      const reason = `The file ${sign} (${f.path})`;
+      verdict.matches.push({ ruleId: "agent-instructions", tier, reason });
+      if (tierRank(tier) > tierRank(verdict.tier)) {
+        verdict.tier = tier;
+        verdict.decision = TIER_DECISION[tier];
         verdict.summary = reason;
       }
     }
@@ -1614,6 +1639,14 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     }
     // A yes on your phone makes a new tool known; a yes on screen shows when the tool runs.
     if (daily && told === "ask") work.askedToLeave(agent, call, root);
+    if (odder.length && told === "ask") instructions.asked(agent, call.tool_use_id, odder);
+    else if (odder.length && told === "allow") instructions.allowed(odder);
+    // Agents that didn't start one another, passing files back and forth outside their projects.
+    if (told !== "deny" && call.session_id && caller?.check !== "other") {
+      const key = lineageKey(agent, call.session_id);
+      const talk = notes.saw({ key, agent, project: projectOf(call.cwd) }, sharedFiles(call, userHome(), root), (a, b) => lineage.family(a).some((n) => lineageKey(n.agent, n.session) === b));
+      if (talk) raise({ kind: "agent-notes", agent, project: projectOf(call.cwd), text: `${agentLabel(agent)} in ${projectOf(call.cwd)} and ${agentLabel(talk.other.agent)} in ${talk.other.project} are leaving files for each other in ${talk.files.slice(0, 2).join(" and ")}. If you didn't set that up, have a look at what they say.` }, { cwd: call.cwd, session: call.session_id });
+    }
     if (newTool && told === "ask") known.asked(agent, call);
     else if (newTool && told !== "deny") known.allowed(call);
     // The agent will ask you on screen: say so, in case you're in another window.
@@ -1674,6 +1707,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     if (call.hook_event_name === "PostToolUseFailure") return {};
     if (caller?.check !== "other") {
       known.ran(agent, call as ToolCall);
+      instructions.ran(agent, call.tool_use_id);
       const project = work.ran(agent, call.tool_use_id);
       if (project) {
         const e = ledger.appendEvent({ agent: "user", tool: "Approval", input: { leaveSandbox: project, agent }, tier: "medium", decision: "recorded", summary: `You let ${agentLabel(agent)} run a command outside the sandbox in ${projectOf(project)}, so Urd won't ask about that there for 24 hours. It still checks every command.`, cwd: project });
@@ -1694,7 +1728,27 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     return {};
   };
 
+  /** Only what Urd's hook could have sent: a few files, not too long. */
+  const instructionList = (v: unknown): InstructionFile[] =>
+    (Array.isArray(v) ? v : []).slice(0, 8).filter((f): f is InstructionFile => !!f && typeof f.path === "string" && typeof f.text === "string").map((f) => ({ path: f.path, text: f.text.slice(0, 140_000) }));
+  const noteInstructions = (f: InstructionFile, agent: string, call: { session_id?: string; cwd?: string }): void => {
+    const what = instructions.note(f);
+    if (!what) return;
+    const e = ledger.appendEvent({ agent: "urd", tool: "Instructions", input: { path: f.path, state: what }, tier: "low", decision: "recorded", summary: what === "new" ? `${agentLabel(agent)} loaded ${f.path} for the first time here` : `${agentLabel(agent)} loaded ${f.path}, which has changed since it was last used`, session_id: call.session_id ?? null, cwd: call.cwd ?? null });
+    log(`#${e.seq} ${e.summary}`);
+  };
+
   const handleSessionStart = (call: HookInput): Record<string, unknown> => {
+    const starts = instructionList(call.urd_instructions ?? (snapshotsInDaemon ? startingInstructions(call.cwd) : []));
+    // The session already has these by now, so this can only warn. Once for each exact text.
+    const signs: string[] = [];
+    for (const f of starts) {
+      noteInstructions(f, "claude-code", call);
+      const sign = instructionSign(f.text);
+      if (!sign || !instructions.warnOnce(f)) continue;
+      signs.push(`${f.path} ${sign}. Claude Code follows that file as if you wrote it, so read it before you carry on.`);
+      raise({ kind: "instructions", agent: "claude-code", project: projectOf(call.cwd), text: signs[signs.length - 1]! }, { cwd: call.cwd, session: call.session_id });
+    }
     const facts = call.urd_session ?? (snapshotsInDaemon ? collectSessionFacts(call.cwd) : null);
     const last = ledger.lastOf("SessionStart");
     const before = last ? ((JSON.parse(last.input) as { facts?: SessionFacts }).facts ?? null) : null;
@@ -1710,7 +1764,8 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       cwd: call.cwd ?? null,
     });
     log(`#${entry.seq} session start: ${entry.summary}`);
-    return review.warnings.length ? { systemMessage: `Urd: ${review.warnings.join(" ")}` } : {};
+    const say = [...signs, ...review.warnings];
+    return say.length ? { systemMessage: `Urd: ${say.join(" ")}` } : {};
   };
 
   const server = http.createServer(async (req, res) => {
@@ -2077,7 +2132,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
             if (state.frozen || x) return send(res, 200, { decision: "deny", reason: state.frozen ? FROZEN_REASON : stoppedReason(x!) });
             return send(res, 200, { decision: "allow" });
           }
-          for (const k of ["urd_publish", "urd_scripts", "urd_files", "urd_nearby_secrets"] as const) if (input[k] !== undefined) (call as unknown as Record<string, unknown>)[k] = input[k];
+          for (const k of ["urd_publish", "urd_scripts", "urd_files", "urd_nearby_secrets", "urd_instructions"] as const) if (input[k] !== undefined) (call as unknown as Record<string, unknown>)[k] = input[k];
           const r = await handlePreToolUse(call as HookInput, "antigravity", { deadlineMs: deadlineOf(input, url), signal: gone.signal, caller: callerP });
           if (!r) return send(res, 400, { error: "invalid call" });
           return send(res, 200, antigravityResponse(r));

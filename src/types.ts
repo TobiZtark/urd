@@ -43,6 +43,8 @@ export interface ToolCall {
   urd_existing_scripts?: Record<string, string> | null;
   /** For a whole-file write: the file as it is now, from the hook (null if it doesn't exist), for the diff. */
   urd_before?: string | null;
+  /** Added by Urd: the skill or instruction files this call would load, read by the hook. */
+  urd_instructions?: Array<{ path: string; text: string }>;
   /**
    * Set by the daemon, never by the caller: which process sent this, according to the operating
    * system. null when it couldn't be told. See daemon/caller.ts.

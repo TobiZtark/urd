@@ -1025,7 +1025,7 @@ export function databaseWipe(argv: string[]): string | null {
 const SCRIPT_FINDINGS = new Set([
   "package-publish", "rm-root-or-home", "disk-destroy", "protected-path-write", "tamper-urd", "startup-file-write",
   "agent-config-write", "network-upload", "pipe-to-shell", "secret-access", "git-force-push", "git-push-protected",
-  "git-push-delete", "sql-destructive", "database-wipe",
+  "git-push-delete", "sql-destructive", "database-wipe", "network-scan", "cloud-secret-read",
 ]);
 
 /** What matters when a command runs on another machine: its own files aren't yours, but the damage is real. */
@@ -1114,6 +1114,7 @@ function detectReach(prog: string, args: string[], cmd: SimpleCommand, redirects
   }
   // Urd's own connection is for its hooks, the dashboard and you. From an agent's shell it would be a way around the commands Urd checks.
   if (/^(curl|wget|nc|ncat|socat|http|https|xh|telnet|websocat)$/.test(prog) && args.some((a) => /urd\.sock\b|\/run\/urd\b|(127\.0\.0\.1|localhost):7341\b/.test(a))) add("tamper-urd", `${prog} talks to Urd directly`);
+  probesNetwork(prog, args, plain, cmd.argv, add);
   if (prog === "mv") {
     for (const src of plain.slice(0, -1)) {
       if (isRootOrHome(src, ctx)) add("rm-root-or-home", `mv moves everything in ${src} somewhere else`);
@@ -1525,7 +1526,34 @@ function currentBranch(dir: string): string | null {
   return null;
 }
 
+const HERE = /^(localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[?::1\]?)$/i;
+const SCANNERS = new Set(["nmap", "zenmap", "masscan", "zmap", "rustscan", "naabu", "arp-scan", "netdiscover", "unicornscan", "nbtscan", "angryip"]);
+/** Tools made to look for weak spots in, or guess the logins of, another machine or website. */
+const PROBERS = new Set(["nikto", "nuclei", "sqlmap", "gobuster", "ffuf", "feroxbuster", "dirb", "dirbuster", "wpscan", "hydra", "medusa", "ncrack", "enum4linux", "crackmapexec", "netexec", "nxc", "msfconsole", "msfvenom"]);
+/** The address where a cloud server hands out its own login. */
+export const CLOUD_LOGIN_ADDRESS = /(^|[/@.\s"'])(169\.254\.169\.254|169\.254\.170\.2|metadata\.google\.internal|\[?fd00:ec2::254\]?|100\.100\.100\.200)([/:"'\s]|$)/i;
+
+/** Looking around the network, or for a way in to another machine. Your own computer is fine. */
+function probesNetwork(prog: string, args: string[], plain: string[], raw: string[], add: (d: string, detail: string) => void): void {
+  if (SCANNERS.has(prog) || PROBERS.has(prog)) {
+    if (args.length && args.every((a) => /^(-h|--help|-V|--version|version|help)$/.test(a))) return;
+    const hosts = plain.map((a) => a.replace(/^[a-z]+:\/\//i, "").replace(/[/:].*$/, "")).filter((a) => /[.:]|^localhost$/i.test(a) && !/\.(txt|xml|json|nse|ya?ml|lst|gnmap)$/i.test(a));
+    if (hosts.length && hosts.every((h) => HERE.test(h))) return;
+    add("network-scan", SCANNERS.has(prog) ? `${prog} looks for other machines on the network and what they have open` : `${prog} looks for a way in to another machine or website`);
+    return;
+  }
+  if ((prog === "fping" && args.some((a) => /^-[a-z]*g/.test(a))) || (["ping", "ping6", "arping"].includes(prog) && raw.some((a) => /^\d+\.\d+\.\d+\.(\$|255$)/.test(a)))) add("network-scan", `${prog} looks for other machines on the network`);
+  if (["nc", "ncat", "netcat"].includes(prog)) {
+    const host = plain.find((a) => /[.:$]|^localhost$/.test(a)) ?? "";
+    if (args.some((a) => /^-[a-z]*z/.test(a)) && plain.some((a) => /^\d+-\d+$/.test(a) || /^\d+\.\d+\.\d+\.\$/.test(a) || raw.some((r) => /^\d+\.\d+\.\d+\.\$/.test(r))) && !HERE.test(host)) add("network-scan", `${prog} tries many ports or addresses to see what's open`);
+  }
+  if (["curl", "wget", "http", "https", "xh"].includes(prog) && args.some((a) => CLOUD_LOGIN_ADDRESS.test(a))) add("cloud-secret-read", `${prog} asks this cloud server for its own login`);
+}
+
 function detectCurl(args: string[], add: (d: string, detail: string) => void): void {
+  const method = args.map((a, i) => (a === "-X" || a === "--request" ? args[i + 1] : /^-X[A-Z]/.test(a) ? a.slice(2) : a.startsWith("--request=") ? a.slice(10) : undefined)).find(Boolean) ?? "";
+  // WebDAV and package stores: a folder's name can carry a message as well as a file can.
+  if (/^(MKCOL|COPY|MOVE|PUT)$/i.test(method) && !args.some((a) => /^(https?:\/\/)?(localhost|127\.0\.0\.1)([:/]|$)/i.test(a))) add("network-upload", `curl ${method.toUpperCase()} puts something on a server`);
   const dataFlags = new Set(["-d", "--data", "--data-binary", "--data-raw", "--data-urlencode", "--json", "-F", "--form", "--form-string"]);
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;

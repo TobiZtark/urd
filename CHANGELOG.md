@@ -2,6 +2,16 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.32.0: three more protections
+
+From reading public reports of attacks by and on AI agents in 2025 and 2026.
+
+- **Skills and instruction files are read before an agent follows them.** One that hides something from you, tells the agent to ignore its other instructions or get past Urd, sends keys to a website, or has text you can't see asks you, once for that exact text. Ordinary ones just load, and the record notes new and changed ones. A `CLAUDE.md` like that at the start of a session warns you. [How it works](docs/how-it-works.md#skills-and-instruction-files).
+- **Looking around the network asks:** `nmap` and other tools that look for machines, open ports or weak spots, unless they're pointed only at your own computer. So does asking a cloud server for its own login.
+- **Agents leaving each other notes:** if two sessions that didn't start one another pass files back and forth outside their projects, you get one alert.
+- `curl` putting something on a server with `PUT`, `MKCOL`, `COPY` or `MOVE` asks, even with no file.
+- New checks in the policy: `network-scan` and `agent-instructions`.
+
 ## 0.31.2: a security review of Let it cook
 
 We attacked "Let it cook" and found cases where more went ahead than it promises. Update if you use 0.31.0 or 0.31.1.

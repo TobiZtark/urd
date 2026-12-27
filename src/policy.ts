@@ -1,3 +1,5 @@
+import { CLOUD_LOGIN_ADDRESS } from "./detectors.js";
+import { instructionSign, writtenInstructions } from "./instructions.js";
 import { MAX_CHECKED_COMMAND } from "./limits.js";
 import fs from "node:fs";
 import path from "node:path";
@@ -289,7 +291,12 @@ export function evaluate(call: ToolCall, policy: Policy, cwdOverride?: string): 
   if (/^(WebFetch|web_fetch|browse|read_url_content)$/i.test(tool) && typeof input.url === "string") {
     const sent = dataInUrl(input.url);
     if (sent) findings.push({ detector: "network-upload", detail: `Opens a web address that carries ${sent}` });
+    if (CLOUD_LOGIN_ADDRESS.test(input.url)) findings.push({ detector: "cloud-secret-read", detail: "Asks this cloud server for its own login" });
   }
+  // A skill or instruction file with something in it an honest one has no reason to say.
+  const wrote = writtenInstructions(call);
+  const sign = wrote ? instructionSign(wrote.added, wrote.before) : null;
+  if (sign) findings.push({ detector: "agent-instructions", detail: `Writes instructions for agents: the file ${sign} (${wrote!.path})` });
 
   // Say so when the check of what a publish would upload didn't run, so the approval request shows it.
   if (findings.some((f) => f.detector === "package-publish") && !call.urd_publish?.files) {

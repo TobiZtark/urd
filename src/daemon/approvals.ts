@@ -49,7 +49,7 @@ export const oneAtATime = (verdict: Verdict): boolean =>
 export const NO_STANDING = new Set([
   "secret-access", "keychain-read", "secret-dump", "after-secret-outbound", "secret-outbound", "network-upload", "package-publish",
   "publish-unchecked", "publish-secrets", "suspicious-code", "startup-file-write", "pipe-to-shell", "agent-config-write",
-  "cloud-secret-read", "cloud-access-change",
+  "cloud-secret-read", "cloud-access-change", "network-scan", "agent-instructions",
   "container-mount", "make-public", "git-remote-change", "expose-port", "env-code-load", "mcp-delete", "mcp-send",
   // A new plan always needs you: a trust from an earlier plan never approves the next one.
   "plan-approval",

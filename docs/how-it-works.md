@@ -143,7 +143,7 @@ It covers one kind of agent in one project folder: every session there, and the 
 | | |
 |---|---|
 | **Goes ahead**, and is recorded | What wouldn't have asked anyway. Deleting files inside the project, once Urd has a copy that holds everything being deleted, and in the temporary folder. Leaving the sandbox. Stopping Node.js programs. Starting on a plan, when requests go to your phone. |
-| **Saved for you**, not run | Everything else that would have asked: passwords and keys, sending data out, publishing, administrator access, wiping databases, force pushes, deleting outside the project (through a link too), deleting a secrets file or anything else Urd couldn't copy, changing GitHub Actions workflows, files Urd can't tell the name of, scripts that delete or hide what they do, new MCP tools. Pushing to a protected branch such as `main` too, unless you allow it when you start (`--push`). |
+| **Saved for you**, not run | Everything else that would have asked: passwords and keys, sending data out, publishing, administrator access, scanning a network, wiping databases, force pushes, deleting outside the project (through a link too), deleting a secrets file or anything else Urd couldn't copy, changing GitHub Actions workflows, files Urd can't tell the name of, scripts that delete or hide what they do, new MCP tools. Pushing to a protected branch such as `main` too, unless you allow it when you start (`--push`). |
 | **Blocked**, as always | `rm -rf ~`, changing Urd, decoys, a secret on its way out. |
 
 When something is saved for you, the agent is told to leave it out, carry on, and tell you at the end. The list is on your phone under **Saved for you**, on the dashboard, and in `urd skipped`. Nothing on it runs by itself. Approve one (on the phone, or `sudo urd skipped allow NUMBER`) and it can run once in the next 2 hours, if the agent tries exactly the same thing again. Claude Code is told what you approved with your next message. Administrator rights and moving money can't be approved ahead of time: they ask when they happen, once it's over.
@@ -151,6 +151,25 @@ When something is saved for you, the agent is told to leave it out, carry on, an
 It ends when the time is up, when you end it (`urd cook --end`, or **End now**), or when you stop agents. You then get a summary of what went ahead and what's waiting. If one project has asked you five times in an hour, Urd offers this first.
 
 Your company's rules still come first: what needs its approvers goes to them.
+
+## Skills and instruction files
+
+Agents follow skills, `CLAUDE.md`, `AGENTS.md` and Cursor rules as if you had written them, and many come from somewhere else. Urd reads one when Claude Code (or OpenCode, Codex, Copilot CLI or Gemini CLI, when it opens the file through a tool Urd checks) is about to load it, and when an agent writes one.
+
+- **Most just load.** The record notes the first time a file is used here, and when it has changed.
+- **Urd asks when the file shows a warning sign:** it tells the agent to keep something from you, to ignore its other instructions, to get around Urd or permission checks, or to send passwords or keys to a website; it has text you can't see on screen; or it has a step that decodes hidden text and runs it, collects every key, or opens a shell to another machine.
+- **Your yes covers that exact text.** If the file changes and still shows a sign, Urd asks again.
+- **`CLAUDE.md` and `AGENTS.md` are loaded before Urd can ask.** If one shows a sign when a Claude Code session starts, you get a warning in the session and an alert.
+
+It looks for signs. It doesn't understand the text, so a careful author can word around it. The commands an agent runs because of a file are checked like any others.
+
+## Looking around the network
+
+Tools that look for other machines, open ports or weak spots (`nmap`, `masscan`, `nikto`, `sqlmap` and others) ask you. Pointed only at your own computer, they don't. So does asking a cloud server for its own login, at the address cloud companies use for that.
+
+## Agents leaving each other notes
+
+When two agent sessions that didn't start one another pass files back and forth outside their projects, you get one alert. One way only is ordinary, such as two agents reading the same log. Urd sees files named in plain sight on this computer, not messages left on a website.
 
 ## Commands Urd can't read
 

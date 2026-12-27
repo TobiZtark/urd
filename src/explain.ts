@@ -120,6 +120,8 @@ const WHY: Record<string, string> = {
   "suspicious-code": "Hidden code is a common sign of an instruction planted to cause harm.",
   "urd-recon": "Agents don't need Urd's files to do their work.",
   "cloud-delete": "It can't be undone, and it can take a live service down.",
+  "network-scan": "It probes machines that may not be yours. That can break rules, or the law, and set off alarms.",
+  "agent-instructions": "Agents follow these files as if you had written them.",
   "cloud-secret-read": "The agent would see a password or key from your cloud account.",
   "cloud-access-change": "Someone or something could get access they shouldn't have.",
   "infra-apply": "It changes things that are running for real.",
@@ -234,6 +236,15 @@ function sentence(ruleId: string, reason: string, call: ToolCall): string {
       return `Run ${cmd ? `"${cmd.length > 60 ? cmd.slice(0, 59) + "…" : cmd}"` : "a command"} outside the sandbox`;
     case "file-empty":
       return "Empty a file";
+    case "network-scan":
+      return "Look for other machines or weak spots on a network";
+    case "agent-instructions":
+      {
+      const at = /\(([^()]+)\)$/.exec(reason)?.[1] ?? "";
+      const name = at.split("/").slice(/SKILL\.md$/i.test(at) ? -2 : -1).join("/") || "an instruction file";
+      const sign = /the file (.+?) \(/i.exec(reason)?.[1] ?? "has a warning sign";
+      return `${/^Writes/.test(reason) ? "Write" : "Follow"} instructions that an agent will obey, in ${name}. The file ${sign}`;
+    }
     case "agent-config-write":
       return `Change an agent's settings (${file(reason)})`;
     case "unresolved-argument":

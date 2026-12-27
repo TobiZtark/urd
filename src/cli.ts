@@ -1,4 +1,5 @@
 #!/usr/bin/env -S node --no-warnings
+import { instructionFacts, startingInstructions } from "./instructions.js";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -1057,7 +1058,10 @@ async function hookCommand(args: string[]): Promise<number> {
         if (t.length > 600_000) input.tool_response = { cut: true, start: t.slice(0, 300_000), end: t.slice(-300_000) };
         delete input.tool_input;
       }
-      if (event === "SessionStart") input.urd_session = collectSessionFacts(typeof input.cwd === "string" ? input.cwd : undefined);
+      if (event === "SessionStart") {
+        input.urd_session = collectSessionFacts(typeof input.cwd === "string" ? input.cwd : undefined);
+        input.urd_instructions = startingInstructions(typeof input.cwd === "string" ? input.cwd : undefined);
+      }
       const r = await request(ep, "POST", "/hook/claude-code", JSON.stringify(input), 10_000);
       if (r.status === 200 && r.json && typeof r.json === "object" && Object.keys(r.json).length > 0) {
         process.stdout.write(JSON.stringify(r.json));
@@ -1082,6 +1086,7 @@ async function hookCommand(args: string[]): Promise<number> {
   }
   // A write to package.json: the scripts it has now, so only new install scripts are asked about.
   const target = (input.tool_input as { file_path?: unknown } | undefined)?.file_path;
+  input.urd_instructions = instructionFacts(String(input.tool_name), input.tool_input as Record<string, unknown> | undefined, typeof input.cwd === "string" ? input.cwd : process.cwd());
   if (typeof target === "string" && path.basename(target) === "package.json" && /^(Write|Edit|MultiEdit)$/.test(String(input.tool_name))) {
     try {
       const abs = path.resolve(typeof input.cwd === "string" ? input.cwd : process.cwd(), target);
@@ -1206,6 +1211,7 @@ async function moreHookCommand(agent: MoreAgent, args: string[]): Promise<number
     const command = call.tool_name === "Bash" && typeof call.tool_input.command === "string" ? call.tool_input.command : undefined;
     const body = call as unknown as Record<string, unknown>;
     if (command !== undefined) Object.assign(body, projectFacts(command, cwd));
+    body.urd_instructions = instructionFacts(call.tool_name, call.tool_input, cwd);
     const target = call.tool_input.file_path;
     if (typeof target === "string" && /^(Write|Edit)$/.test(call.tool_name)) {
       const abs = path.resolve(cwd, target);

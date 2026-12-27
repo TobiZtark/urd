@@ -125,6 +125,8 @@ detectors:
   ci-workflow-write: high          # changing .github/workflows and other files that run on the code host
   env-code-load: high              # LD_PRELOAD, NODE_OPTIONS=--require and others that load code into programs
   file-empty: medium               # truncate, : > file
+  network-scan: high               # nmap and other tools that look for machines, open ports or weak spots elsewhere (your own computer is fine)
+  agent-instructions: high         # a skill, CLAUDE.md or AGENTS.md that hides something from you, sends secrets out, or has text you can't see
   money-move: high                 # refunds, charges and transfers, through Stripe's CLI or an MCP tool
   mcp-delete: high                 # an MCP tool that deletes something in another service
   mcp-send: high                   # an MCP tool that sends, posts or publishes
