@@ -22,7 +22,7 @@ The first should say `Good "urd-release" signature for releases@urd`, and the se
 From npm, on macOS or Linux (with Node.js 22.13 or later). It adds one command, `urd-setup`, which installs Urd and is also how you update:
 
 ```sh
-npm install -g @urd/urd
+npm install -g @urd/urd         # "EACCES"? Put sudo in front
 sudo urd-setup                  # can't find it? sudo env "PATH=$PATH" urd-setup
 urd doctor
 ```

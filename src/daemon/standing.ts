@@ -84,6 +84,7 @@ export function standingYes(core: Daemon): void {
     const wait = Math.max(3000, 30_000 - (Date.now() - lastGlance));
     glanceTimer = setTimeout(() => {
       glanceTimer = null;
+      if (core.closed) return;
       lastGlance = Date.now();
       core.link.notifyStatus(core.state.frozen, statusExtra());
     }, wait);
@@ -218,6 +219,7 @@ export function standingYes(core: Daemon): void {
   };
   core.dismissSkipped = dismissSkipped;
   setInterval(() => {
+    if (core.closed) return;
     for (const p of core.work.end((x) => x.until <= Date.now())) workEnded(p, "time's up");
     for (const t of core.approvals.expiredTrusts()) trustEnded(t, t.used.length >= t.limit ? `it reached ${t.limit} actions` : "time's up");
     if (core.shadow.expired()) shadowEnded("time's up");

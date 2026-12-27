@@ -7,12 +7,17 @@ Urd checks what your AI agents do before they do it, keeps a record you can trus
 You need a Mac (Linux works too) and Node.js 22.13 or later.
 
 ```sh
+npm install -g @urd/urd     # "EACCES"? Put sudo in front
+sudo urd-setup              # can't find it? sudo env "PATH=$PATH" urd-setup
+```
+
+Or [download the signed release and check it](releases.md#checking-a-release-before-installing), or build it yourself:
+
+```sh
 git clone https://github.com/TobiZtark/urd && cd urd
 npm install && npm run build
 sudo bash ./scripts/install-macos.sh                    # Linux: sudo bash ./scripts/install-linux.sh
 ```
-
-Or [download the signed release and check it](releases.md#checking-a-release-before-installing).
 
 The installer:
 
@@ -30,7 +35,7 @@ The installer:
   To choose without being asked, add `--shadow` or `--no-shadow`. With no one at the keyboard
   (a script, a server), it starts in normal mode.
 
-It runs as root, so read it first: it prints each step, and [every file and setting it changes](how-it-works.md#what-the-installer-changes) is listed. `sudo bash ./scripts/uninstall-macos.sh` (or `uninstall-linux.sh`) removes it all.
+It runs as root, so read it first: it prints each step, and [every file and setting it changes](how-it-works.md#what-the-installer-changes) is listed. `sudo bash ./scripts/uninstall-macos.sh` (or `uninstall-linux.sh`) removes it all. If you installed from npm, that's `sudo bash "$(npm root -g)/@urd/urd/scripts/uninstall-macos.sh"`, then `npm uninstall -g @urd/urd`.
 
 Check it:
 

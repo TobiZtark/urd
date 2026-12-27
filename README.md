@@ -45,15 +45,14 @@ It runs on your machine, approvals can come from your phone, and if Urd can't ch
 Needs Node.js 22.13 or later. On macOS or Linux:
 
 ```sh
-git clone https://github.com/TobiZtark/urd && cd urd
-npm install && npm run build
-sudo bash ./scripts/install-macos.sh     # or: sudo bash ./scripts/install-linux.sh
+npm install -g @urd/urd     # "EACCES"? Put sudo in front
+sudo urd-setup
 urd doctor
 ```
 
-The installer asks whether to start in **shadow mode** (recommended: a quiet first 48 hours while Urd learns how you work) or **normal mode** (asks about every risky action from the start). The install script runs as root, so read it first: here's [everything it changes](docs/how-it-works.md#what-the-installer-changes). Run it again to update; your policy and record are kept. Then restart your agents.
+The installer asks whether to start in **shadow mode** (recommended: a quiet first 48 hours while Urd learns how you work) or **normal mode** (asks about every risky action from the start). `urd-setup` runs as root, so read it first: here's [everything it changes](docs/how-it-works.md#what-the-installer-changes). Run the first two lines again to update; your policy and record are kept. Then restart your agents.
 
-Prefer a signed download to a clone? [Releases](https://github.com/TobiZtark/urd/releases) are signed from 0.28.2 on: [how to check and install one](docs/releases.md#checking-a-release-before-installing). On npm, Urd is [`@urd/urd`](https://www.npmjs.com/package/@urd/urd), from 0.38.1 on: `npm install -g @urd/urd && sudo urd-setup`. A package there under any other name isn't ours, and Urd isn't on Homebrew yet. On a server or cloud machine, see [docs/cloud.md](docs/cloud.md).
+Want to check our signature first? [Releases](https://github.com/TobiZtark/urd/releases) are signed from 0.28.2 on: [how to check and install one](docs/releases.md#checking-a-release-before-installing). To build it yourself, see the [quick start](docs/quick-start.md#1-install). Only [`@urd/urd`](https://www.npmjs.com/package/@urd/urd) on npm is ours, and Urd isn't on Homebrew yet. On a server or cloud machine, see [docs/cloud.md](docs/cloud.md).
 
 The [quick start](docs/quick-start.md) walks through trying it, connecting your phone and protecting your secrets files.
 

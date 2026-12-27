@@ -462,7 +462,7 @@
 
   // ---------------------------------------------------------------- Copy
   $("copy").addEventListener("click", async () => {
-    const text = "git clone https://github.com/TobiZtark/urd && cd urd\nnpm install && npm run build\nsudo bash ./scripts/install-macos.sh\nurd doctor";
+    const text = "npm install -g @urd/urd\nsudo urd-setup\nurd doctor";
     try { await navigator.clipboard.writeText(text); $("copy").textContent = "Copied"; } catch { $("copy").textContent = "Select and copy"; }
     setTimeout(() => { $("copy").textContent = "Copy"; }, 1800);
   });

@@ -2,6 +2,10 @@
 
 What changed in each version of Urd, newest first.
 
+## Next
+
+- Stopping Urd just after it was busy could end with an error about the record, once everything was already saved. Fixed.
+
 ## 0.38.1: ready for npm
 
 - **The npm package adds `urd-setup`, not `urd`.** `npm install -g @urd/urd && sudo urd-setup` installs Urd, and the same two commands update it. Before, npm stopped with an error where Urd was already installed, or put its own copy in place of the installed `urd` command. From a source folder, nothing changes.

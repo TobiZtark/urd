@@ -25,12 +25,12 @@ You need Node.js 22.13 or later. Name the account your agents run as. Don't use 
 ```sh
 curl -fsSL https://deb.nodesource.com/setup_22.x | sudo bash -
 sudo apt-get install -y nodejs
-V=0.28.2      # the newest is at https://github.com/TobiZtark/urd/releases
+V=0.38.1      # the newest is at https://github.com/TobiZtark/urd/releases
 cd "$(mktemp -d)"
 for f in urd-$V.tgz SHA256SUMS SHA256SUMS.sig; do curl -fsSLO "https://github.com/TobiZtark/urd/releases/download/v$V/$f"; done
 echo 'releases@urd ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGRtFmvr+I0/SoiIWvEQECMjGVl7ItjQzR/lFyYaj064' > signers
 ssh-keygen -Y verify -f signers -I releases@urd -n urd-release -s SHA256SUMS.sig < SHA256SUMS && sha256sum -c SHA256SUMS && sudo npm install -g "./urd-$V.tgz"
-sudo urd install --user ubuntu
+sudo urd-setup --user ubuntu
 urd doctor
 ```
 
@@ -47,7 +47,7 @@ For many machines (an image, an autoscaling group, a fleet of build servers), an
 Install and join in one step:
 
 ```sh
-sudo urd install --user ubuntu --enroll https://control.example.com urd_enroll_…
+sudo urd-setup --user ubuntu --enroll https://control.example.com urd_enroll_…
 ```
 
 The company can [stop agents on these machines and set rules for them](how-it-works.md#a-computer-that-has-joined-a-company) like on any other. A token's name becomes the machines' team in the control centre, so give each group of servers its own.
@@ -61,7 +61,7 @@ These run as root, so there's no `sudo`. Keep the token in your cloud's secret s
 set -e
 curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
 apt-get install -y nodejs
-V=0.28.2      # the newest is at https://github.com/TobiZtark/urd/releases
+V=0.38.1      # the newest is at https://github.com/TobiZtark/urd/releases
 cd "$(mktemp -d)"
 for f in urd-$V.tgz SHA256SUMS SHA256SUMS.sig; do curl -fsSLO "https://github.com/TobiZtark/urd/releases/download/v$V/$f"; done
 echo 'releases@urd ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGRtFmvr+I0/SoiIWvEQECMjGVl7ItjQzR/lFyYaj064' > signers
@@ -70,7 +70,7 @@ sha256sum -c SHA256SUMS
 npm install -g "./urd-$V.tgz"
 # AWS: the machine's role needs secretsmanager:GetSecretValue on this one secret.
 TOKEN=$(aws secretsmanager get-secret-value --secret-id urd/cloud-token --query SecretString --output text)
-urd install --user ubuntu --enroll https://control.example.com "$TOKEN"
+urd-setup --user ubuntu --enroll https://control.example.com "$TOKEN"
 ```
 
 On Google Cloud, read it with `gcloud secrets versions access latest --secret=urd-cloud-token`. On Azure, use `az keyvault secret show --vault-name … --name urd-cloud-token --query value -o tsv`.

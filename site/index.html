@@ -312,7 +312,7 @@
       <h2>Install it in five minutes.</h2>
       <p class="lede">On a Mac or Linux, with Node.js 22.13 or later. The installer runs as administrator, so read it first: <a href="https://github.com/TobiZtark/urd/blob/main/docs/how-it-works.md#what-the-installer-changes">every file and setting it changes</a> is listed.</p>
       <div class="points">
-        <p><strong>Prefer a signed download?</strong> <a href="https://github.com/TobiZtark/urd/blob/main/docs/releases.md#checking-a-release-before-installing">Check and install a release</a>. Urd isn't on npm or Homebrew yet.</p>
+        <p><strong>Prefer a signed download?</strong> <a href="https://github.com/TobiZtark/urd/blob/main/docs/releases.md#checking-a-release-before-installing">Check and install a release</a>. On npm, only <code>@urd/urd</code> is ours. Urd isn't on Homebrew yet.</p>
         <p><strong>Want a harder wall?</strong> <code>sudo urd sandbox on</code> has your system stop commands from Claude Code, OpenCode, Codex, GitHub Copilot CLI and Gemini CLI from changing files outside your project, unless your Claude Code settings allow it (temporary folders and package caches stay open). Leaving the sandbox asks you, once a day for each program in each project.</p>
         <p><strong>Worried about an agent you don't know?</strong> <code>sudo urd lookout on</code> starts a small extra program, with administrator rights, that alerts you when an unknown program talks to an AI service it recognises and runs commands. You can stop it from your phone, with your fingerprint. It notices just after the fact, and <a href="https://github.com/TobiZtark/urd/blob/main/docs/how-it-works.md#the-lookout-agents-urd-doesnt-know">can miss some</a>.</p>
       </div>
@@ -320,12 +320,11 @@
     <div>
       <div class="code">
         <button type="button" class="copy" id="copy">Copy</button>
-<pre id="install-cmds">git clone https://github.com/TobiZtark/urd && cd urd
-npm install && npm run build
-sudo bash ./scripts/install-macos.sh
+<pre id="install-cmds">npm install -g @urd/urd
+sudo urd-setup
 urd doctor</pre>
       </div>
-      <p class="small" style="margin-top:10px">On Linux, use <code>install-linux.sh</code> in the third line.</p>
+      <p class="small" style="margin-top:10px">The same on Mac and Linux. If npm says <code>EACCES</code>, put <code>sudo</code> in front of the first line.</p>
       <div class="modes">
         <div class="mode shadow">
           <h3>Shadow mode (recommended)</h3>
