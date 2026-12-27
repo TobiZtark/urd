@@ -155,11 +155,11 @@ afterSecret:
 ```yaml
 unclear: rewrite        # a command Urd can't read goes back to the agent to write out plainly
                         # ask: ask you straight away
-leavingSandbox: daily   # leaving Claude Code's sandbox asks once a day in each project
+leavingSandbox: daily   # leaving the sandbox asks once a day for each program in each project
                         # ask: ask every time
 ```
 
-[Commands Urd can't read](how-it-works.md#commands-urd-cant-read), and [the sandbox](how-it-works.md#claude-codes-sandbox).
+[Commands Urd can't read](how-it-works.md#commands-urd-cant-read), and [the sandbox](how-it-works.md#the-sandbox).
 
 ## Snapshots
 

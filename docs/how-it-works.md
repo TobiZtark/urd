@@ -30,24 +30,37 @@ When a Claude Code session starts, Urd checks the hooks and permissions in your 
 
 Urd **never says yes by itself**. With no objection it says nothing, and your agent's own permission rules decide, in shadow mode too. When you approve something on your phone, or gave a time-limited, standing, trusted-session or let-it-cook approval that covers it, Urd passes your yes on and the agent doesn't ask you a second time.
 
-## Claude Code's sandbox
+## The sandbox
 
-Urd reads a command before it runs. It can't see what a compiled program does once it's started. The operating system can, so Urd can turn on Claude Code's own sandbox and look after it:
+Urd reads a command before it runs. It can't see what a compiled program does once it's started. The operating system can, so Urd can have it limit every command an agent runs:
 
 ```sh
 sudo urd sandbox on             # restart Claude Code afterwards
 sudo urd sandbox on --strict    # nothing leaves the sandbox, and .env can't be read inside it
-urd sandbox                     # is it on?
+urd sandbox                     # is it on, for which agents, and what may leave it today?
 sudo urd sandbox off
 ```
 
-With it on, commands Claude Code runs can change files in the project, in temporary folders and in package caches, and nowhere else. They can't read your SSH keys or cloud logins. Package registries are open; for other sites Claude Code asks. When Claude wants to run something outside the sandbox, **Urd asks you**, at your computer or on your phone: **once a day in each project**. After your yes, commands there can leave the sandbox for 24 hours without a question about that. Urd still checks each one, and asks or blocks as it would without a sandbox. To be asked every time, set `leavingSandbox: ask` in your policy; to never allow it, use `--strict`.
+With it on, commands can change files in the project, in temporary folders and in package caches, and nowhere else. They can't read your SSH keys or cloud logins.
 
-- **It's off until you turn it on**, because some things stop working inside it: git over SSH, cloud command-line tools, and some database drivers, for example. Claude then asks to run them outside.
-- The settings are in a root-owned file, so an agent can't change them. Your own Claude Code settings can still add folders, sites or excluded commands, and so can a project's, unless it's `--strict`.
-- It covers commands Claude Code runs in a shell. Its file tools, hooks and MCP servers run outside it; Urd's checks cover the first and the last.
-- **Linux** needs `bubblewrap` and `socat`. Inside the sandbox there, `git add -A` can fail on placeholder files the sandbox puts in the project; name the files, or let it run outside.
-- **Cursor** has its own sandbox, set in Cursor. **Antigravity** isn't sandboxed by Urd. Agents started with `urd run` get Urd's own.
+| Agent | Whose sandbox | Leaving it |
+|---|---|---|
+| Claude Code | its own, which Urd turns on and looks after | Urd asks you |
+| OpenCode, Codex, GitHub Copilot CLI, Gemini CLI | Urd's: just before a command runs, Urd changes it to the same command inside the sandbox | the agent puts `urd outside` in front of the command, and Urd asks you |
+| Cursor, Antigravity | their own, which you turn on in each | Urd asks you when the agent says a command will run outside |
+| Started with `urd run` | Urd's, around the whole agent. It protects secrets files, Urd and agents' settings, but lets files outside the project change | it can't |
+
+**One yes covers a program, in one project, for 24 hours.** Say yes to `adb`, and `adb` can run outside the sandbox there without another question, but nothing else can. Programs that run whatever they're given are covered together with it: `npm run deploy`, not every npm script. Where Urd can't tell which programs a command starts, your yes covers that exact command. Every command is still checked, and asked about or blocked as it would be without a sandbox. To be asked every time, set `leavingSandbox: ask` in your policy; to never allow it, use `--strict`.
+
+**Programs Urd can't read** are built programs, and scripts over 64 KB, in the project, a temporary folder or Downloads. Inside the sandbox they just run. Outside it, or with no sandbox at all, Urd asks first. Outside the sandbox, your yes covers the program as it is now: rebuilt or replaced, it asks again. With no sandbox it covers it for the day.
+
+- **It's off until you turn it on**, because some things stop working inside it: git over SSH, Docker, cloud command-line tools, and some database drivers, for example. The agent then asks to run them outside.
+- **The network.** Claude Code's sandbox opens package registries, and Claude Code asks about other sites. Urd's leaves the network open, so a program inside it could still send out files it can read, the project's `.env` included (not with `--strict`). Codex's own sandbox, where it's on, still applies as well.
+- **Urd checks that it's really used.** The four agents say afterwards which command they ran. If one stops running them in Urd's sandbox, after an update for example, you get an alert.
+- Inside Urd's sandbox a command also can't change git hooks or agents' settings in the project, start apps, or reach Docker, tmux or your SSH agent. If the agent works in your whole home folder instead of a project, only temporary folders and package caches can change.
+- The settings are in a root-owned file, so an agent can't change them. Your own Claude Code settings can still add folders, sites or excluded commands for Claude Code, and so can a project's, unless it's `--strict`.
+- It covers commands agents run in a shell. Their file tools, hooks and MCP servers run outside it; Urd's checks cover the first and the last.
+- **Linux** needs `bubblewrap` and `socat`. In Claude Code's sandbox there, `git add -A` can fail on placeholder files the sandbox puts in the project; name the files, or let it run outside.
 
 ## Is anything getting past the hook?
 
@@ -414,7 +427,7 @@ sudo urd rotate-keys --phone       # a new phone-link key; unpairs your phones, 
 
 Urd is a guardrail that reads every command before it runs, not a sandbox. It catches what a command line shows, and asks when it can't tell. A program that does something different from what its command line says gets past it. A real boundary for secrets needs the operating system to refuse the read: `urd run` adds the operating system's sandbox for agents without hooks, and `sudo urd lock` makes secrets files unchangeable.
 
-- **Scripts are read once, just before they run.** Shell, Python, Node, Perl and Ruby scripts the command runs are checked by their text (up to 64 KB). A script that changes between the check and the run, one over 64 KB, and a compiled program (`gcc x.c -o x && ./x`) aren't checked; [the sandbox](#claude-codes-sandbox) limits what they can do. After a yes on your phone, scripts are read again; after a yes in the agent's own window they can't be, because the agent runs the command itself. A Makefile's rules, the project files a script imports and pytest's `conftest.py` are read for the worst only: deleting your home folder, reading secrets, uploads, publishing, changing Urd.
+- **Scripts are read once, just before they run.** Shell, Python, Node, Perl and Ruby scripts the command runs are checked by their text (up to 64 KB). A script that changes between the check and the run, one over 64 KB, and a compiled program (`gcc x.c -o x && ./x`) aren't checked; [the sandbox](#the-sandbox) limits what they can do. After a yes on your phone, scripts are read again; after a yes in the agent's own window they can't be, because the agent runs the command itself. A Makefile's rules, the project files a script imports and pytest's `conftest.py` are read for the worst only: deleting your home folder, reading secrets, uploads, publishing, changing Urd.
 - **Containers and other machines.** What runs inside a container can't be seen, so Urd asks when one is given your home folder, the disk or Docker itself. Commands sent over `ssh` are read, but not what they start there.
 - **MCP tools are judged by name and arguments.** A tool that deletes things but calls itself `tidy` asks the first time only.
 - **Some whole-folder reads include secrets.** `grep -r` and `rg --hidden` over a folder holding a `.env` are caught; `tar czf out.tgz .` or `zip -r` aren't, unless they send the result somewhere.

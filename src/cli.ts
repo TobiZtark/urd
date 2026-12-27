@@ -1555,7 +1555,7 @@ async function doctor(args: string[]): Promise<number> {
         else bad(`Urd's own sandbox, for ${others.join(", ")}, doesn't hold here: ${t.why}`);
       }
     }
-  } else if (hs.installed) warn("Claude Code's sandbox is off, so a program that does something its command doesn't show can change any of your files. Turn it on with: sudo urd sandbox on");
+  } else if (hs.installed) warn("The sandbox is off, so a program that does something its command doesn't show can change any of your files. Turn it on with: sudo urd sandbox on");
   const cs = cursorHookStatus();
   if (cs.installed) {
     if (cs.failsClosed) ok(`Cursor is connected and blocks actions if Urd is down (${cs.file})`);

@@ -172,6 +172,8 @@ function linuxDoors(): string[] {
 export function linuxBox(r: BoxRules, cwd: string): string[] {
   const args = ["--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc"];
   const is = (p: string) => fs.existsSync(p);
+  // A new account may not have these yet, and a folder can't be opened up before it exists.
+  for (const d of [".cache", ".npm"]) if (r.write.includes(path.join(r.home, d))) fs.mkdirSync(path.join(r.home, d), { recursive: true, mode: 0o755 });
   for (const p of r.write) if (is(p)) args.push("--bind", p, p);
   for (const p of r.keep) if (is(p)) args.push("--ro-bind", p, p);
   const cover = (p: string) => {

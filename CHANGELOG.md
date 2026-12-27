@@ -2,6 +2,17 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.36.0: a sandbox for more agents, and smaller yeses
+
+If the sandbox is on, it covers these agents as soon as you update. `urd sandbox` shows which.
+
+- **The sandbox now covers OpenCode, Codex, GitHub Copilot CLI and Gemini CLI** as well as Claude Code. Just before one of their commands runs, Urd changes it to the same command inside Urd's own sandbox. Tried with each of the real programs. If one ever stops running its commands there, you get an alert.
+- **Leaving the sandbox: one yes for each program, not for everything.** A yes used to let an agent run any command outside the sandbox in that project for 24 hours, if Urd found nothing wrong with it. Now it covers the programs you were asked about: `adb`, or `npm run deploy`. Expect a few more questions in your first hour in a project, then the same quiet. Let it cook works as before.
+- **Cursor and Antigravity:** when one says a command will run outside its own sandbox, Urd asks you, the same way.
+- **Programs Urd can't read** (built ones, and scripts over 64 KB, in the project, a temporary folder or Downloads) run freely inside the sandbox. Outside it, or without one, Urd asks first. This applies to every agent.
+- `urd sandbox` lists what may leave today, and `urd doctor` tries Urd's sandbox to make sure it holds.
+- Yeses from before the update don't carry over: you're asked again.
+
 ## 0.35.1: a key where a name should be
 
 - **When an agent is shown a secrets file with its values hidden, a key written where a setting's name belongs is hidden too.** If it looked regular enough, it could be shown before. That's rare: it needs a line like `<the key>=1`. Found by our own test of random files.

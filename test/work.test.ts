@@ -63,10 +63,10 @@ const hook = async (command: string, o: { cwd?: string; session?: string; out?: 
 const ran = (id: string) => post("/hook/claude-code", { hook_event_name: "PostToolUse", tool_name: "Bash", tool_use_id: id, tool_input: {}, tool_response: { stdout: "" }, cwd: proj, session_id: "s1" });
 const token = () => fs.readFileSync(controlTokenPath(urdDir), "utf8").trim();
 
-test("leaving the sandbox is asked once a day for each project, and every command is still checked", async () => {
+test("leaving the sandbox is asked once a day for each program in each project, and every command is still checked", async () => {
   const a = await hook("adb devices", { out: true });
   assert.equal(a.decision, "ask");
-  assert.match(a.reason, /won't ask about leaving the sandbox in proj again for 24 hours/);
+  assert.match(a.reason, /won't ask about adb in proj again for 24 hours/);
   assert.equal((await hook("adb shell ls", { out: true })).decision, "ask", "asking isn't a yes: it hasn't run");
   await ran(a.id);
   assert.equal((await hook("adb shell ls", { out: true, cwd: path.join(proj, "sub") })).decision, "pass");

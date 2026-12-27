@@ -92,7 +92,7 @@ sudo urd lock ~/code/my-project
 
 To edit one later: `sudo urd unlock ~/code/my-project/.env`.
 
-## 5. Turn on the sandbox for Claude Code
+## 5. Turn on the sandbox
 
 Urd reads a command before it runs, but can't see what a compiled program does once it's started. The operating system can:
 
@@ -100,9 +100,9 @@ Urd reads a command before it runs, but can't see what a compiled program does o
 sudo urd sandbox on        # then restart Claude Code; urd sandbox shows its state
 ```
 
-Claude Code's commands then can't change files outside your project (apart from temporary folders, package caches and any your Claude Code settings add), or read your SSH keys and cloud logins. Leaving the sandbox asks you. It's off until you turn it on, because a few things, such as git over SSH, have to ask to run outside it. [More about it](how-it-works.md#claude-codes-sandbox).
+Commands from Claude Code, OpenCode, Codex, GitHub Copilot CLI and Gemini CLI then can't change files outside your project (apart from temporary folders, package caches and any your Claude Code settings add), or read your SSH keys and cloud logins. Cursor and Antigravity have their own sandbox: turn it on in each. Leaving the sandbox asks you. It's off until you turn it on, because a few things, such as git over SSH, have to ask to run outside it. [More about it](how-it-works.md#the-sandbox).
 
-Some commands have to run outside the sandbox (Android tools and git over SSH, for example). Urd asks once a day in each project.
+Some commands have to run outside the sandbox (Android tools and git over SSH, for example). Urd asks once a day for each program in each project.
 
 ### Going to bed? Let it cook
 
