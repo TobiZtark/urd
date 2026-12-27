@@ -504,22 +504,61 @@ export class Ledger {
     return { calls: c.calls, asked: c.asked ?? 0, blocked: c.blocked ?? 0, undoable: undoable.n, agents, projects };
   }
 
+  /** Of the questions in a range, how many went ahead on a yes you gave earlier (Let it cook, a trusted session, always allowed). */
+  answeredEarlier(sinceIso: string): number {
+    const r = this.db
+      .prepare(
+        `SELECT COUNT(DISTINCT json_extract(input, '$.of')) AS n FROM entries WHERE tool = 'Approval' AND ts >= ? AND json_extract(input, '$.answer') = 'allow'
+           AND COALESCE(json_extract(input, '$.allowance'), json_extract(input, '$.grant'), json_extract(input, '$.trust'), json_extract(input, '$.work'), json_extract(input, '$.shadow')) IS NOT NULL`,
+      )
+      .get(sinceIso) as { n: number };
+    return r.n;
+  }
+
+  /** Commands sent back to the agent to be written plainly: not run, but not dangerous either. */
+  sentBack(sinceIso: string): number {
+    return (this.db.prepare("SELECT COUNT(*) AS n FROM entries WHERE decision = 'deny' AND ts >= ? AND summary LIKE 'Sent back to be written plainly%'").get(sinceIso) as { n: number }).n;
+  }
+
+  /** How many calls each agent made in each folder, for a row of time slots. */
+  countSlots(edges: string[]): Array<Array<{ agent: string; cwd: string | null; n: number }>> {
+    const q = this.db.prepare(`SELECT agent, cwd, COUNT(*) AS n FROM entries WHERE ts >= ? AND ts < ? AND ${Ledger.CALLS} GROUP BY agent, cwd`);
+    return edges.slice(0, -1).map((from, i) => q.all(from, edges[i + 1]!) as Array<{ agent: string; cwd: string | null; n: number }>);
+  }
+
+  /** Questions and blocks in a range, newest first. */
+  notable(sinceIso: string, untilIso: string, limit: number): LedgerEntry[] {
+    return this.db
+      .prepare(`SELECT * FROM entries WHERE ts >= ? AND ts < ? AND decision IN ('ask', 'deny') AND ${Ledger.CALLS} ORDER BY seq DESC LIMIT ?`)
+      .all(sinceIso, untilIso, limit) as unknown as LedgerEntry[];
+  }
+
+  /** Calls after an entry, oldest first; the newest ones if there are more than `limit`. */
+  callsAfter(after: number, sinceIso: string, limit: number): LedgerEntry[] {
+    return (this.db.prepare(`SELECT * FROM entries WHERE seq > ? AND ts >= ? AND ${Ledger.CALLS} ORDER BY seq DESC LIMIT ?`).all(after, sinceIso, limit) as unknown as LedgerEntry[]).reverse();
+  }
+
+  /** Folders agents have worked in since a time. */
+  foldersSince(sinceIso: string): string[] {
+    return (this.db.prepare(`SELECT DISTINCT cwd FROM entries WHERE ts >= ? AND cwd IS NOT NULL AND ${Ledger.CALLS} LIMIT 500`).all(sinceIso) as Array<{ cwd: string }>).map((r) => r.cwd);
+  }
+
   /** Sessions active in a range, newest first, a page at a time. */
-  sessions(sinceIso: string, offset: number, limit: number): Array<{ agent: string; session_id: string | null; cwd: string | null; first_ts: string; last_ts: string; last_seq: number; calls: number; asked: number; blocked: number; undoable: number }> {
+  sessions(sinceIso: string, offset: number, limit: number, untilIso = "9999"): Array<{ agent: string; session_id: string | null; cwd: string | null; first_ts: string; last_ts: string; last_seq: number; calls: number; asked: number; blocked: number; undoable: number }> {
     return this.db
       .prepare(
         `SELECT agent, session_id, cwd, MIN(ts) AS first_ts, MAX(ts) AS last_ts, MAX(seq) AS last_seq, COUNT(*) AS calls,
                 SUM(decision = 'ask') AS asked, SUM(decision = 'deny') AS blocked,
                 SUM(seq IN (SELECT json_extract(input, '$.for') FROM entries WHERE tool = 'Snapshot' AND json_extract(input, '$.skipped') IS NULL)) AS undoable
-           FROM entries WHERE ts >= ? AND ${Ledger.CALLS}
+           FROM entries WHERE ts >= ? AND ts < ? AND ${Ledger.CALLS}
           GROUP BY agent, session_id, cwd ORDER BY last_seq DESC LIMIT ? OFFSET ?`,
       )
-      .all(sinceIso, limit, offset) as never;
+      .all(sinceIso, untilIso, limit, offset) as never;
   }
 
   /** How many sessions a range has (for paging). */
-  sessionCount(sinceIso: string): number {
-    return (this.db.prepare(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM entries WHERE ts >= ? AND ${Ledger.CALLS} GROUP BY agent, session_id, cwd)`).get(sinceIso) as { n: number }).n;
+  sessionCount(sinceIso: string, untilIso = "9999"): number {
+    return (this.db.prepare(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM entries WHERE ts >= ? AND ts < ? AND ${Ledger.CALLS} GROUP BY agent, session_id, cwd)`).get(sinceIso, untilIso) as { n: number }).n;
   }
 
   /** The calls in one session worth showing (not everyday ones), or all of them, newest first. */
@@ -544,12 +583,13 @@ export class Ledger {
   }
 
   /** One page of the record, filtered, newest first. `before` is the last page's oldest entry. */
-  page(f: { since?: string; agent?: string; session?: string; cwd?: string; show?: string; q?: string; search?: ParsedQuery; notes?: boolean; tool?: string; before?: number; seq?: number; limit: number }): LedgerEntry[] {
+  page(f: { since?: string; until?: string; agent?: string; session?: string; cwd?: string; show?: string; q?: string; search?: ParsedQuery; notes?: boolean; tool?: string; before?: number; seq?: number; limit: number }): LedgerEntry[] {
     const where: string[] = ["decision != 'ran'"];
     const args: Array<string | number> = [];
     // One entry only: does it match? (saved searches, as each call is recorded)
     if (f.seq !== undefined) where.push("seq = ?"), args.push(f.seq);
     if (f.since) where.push("ts >= ?"), args.push(f.since);
+    if (f.until) where.push("ts < ?"), args.push(f.until);
     if (f.before !== undefined) where.push("seq < ?"), args.push(f.before);
     if (f.agent) where.push("agent = ?"), args.push(f.agent);
     if (f.session !== undefined) where.push("session_id IS ?"), args.push(f.session || (null as never));

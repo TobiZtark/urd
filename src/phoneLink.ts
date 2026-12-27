@@ -192,7 +192,7 @@ export interface PhoneLinkOptions {
   /** How long to wait for an answer from the phone. */
   approvalTimeoutMs?: number;
   /** A question from a phone, such as a search of the record. The answer goes back to that phone only. */
-  onQuery?: (q: { type: string; q?: string; before?: number; phoneId: string; phoneName: string }) => Record<string, unknown> | Promise<Record<string, unknown>>;
+  onQuery?: (q: { type: string; q?: string; before?: number; after?: number; since?: string; until?: string; edges?: number[]; seq?: number; offset?: number; view?: boolean; phoneId: string; phoneName: string }) => Record<string, unknown> | Promise<Record<string, unknown>>;
 }
 
 export class PhoneLink {
@@ -564,14 +564,21 @@ export class PhoneLink {
       return `answer: ${decision}`;
     }
     // A question, such as a search of the record. Read-only; the answer goes to the phone that asked.
-    if (m.kind === "query" && msg.type === "search" && this.opts.onQuery) {
+    if (m.kind === "query" && ["search", "live", "activity", "sessions", "action"].includes(String(msg.type)) && this.opts.onQuery) {
       const requestId = typeof msg.requestId === "string" ? msg.requestId.slice(0, 64) : "";
       let answer: Record<string, unknown>;
       try {
         answer = await this.opts.onQuery({
-          type: "search",
+          type: String(msg.type),
           q: typeof msg.q === "string" ? msg.q.slice(0, 300) : "",
           before: typeof msg.before === "number" ? msg.before : undefined,
+          after: typeof msg.after === "number" ? msg.after : undefined,
+          since: typeof msg.since === "string" ? msg.since.slice(0, 40) : undefined,
+          until: typeof msg.until === "string" ? msg.until.slice(0, 40) : undefined,
+          edges: Array.isArray(msg.edges) ? msg.edges.filter((x): x is number => typeof x === "number" && Number.isFinite(x)).slice(0, 200) : undefined,
+          seq: typeof msg.seq === "number" ? msg.seq : undefined,
+          offset: typeof msg.offset === "number" && msg.offset > 0 ? Math.floor(msg.offset) : undefined,
+          view: msg.view === true,
           phoneId: phone.id,
           phoneName: phone.name,
         });
@@ -579,7 +586,7 @@ export class PhoneLink {
         answer = { error: (e as Error).message };
       }
       await this.sendTo(phone.id, "result", { type: "result", requestId, ...answer }, 300);
-      return "query: search";
+      return `query: ${String(msg.type)}`;
     }
     // Hours without questions, or a yes ahead of time: only from a phone that proves it was your finger.
     if (m.kind === "command" && (msg.type === "work" || msg.type === "work-allow") && !phone.fp) return "ignored: letting an agent work needs a phone paired with a fingerprint or face (sudo urd pair)";

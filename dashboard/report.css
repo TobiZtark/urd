@@ -1,0 +1,4 @@
+body{font:12px/1.45 -apple-system,"Segoe UI",sans-serif;margin:32px;color:#111}table,button{font:inherit}h1{font-size:20px;margin:0 0 4px}p{margin:4px 0}
+table{border-collapse:collapse;width:100%;margin-top:16px}th,td{border-bottom:1px solid #ddd;padding:6px 8px;text-align:left;vertical-align:top}th{font-size:11px;color:#555}
+code{font:11px ui-monospace,Menlo,monospace;overflow-wrap:anywhere;color:#444}.bad{color:#a11}button{margin:12px 0;padding:8px 14px}
+@media print{button{display:none}body{margin:0}thead{display:table-header-group}tr{break-inside:avoid}}

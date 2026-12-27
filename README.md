@@ -21,8 +21,9 @@ It runs on your machine, approvals can come from your phone, and if Urd can't ch
 | `rm -rf build`, `git push --force`, read `.env`, `DROP TABLE`, `aws s3 rm --recursive` | Asks you first, in plain words: what it does, why that matters, whether it can be undone |
 | `rm -rf ~`, change Urd or the agent's own settings, wipe a disk | Blocks it |
 
-- **Approve from your phone.** When you're away, requests go to your phone, end-to-end encrypted. See the exact command and the file changes, then Approve or Deny. Your fingerprint or face signs each Approve, and your computer checks it against the exact request. Approve an agent's plan once and let it work on it for a while. One button stops every agent.
+- **Approve from your phone.** When you're away, requests go to your phone, end-to-end encrypted. See the exact command and the file changes, then Approve or Deny. Your fingerprint or face signs each Approve, and your computer checks it against the exact request. Approve an agent's plan once and let it work on it for a while. Two taps stop every agent.
 - **Going to bed? Let it cook.** Tap **Let it cook…** on your phone, or run `sudo urd cook 8`: one yes covers an agent in one project for hours, or until morning. What can be undone goes ahead and is recorded. Secrets, sending data out, publishing and admin access aren't run: they're saved in a list for you, and the agent carries on with the rest. [What goes ahead and what doesn't](docs/how-it-works.md#let-it-cook).
+- **See it happen.** The dashboard and the phone app draw your projects and agents, and every command moving out as far as it would go: inside its project, into your computer, out to the internet, or to your passwords. What needs you waits at the edge, and what's blocked is stopped there. A list next to it has the same entries, and the last 24 hours can be replayed. [How to read it](docs/how-it-works.md#the-dashboard-and-the-phone-app).
 - **Smaller yeses too.** Approve one command, file or tool for 10 minutes or for good.
 - **Undo.** Urd saves a copy before changes, so `urd undo` puts files back, or rolls back everything one agent session did. Folder snapshots leave out secrets files unless you ask for them.
 - **Shadow mode, for a quiet start.** For the first 48 hours Urd doesn't ask about everyday actions, only records them, then suggests a policy that fits how you work, so the questions that remain are worth reading. Dangerous actions are still blocked, and secrets, sending data out and pushes to protected branches still ask.
@@ -59,7 +60,7 @@ The [quick start](docs/quick-start.md) walks through trying it, connecting your 
 
 ```
 urd doctor              Check the setup
-urd dashboard           See what your agents did
+urd dashboard           See what your agents are doing, and what they did
 urd log / urd search    Look through the record (urd search deleted 7d, agent:cursor)
 urd undo ENTRY          Put files back as they were before an action
 urd diff ENTRY          See what a file change changed
@@ -89,7 +90,7 @@ sudo urd sandbox on     Run Claude Code's commands in the system's sandbox
 
 ## Status
 
-Version 0.32, in beta. Used daily with Claude Code, Cursor and Antigravity on macOS, and tested on Linux. OpenCode, Codex, GitHub Copilot CLI and Gemini CLI are new since 0.30. Found a way around Urd? Please report it privately; see [SECURITY.md](SECURITY.md).
+Version 0.33, in beta. Used daily with Claude Code, Cursor and Antigravity on macOS, and tested on Linux. OpenCode, Codex, GitHub Copilot CLI and Gemini CLI are new since 0.30. Found a way around Urd? Please report it privately; see [SECURITY.md](SECURITY.md).
 
 ## License
 

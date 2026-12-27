@@ -825,6 +825,50 @@ test("the phone can end a trusted session and shadow mode", async () => {
   assert.equal(((await request(ep, "GET", "/status")).json as any).shadow, null);
 });
 
+/** Ask the computer something, the way the phone app does, and wait for the answer. */
+async function askComputer(q: Record<string, unknown>): Promise<Record<string, any>> {
+  const requestId = nodeCrypto.randomUUID();
+  await sealedReply(phone, "query", { ...q, requestId });
+  for (let i = 0; i < 100; i++) {
+    const m = (await nextMessages(phone)).find((x) => x.type === "result" && x.requestId === requestId);
+    if (m) return m;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error(`no answer to ${String(q.type)}`);
+}
+
+test("the phone's picture, history and details come from the computer, masked, small enough to send, and change nothing", async () => {
+  const secret = "ghp_" + "a1B2".repeat(9);
+  await hook(`echo ${secret}`);
+  await hook("rm -rf ~");
+  const before = ((await request(ep, "GET", "/log?n=1")).json as any).entries[0].seq;
+  const live = await askComputer({ type: "live", after: 0 });
+  assert.ok(live.agents.length && live.actions.length && live.first);
+  const blocked = live.held.find((h: any) => h.held === "blocked");
+  assert.equal(blocked.cmd, "rm -rf ~");
+  const now = Date.now(), day = await askComputer({ type: "activity", edges: Array.from({ length: 145 }, (_, i) => now + 60_000 - (144 - i) * 600_000) });
+  assert.equal(day.slots.length, 144);
+  assert.ok(day.blocked >= 1);
+  const sessions = await askComputer({ type: "sessions", since: "1970-01-01T00:00:00Z" });
+  assert.ok(sessions.total >= 1 && sessions.sessions[0].name && Array.isArray(sessions.sessions[0].actions));
+  const found = await askComputer({ type: "search", q: "echo", view: true });
+  assert.ok(found.actions.some((a: any) => /^echo/.test(a.cmd)));
+  assert.ok((await askComputer({ type: "search", q: "echo" })).entries.length, "a phone app from before still gets what it understands");
+  const one = await askComputer({ type: "action", seq: found.actions[0].seq });
+  assert.match(one.full, /^echo/);
+  assert.match((await askComputer({ type: "action", seq: 99_999_999 })).error, /isn't in the record/);
+  for (const [name, x] of Object.entries({ live, day, sessions, found, one })) {
+    assert.doesNotMatch(JSON.stringify(x), new RegExp(secret), "secrets are masked");
+    assert.ok(x.blob.length < 32 * 1024, `${name}: the relay takes messages up to 32 KB`);
+  }
+  assert.equal(((await request(ep, "GET", "/log?n=1")).json as any).entries[0].seq, before, "looking adds nothing to the record");
+  // Anything else sent as a question is ignored.
+  await sealedReply(phone, "query", { type: "resume", requestId: "x" });
+  await sealedReply(phone, "query", { type: "undo", requestId: "y", seq: 1 });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal((await nextMessages(phone)).filter((m) => m.type === "result").length, 0);
+});
+
 test("the phone app opens a pairing link even when it's already paired", async () => {
   const app = await (await fetch(RELAY + "/app.js")).text();
   const boot = app.slice(app.indexOf("const m = /^"));

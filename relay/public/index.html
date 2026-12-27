@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f1a1f">
+  <meta name="theme-color" content="#080d1b">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Urd</title>
@@ -15,8 +15,15 @@
 </head>
 <body>
   <header class="top">
-    <img class="brand" src="/logo-dark.svg" alt="Urd" width="74" height="24">
-    <span id="conn" class="conn">Connecting…</span>
+    <div class="bar">
+      <img class="brand" src="/logo-dark.svg" alt="Urd" width="68" height="22">
+      <div id="views" class="seg small" role="group" aria-label="Show as" hidden>
+        <button type="button" data-view="map">Picture</button>
+        <button type="button" data-view="list">List</button>
+      </div>
+      <button id="go-settings" class="round" type="button" aria-label="Settings and permissions" hidden><svg width="21" height="21" viewBox="0 0 21 21" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M2 6h9M17 6h2M2 15h3M11 15h8"/><circle cx="14" cy="6" r="2.6"/><circle cx="8" cy="15" r="2.6"/></svg></button>
+    </div>
+    <p id="state" class="state" hidden><i aria-hidden="true"></i><strong id="conn">Connecting…</strong><span id="fresh"></span></p>
   </header>
 
   <main>
@@ -45,145 +52,123 @@
       </div>
     </section>
 
-    <section id="view-main" hidden>
-      <div class="status">
+    <div id="view-main" hidden>
+      <section id="tab-now">
         <h1 id="hero-state">All quiet</h1>
-        <p id="hero-sub" class="muted"></p>
-        <dl class="facts">
-          <div><dt>Actions</dt><dd id="st-calls">0</dd></div>
-          <div><dt>Needed you</dt><dd id="st-asked">0</dd></div>
-          <div><dt>Blocked</dt><dd id="st-blocked">0</dd></div>
-        </dl>
-        <p class="muted small">In the last hour.</p>
-      </div>
-
-      <div class="route">
-        <p class="label">Where requests go</p>
-        <div class="modes" role="radiogroup" aria-label="Where requests go">
-          <button data-mode="here" role="radio">My computer</button>
-          <button data-mode="auto" role="radio">Automatic</button>
-          <button data-mode="away" role="radio">This phone</button>
+        <p id="hero-sub" class="sub"></p>
+        <div id="install-hint" class="strip plain" hidden><p>On iPhone, tap Share, then Add to Home Screen, and open Urd from there to get notifications.</p></div>
+        <div id="notify-box" class="strip quiet" hidden>
+          <p><strong>Notifications are off</strong>, so this phone won't tell you when an agent needs your approval.</p>
+          <button id="btn-notify" class="btn main" type="button">Turn on notifications</button>
         </div>
-        <p class="muted small" id="mode-help"></p>
-      </div>
-
-      <div id="install-hint" class="note" hidden>On iPhone, tap Share, then Add to Home Screen, and open Urd from there to get notifications.</div>
-      <div id="notify-box" hidden>
-        <p class="note">Notifications are off, so this phone won't buzz when an agent needs your approval.</p>
-        <button id="btn-notify" class="btn wide">Turn on notifications</button>
-      </div>
-      <div id="control-note" class="note" hidden></div>
-
-      <section id="sec-waiting" class="block" hidden>
-        <h2>Needs you now</h2>
-        <div id="approvals"></div>
+        <div id="asking" class="stack"></div>
+        <div id="alerts" class="stack"></div>
+        <div id="first"></div>
+        <div id="old" class="strip plain" hidden><p id="old-say"></p></div>
+        <div id="now-map">
+          <canvas id="map" role="img" aria-label="Your agents and what they ask to do. The list shows the same things."></canvas>
+          <div id="chips" class="chips" role="group" aria-label="Projects"></div>
+        </div>
+        <div id="now-list" hidden></div>
+        <div id="unchecked" class="stack"></div>
+        <div id="notices" class="stack"></div>
       </section>
 
-      <section id="sec-alerts" class="block" hidden>
-        <h2>Worth a look</h2>
-        <div id="alerts" class="list"></div>
+      <section id="tab-waiting" hidden>
+        <h1 id="wait-head"></h1>
+        <p id="wait-sub" class="sub"></p>
+        <div id="wait-list"></div>
+        <button id="btn-deny-all" class="btn wide" type="button" hidden>Deny everything asking now</button>
       </section>
 
-      <section id="sec-unchecked" class="block" hidden>
-        <h2>Not checked by Urd</h2>
-        <div id="unchecked" class="list"></div>
+      <section id="tab-day" hidden>
+        <h1>Last 24 hours</h1>
+        <p id="day-sub" class="sub"></p>
+        <div id="day-body">
+          <div id="ring-box"><div id="ring"></div><p id="ring-mid"></p></div>
+          <button id="btn-replay" class="btn main wide" type="button" hidden>Replay it</button>
+          <div id="day-list"></div>
+          <section id="sec-digest" hidden>
+            <h2>Your daily summary</h2>
+            <div id="digest" class="digest"></div>
+          </section>
+        </div>
+        <div id="replay" hidden>
+          <p class="tag">Replay, not live</p>
+          <canvas id="replay-map" role="img" aria-label="The last 24 hours, played back. The list shows the same things."></canvas>
+          <div id="player" class="player"></div>
+        </div>
       </section>
 
-      <section id="sec-stops" class="block" hidden>
-        <h2>Stopped</h2>
-        <div id="stops" class="list"></div>
-      </section>
-
-      <section id="sec-shadow" class="block" hidden>
-        <h2>Shadow mode</h2>
-        <div id="shadow" class="list"></div>
-      </section>
-
-      <section id="sec-work" class="block" hidden>
-        <h2>Let it cook</h2>
-        <div id="work" class="list"></div>
-      </section>
-
-      <section id="sec-skipped" class="block" hidden>
-        <h2>Saved for you</h2>
-        <div id="skipped" class="list"></div>
-      </section>
-
-      <section id="sec-trusts" class="block" hidden>
-        <h2>Trusted sessions</h2>
-        <div id="trusts" class="list"></div>
-      </section>
-
-      <section id="sec-grants" class="block" hidden>
-        <h2>Approved for a while</h2>
-        <div id="grants" class="list"></div>
-      </section>
-
-      <section id="sec-allow" class="block" hidden>
-        <h2>Always allowed</h2>
-        <div id="allow" class="list"></div>
-      </section>
-
-      <section id="sec-digest" class="block" hidden>
-        <h2>Your daily summary</h2>
-        <div id="digest" class="digest"></div>
-      </section>
-
-      <section class="block">
-        <h2>Recent decisions</h2>
-        <div id="decisions" class="list"><p class="muted empty">When an agent needs you, it shows up here.</p></div>
-      </section>
-
-      <section class="block" id="sec-search">
-        <h2>Search what agents did</h2>
-        <form id="search-form" class="search" role="search">
-          <input type="search" id="search-q" placeholder="deleted, .env, cursor blocked 7d" enterkeyhint="search" autocomplete="off" aria-label="Search the record on your computer">
+      <section id="tab-history" hidden>
+        <h1 class="hide">History</h1>
+        <form id="search-form" class="searchbox" role="search">
+          <svg width="17" height="17" viewBox="0 0 17 17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="m11 11 4 4"/></svg>
+          <input type="search" id="search-q" placeholder="deleted, .env, blocked 7d" enterkeyhint="search" autocomplete="off" aria-label="Search the record on your computer">
         </form>
-        <p class="muted small" id="search-said"></p>
-        <div id="search-results" class="list"></div>
-        <div class="search-more">
-          <button id="search-older" class="btn text" type="button" hidden>Older results</button>
-          <button id="search-save" class="btn text" type="button" hidden>Alert me when this happens</button>
+        <div id="range" class="seg" role="group" aria-label="Time">
+          <button type="button" data-range="today">Today</button>
+          <button type="button" data-range="7d">7 days</button>
+          <button type="button" data-range="30d">30 days</button>
+          <button type="button" data-range="all">All time</button>
         </div>
-      </section>
-
-      <section class="block" id="sec-watches" hidden>
-        <h2>Saved searches</h2>
-        <p class="muted small">You get an alert when an agent does one of these.</p>
-        <div id="watches" class="list"></div>
-      </section>
-
-      <section class="block" id="sec-quick" hidden>
-        <h2>Quick actions</h2>
-        <div class="quick">
-          <button id="btn-deny-all" class="btn wide">Deny everything waiting</button>
-          <button id="btn-end-grants" class="btn wide">End approvals for a while</button>
-          <button id="btn-mute" class="btn wide">Mute alerts for an hour</button>
+        <p id="story" class="sub"></p>
+        <div id="ribs"></div>
+        <div id="kinds" class="seg" role="group" aria-label="Group by">
+          <button type="button" data-kind="sessions">Sessions</button>
+          <button type="button" data-kind="all">Everything</button>
         </div>
+        <div id="search-said"></div>
+        <div id="hist-list"></div>
+        <button id="search-older" class="btn wide" type="button" hidden>Show older</button>
       </section>
 
-      <details class="settings">
-        <summary>Settings</summary>
+      <section id="tab-settings" hidden>
+        <h1>Settings and permissions</h1>
+        <h2>Where requests go</h2>
+        <div class="seg modes" role="radiogroup" aria-label="Where requests go">
+          <button type="button" data-mode="here" role="radio">My computer</button>
+          <button type="button" data-mode="auto" role="radio">Automatic</button>
+          <button type="button" data-mode="away" role="radio">This phone</button>
+        </div>
+        <p class="sub" id="mode-help"></p>
+        <div id="settings"></div>
+        <h2>This phone</h2>
         <label class="switch"><input type="checkbox" id="set-fp"><span>Ask for my fingerprint or face before approving</span></label>
-        <p class="muted small" id="fp-note"></p>
-        <p class="muted small" id="phone-info"></p>
-        <button id="btn-unpair" class="btn wide danger-text">Unpair this phone</button>
-      </details>
-    </section>
+        <p class="fine" id="fp-note"></p>
+        <button id="btn-mute" class="btn wide" type="button">Mute alerts for an hour</button>
+        <p class="fine" id="phone-info"></p>
+        <button id="btn-unpair" class="btn wide danger" type="button">Unpair this phone</button>
+      </section>
+    </div>
 
-    <p id="error" class="error" hidden></p>
+    <p id="error" class="error" role="alert" hidden></p>
   </main>
 
   <footer id="dock" class="dock" hidden>
-    <button id="btn-freeze" class="btn stop wide">Stop all agents</button>
-    <button id="btn-resume" class="btn wide" hidden>Let all agents run again</button>
+    <div id="toast" role="status" hidden><p id="control-note"></p><button id="toast-ok" type="button">OK</button></div>
+    <div class="stops">
+      <button id="btn-freeze" class="btn danger" type="button">Stop…</button>
+      <button id="btn-resume" class="btn main" type="button" hidden>Let all agents run again</button>
+    </div>
+    <nav class="seg" aria-label="Sections">
+      <button type="button" data-tab="now">Now</button>
+      <button type="button" data-tab="waiting">Waiting <b id="n-waiting"></b></button>
+      <button type="button" data-tab="day">24 hours</button>
+      <button type="button" data-tab="history">History</button>
+    </nav>
   </footer>
 
+  <div id="review" role="dialog" aria-modal="true" aria-label="The action" hidden>
+    <div class="review-top"><span id="review-state"></span><button id="review-close" class="btn link" type="button">Close</button></div>
+    <div id="review-body"></div>
+  </div>
+
   <div id="sheet-scrim" class="scrim" hidden></div>
-  <div id="sheet" class="sheet" role="dialog" aria-modal="true" hidden>
+  <div id="sheet" class="bottom" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
     <h2 id="sheet-title">Stop</h2>
     <div id="sheet-options"></div>
-    <button id="sheet-cancel" class="btn wide">Cancel</button>
+    <button id="sheet-cancel" class="btn wide" type="button">Cancel</button>
   </div>
 </body>
 </html>

@@ -52,7 +52,7 @@ Then look at the record:
 
 ```sh
 urd log            # the latest entries
-urd dashboard      # the same in your browser
+urd dashboard      # the same in your browser, live
 ```
 
 If you chose shadow mode, see what it's learned at any time, and apply its suggestions when it ends:

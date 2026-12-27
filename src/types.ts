@@ -31,6 +31,9 @@ export interface ToolCall {
   tool_name: string;
   tool_input: Record<string, unknown>;
   tool_use_id?: string;
+  /** Claude Code: the helper this call came from, when it came from one. Only used to draw it. */
+  agent_id?: string;
+  agent_type?: string;
   /** Added by Urd before a publish: every file the package would contain. */
   urd_publish?: { files: string[] | null };
   /** Added by Urd: the project's package.json scripts, so `npm run x` is checked by what x runs. */

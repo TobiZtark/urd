@@ -117,9 +117,10 @@ test("filters and search run in the database", async () => {
 });
 
 test("the page asks for new entries only, and loads no more than one screen at the start", () => {
-  const page = fs.readFileSync(new URL("../../dashboard/index.html", import.meta.url), "utf8");
-  assert.doesNotMatch(page, /\/log\?n=1000/);
-  assert.match(page, /\/log\?n=200&after=/);
+  const page = fs.readFileSync(new URL("../../dashboard/app.js", import.meta.url), "utf8");
+  assert.doesNotMatch(page, /\/log\?/);
+  assert.match(page, /\/live\?after=/);
+  assert.match(page, /PAGE = 50, SESS = 20/);
 });
 
 test("the daily digest counts a busy day in full, not just the last few thousand entries", async () => {

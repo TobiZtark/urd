@@ -14,13 +14,13 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { analyzeShell, programName } from "./shell.js";
+import { answersIn, EARLIER_YES, SENT_BACK } from "./daemon/answers.js";
 import { agentLabel, redactSecrets } from "./explain.js";
 import type { LedgerEntry } from "./ledger.js";
 import { userHome } from "./paths.js";
 import type { ToolCall, Verdict } from "./types.js";
 
 /** A command Urd couldn't read, sent back for the agent to write plainly: not a block. */
-const SENT_BACK = /^Sent back to be written plainly/;
 
 // ---------------------------------------------------------------------------
 // Network domains
@@ -314,14 +314,7 @@ export function digestFacts(entries: Array<LedgerEntry & { explain?: string | nu
   const approvals = recent.filter((e) => e.tool === "Approval");
   // A question can have more than one answer on record: moved from the phone to the computer, or saved
   // for later and approved afterwards. A yes counts as a yes; otherwise the last real answer does.
-  type Answer = { of?: number; answer?: string } & Record<string, unknown>;
-  const answers = new Map<number, Answer>();
-  for (const x of approvals) {
-    const a = JSON.parse(x.input) as Answer;
-    if (typeof a.of !== "number" || a.answer === "moved" || answers.get(a.of)?.answer === "allow") continue;
-    answers.set(a.of, a);
-  }
-  const EARLIER = ["allowance", "grant", "trust", "work", "shadow"];
+  const answers = answersIn(approvals);
   const by = new Map<string, { agent: string; project: string; calls: number }>();
   for (const e of calls) {
     const project = e.cwd ? path.basename(e.cwd) : "unknown folder";
@@ -337,7 +330,7 @@ export function digestFacts(entries: Array<LedgerEntry & { explain?: string | nu
     const outcome = e.decision === "deny" && SENT_BACK.test(e.summary) ? "sent back to be written plainly" : e.decision === "deny" ? "blocked by Urd" : ans === "allow" ? "approved by you" : ans === "abandoned" ? "may have run (the agent stopped waiting)" : ans === "later" ? "not run, saved for you" : ans ? "denied" : "asked in the terminal";
     if (ans === "allow") {
       approved++;
-      if (EARLIER.some((k) => answer?.[k] !== undefined)) approvedEarlier++;
+      if (EARLIER_YES.some((k) => answer?.[k] !== undefined)) approvedEarlier++;
     } else if (ans === "later") saved++;
     else if (ans === "abandoned") mayHaveRun++;
     else if (ans) denied++;

@@ -56,6 +56,8 @@ id urd >/dev/null 2>&1 || useradd --system --no-create-home --home-dir /nonexist
 echo "2/5 Copying Urd and Node.js to $LIB"
 rm -rf "$LIB"; mkdir -p "$LIB/bin"
 cp -R "$SRC_DIR/dist" "$SRC_DIR/node_modules" "$SRC_DIR/dashboard" "$SRC_DIR/package.json" "$LIB/"
+# The dashboard draws with the same files as the phone app.
+mkdir -p "$LIB/relay" && cp -R "$SRC_DIR/relay/public" "$LIB/relay/"
 cp "$(readlink -f "$NODE_BIN")" "$LIB/node"
 write_launcher "$SRC_DIR/scripts/launcher.sh" "$LIB/bin/urd" "$LIB" "$ETC" "$VAR" "$SOCK"
 mkdir -p "$LIB/shims"; "$LIB/node" --no-warnings "$LIB/dist/src/cli.js" install-shims "$LIB/shims" --command "/usr/bin/env URD_SOCKET=$SOCK URD_PORT= $LIB/bin/urd" >/dev/null

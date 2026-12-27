@@ -50,9 +50,9 @@ const STATIC: Record<string, { file: string; type: string }> = {
   "/sw.js": { file: "sw.js", type: "text/javascript; charset=utf-8" },
   "/sw-basic.js": { file: "sw-basic.js", type: "text/javascript; charset=utf-8" },
   "/app.css": { file: "app.css", type: "text/css; charset=utf-8" },
-  "/fonts/atkinson-400.woff2": { file: "fonts/atkinson-400.woff2", type: "font/woff2" },
-  "/fonts/atkinson-600.woff2": { file: "fonts/atkinson-600.woff2", type: "font/woff2" },
-  "/fonts/atkinson-700.woff2": { file: "fonts/atkinson-700.woff2", type: "font/woff2" },
+  "/glass.js": { file: "glass.js", type: "text/javascript; charset=utf-8" },
+  "/fonts/geist.woff2": { file: "fonts/geist.woff2", type: "font/woff2" },
+  "/fonts/geist-mono.woff2": { file: "fonts/geist-mono.woff2", type: "font/woff2" },
   "/manifest.webmanifest": { file: "manifest.webmanifest", type: "application/manifest+json" },
   "/icon.svg": { file: "icon.svg", type: "image/svg+xml" },
   "/icon-192.png": { file: "icon-192.png", type: "image/png" },
@@ -454,10 +454,12 @@ export function startRelay(opts: RelayOptions): Promise<RunningRelay> {
   }, Math.max(200, Math.min(30_000, Math.floor(stoppedAfter / 3))));
   stoppedTimer.unref();
 
+  let cleanedAt = 0;
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://relay");
-    // Clean out expired material now and then.
-    if (Math.random() < 0.02) {
+    // Clean out expired material, at most once a minute.
+    if (Date.now() - cleanedAt > 60_000) {
+      cleanedAt = Date.now();
       db.prepare("DELETE FROM messages WHERE expires < ?").run(Date.now());
       db.prepare("DELETE FROM pairings WHERE expires < ? AND phone_id IS NULL").run(Date.now() - 86_400_000);
       db.prepare("DELETE FROM inbox WHERE delivered = 1 AND created < ?").run(Date.now() - 86_400_000);

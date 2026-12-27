@@ -2,6 +2,19 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.33.0: see how far every command goes
+
+A new dashboard and a new phone app, in dark glass. Update the relay too (`fly deploy`): it serves the phone app.
+
+- **The picture.** Your projects are dishes inside a ring that stands for your computer, with the agents working in each. Commands move out as far as they'd go: inside the project, into your computer or another project, to the internet, or to your passwords. What needs you waits at the edge, and what's blocked is stopped there. Several projects and swarms of agents fit, and you can look inside one. **List** has the same entries. [How to read it](docs/how-it-works.md#the-dashboard-and-the-phone-app).
+- **Last 24 hours, with a replay.** A ring of the day, then the same day played back on the picture, stopping at what mattered.
+- **On your phone:** Now, Waiting, 24 hours and History, with Settings behind the button at the top. A request shows how long is left before you open it, and tapping a notification opens that request. History has sessions, a chart and search. Everything the old app did is still there.
+- **Stop one agent or all of them** from every screen, with a second tap to confirm.
+- **Fixed:** in the dashboard, ending Let it cook and removing something saved for you failed with an error since 0.31.0. Both work now.
+- **Fixed:** an alert could be added twice on the phone when two checks for messages ran at once.
+- The dashboard page now refuses any script or style that isn't one of its own files.
+- The phone app works with an older Urd on your computer, without the picture and with a simpler history.
+
 ## 0.32.1: a daily summary you can read
 
 - **On your phone, the daily summary is laid out instead of one long paragraph:** the one thing to know, the day's numbers, and up to three things worth a look. What Urd blocked, where agents worked, and what happened after a password was read are one tap away.

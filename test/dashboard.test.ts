@@ -69,8 +69,11 @@ test("it relays only read-only questions, and stopping agents is the one change 
 });
 
 test("the page never inserts record text as HTML", () => {
-  const page = fs.readFileSync(new URL("../../dashboard/index.html", import.meta.url), "utf8");
-  assert.doesNotMatch(page, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+  for (const f of ["dashboard/index.html", "dashboard/app.js", "relay/public/glass.js", "relay/public/app.js", "relay/public/index.html"]) {
+    const page = fs.readFileSync(new URL("../../" + f, import.meta.url), "utf8");
+    assert.doesNotMatch(page, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function/, f);
+    assert.doesNotMatch(page, /<script>|\son\w+="/, `${f}: no script inside the page`);
+  }
 });
 
 test("undo from the dashboard: a preview first, then the files go back, and the undo is recorded", async () => {
@@ -135,4 +138,29 @@ test("rolling back a whole session undoes every change it made, newest first, an
   // Stop actions pass through the dashboard; resuming doesn't.
   assert.equal((await fetch(dash.url + "api/stop", { method: "POST", headers: { ...fromPage(), "content-type": "application/json" }, body: JSON.stringify({ scope: "project", cwd: dir }) })).status, 200);
   assert.equal((await fetch(dash.url + "api/resume", { method: "POST", headers: fromPage(), body: "{}" })).status, 404);
+});
+
+test("the page's own files are served, nothing else is, and it runs no script but its own", async () => {
+  for (const f of ["app.js", "app.css", "glass.js", "report.css", "logo.svg", "fonts/geist.woff2", "fonts/geist-mono.woff2"]) assert.equal((await get(dash.url + f)).status, 200, f);
+  for (const f of ["../package.json", "src/server.ts", "app.js.map", "dashboard/app.js"]) assert.ok([403, 404].includes((await get(dash.url + f)).status), f);
+  const csp = await new Promise<string>((resolve) => http.get(dash.url, (res) => (res.resume(), resolve(String(res.headers["content-security-policy"])))));
+  assert.match(csp, /default-src 'none'; script-src 'self'; style-src 'self';/);
+  assert.doesNotMatch(csp, /unsafe/);
+});
+
+test("the dashboard can end or turn down what lets an agent work, and can't start or approve it", async () => {
+  const p = (x: string, b: object) => fetch(dash.url + "api" + x, { method: "POST", headers: { ...fromPage(), "content-type": "application/json" }, body: JSON.stringify(b) });
+  assert.equal((await p("/work/end", { id: "none" })).status, 200);
+  assert.equal((await p("/work/dismiss", { id: "123" })).status, 200);
+  for (const x of ["/work/start", "/work/allow", "/resume", "/trust/start", "/shadow/start", "/mode", "/watches/remove", "/note", "/bait"]) assert.equal((await p(x, {})).status, 404, x);
+});
+
+test("the installers copy everything the dashboard page is made of", async () => {
+  const src = fs.readFileSync(path.join(process.cwd(), "src", "dashboard.ts"), "utf8");
+  const files = [...src.matchAll(/file: "([^"]+)"/g)].map((m) => m[1]!);
+  assert.ok(files.includes("relay/public/glass.js") && files.length > 5);
+  for (const script of ["install-macos.sh", "install-linux.sh"]) {
+    const sh = fs.readFileSync(path.join(process.cwd(), "scripts", script), "utf8");
+    for (const dir of new Set(files.map((f) => (f.startsWith("relay/public/") ? "relay/public" : f.split("/")[0]!)))) assert.match(sh, new RegExp(`"\\$SRC_DIR/${dir}"`), `${script} copies ${dir}`);
+  }
 });

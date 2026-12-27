@@ -121,8 +121,12 @@ self.addEventListener("notificationclick", (event) => {
   }
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
-      for (const c of list) if ("focus" in c) return c.focus();
-      return self.clients.openWindow("/");
+      for (const c of list) {
+        if (!("focus" in c)) continue;
+        if (id) c.postMessage({ open: id });
+        return c.focus();
+      }
+      return self.clients.openWindow(id ? `/#r=${id}` : "/");
     }),
   );
 });

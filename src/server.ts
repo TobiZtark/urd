@@ -39,6 +39,8 @@ import { onlyBrowses, readsSecret, sendsOut, siteOf, SessionTaint, summaryOf, ty
 import { peerOf, whoIsCalling, type Caller } from "./daemon/caller.js";
 import { DecisionLog, type DecidedBy } from "./daemon/decisionLog.js";
 import { Shadow, shadowCovers, SHADOW_MAX_HOURS } from "./shadow.js";
+import { answersIn } from "./daemon/answers.js";
+import { actionOf, Helpers, projectNames, projectRoots, rootFor, type Action } from "./daemon/view.js";
 import { APPROVED_FOR_MS, isProject, onlyLeavesSandbox, onlyUnclear, parseWork, within, WorkTime, OFFER_AT, type Skipped, type WorkPass } from "./daemon/work.js";
 import { InstructionsSeen } from "./daemon/instructionsSeen.js";
 import { Notes, sharedFiles } from "./daemon/notes.js";
@@ -53,7 +55,7 @@ import { controlTokenPath, ensureControlToken, MODES, readState, statePath, writ
 export { claudeCodeResponse, describeCall, snapshotNeeded, snapshotSummary } from "./daemon/calls.js";
 export { controlTokenPath, MODES, readState, statePath, type DaemonState, type Mode, type Stop } from "./daemon/state.js";
 
-export const VERSION = "0.32.1";
+export const VERSION = "0.33.0";
 const TOKEN_TTL_MS = 120_000;
 
 export interface DaemonOptions {
@@ -245,6 +247,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   const noteLineage = (agent: string, call: HookInput, caller: Caller | null) => {
     if (caller?.check === "other") return; // only the process table counts, never a stranger's word
     const o = lineage.observe(agent, call.session_id, call.cwd, caller);
+    if (o && agent === "claude-code") helpers.saw(o.node.key, call.agent_id, call.agent_type);
     if (!o?.newParent) return;
     const parent = o.newParent;
     const e = ledger.appendEvent({
@@ -777,7 +780,31 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
       else link.notifyStatus(state.frozen, statusExtra());
     },
     // A search from your phone: the same search as the dashboard's, trimmed to fit one relay message.
-    onQuery: (q) => searchForPhone(q.q ?? "", q.before),
+    onQuery: (q) => {
+      if (q.type === "live") {
+        const v = liveView(q.after ?? 0) as { actions: Action[]; agents: unknown[]; held: Array<Action & { held: string }> };
+        // One relay message holds about 32 KB: keep well under it.
+const size = () => Buffer.byteLength(JSON.stringify(v));
+        while (size() > 20_000 && (v.actions.length || v.agents.length > 10 || v.held.length > 5)) {
+          if (v.actions.length) v.actions.shift();
+          else if (v.held.some((h) => h.held === "blocked") && v.held.length > 5) v.held.splice(v.held.findIndex((h) => h.held === "blocked"), 1);
+          else if (v.agents.length > 10) v.agents.pop();
+          else v.held.pop();
+        }
+        return v;
+      }
+      if (q.type === "activity") {
+        for (const n of [60, 30, 10, 0]) {
+          const v = activityView(q.edges ?? [], n);
+          if (Buffer.byteLength(JSON.stringify(v)) < 20_000 || v.error) return v;
+          // Too many agents and projects to list each one: send the totals.
+          if (!n) return { ...v, who: [{ agent: "", project: "all projects" }], slots: (v.slots as number[][]).map((x) => (x.length ? [0, x.reduce((t, y, i) => t + (i % 2 ? y : 0), 0)] : [])) };
+        }
+      }
+      if (q.type === "sessions") return sessionsForPhone(q.since ?? "1970-01-01T00:00:00Z", q.until, q.offset ?? 0);
+      if (q.type === "action") return actionForPhone(q.seq ?? 0);
+      return searchForPhone(q.q ?? "", q.before, { since: q.since, until: q.until }, q.view);
+    },
     onPhonesChanged: (added, removed) => {
       for (const p of added) {
         const e = ledger.appendEvent({ agent: "user", tool: "Pairing", input: { phone: p.id, name: p.name, pubkey: p.pubkey }, tier: "medium", decision: "recorded", summary: `Phone "${p.name}" paired; it can now approve and stop agents` });
@@ -926,12 +953,156 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     }
   };
 
+  // --- What the dashboard and the phone draw (src/daemon/view.ts) ---
+  const helpers = new Helpers();
+  /** Pairs of sessions that left files for each other lately. */
+  const passing = new Map<string, { a: string; b: string; at: number }>();
+  const DAY_MS = 86_400_000;
+  let rootsCache = { at: 0, roots: [] as string[] };
+  /** The project folders agents worked in over the last day. */
+  const projectsNow = (): string[] => {
+    if (Date.now() - rootsCache.at > 5000) rootsCache = { at: Date.now(), roots: projectRoots(ledger.foldersSince(new Date(Date.now() - DAY_MS).toISOString()), userHome()) };
+    return rootsCache.roots;
+  };
+  const actionsFrom = (entries: LedgerEntry[], roots = projectsNow()): Action[] => {
+    const related = entries.length ? ledger.related(entries.map((e) => e.seq)) : [];
+    const answers = answersIn(related);
+    const copies = new Set(related.filter((x) => x.tool === "Snapshot").map((x) => JSON.parse(x.input) as { for?: number; skipped?: unknown }).filter((x) => !x.skipped).map((x) => x.for));
+    const names = projectNames(roots), rootOf = rootFor(roots);
+    return entries.map((e) => {
+      const a = actionOf(e, answers.get(e.seq), rootOf, roots);
+      return { ...a, project: (a.root && names.get(a.root)) || a.project, ...(a.into ? { into: names.get(a.into) ?? projectOf(a.into) } : {}), ...(copies.has(e.seq) ? { undo: true as const } : {}) };
+    });
+  };
+  /** Agents at work now, what they've just asked to do, and what's held for you. */
+  const liveView = (after: number): Record<string, unknown> => {
+    const now = Date.now();
+    const roots = projectsNow(), rootOf = rootFor(roots), names = projectNames(roots);
+    const nameFor = (cwd: string | null) => names.get(rootOf(cwd) ?? "") ?? projectOf(cwd);
+    const recent = ledger.callsAfter(after, new Date(now - 90_000).toISOString(), 60);
+    const actions = actionsFrom(recent, roots);
+    const nodes = lineage.trees(30 * 60_000).flatMap(function flat(t: TreeNode): TreeNode[] { return [t, ...t.children.flatMap(flat)]; });
+    const agents = nodes.sort((a, b) => b.lastSeen - a.lastSeen).slice(0, 60).map((n) => ({
+      key: n.key,
+      agent: n.agent,
+      session: n.session,
+      cwd: n.cwd,
+      root: rootOf(n.cwd),
+      project: nameFor(n.cwd),
+      parent: n.parent,
+      helpers: helpers.active(n.key).length,
+      last: n.lastSeen,
+      state: state.frozen || stopFor(n.agent, n.session, n.cwd) ? "stopped" : now - n.lastSeen < 90_000 ? "working" : "idle",
+    }));
+    // What's held at the glass: questions waiting for you, things saved for you, and blocks from the last few minutes.
+    const asking = [...waitingNow.values()].filter((w) => w.expires > now);
+    const saved = work.waiting().slice(0, 30);
+    const blocked = ledger.notable(new Date(now - 10 * 60_000).toISOString(), "9999", 20).filter((e) => e.decision === "deny");
+    const seqs = [...new Set([...asking.map((w) => w.seq), ...saved.map((s) => s.seq), ...blocked.map((e) => e.seq)])];
+    const held = actionsFrom(seqs.map((q) => ledger.get(q)).filter((e): e is LedgerEntry => !!e), roots)
+      .filter((a) => a.out !== "sent-back")
+      .map((a) => {
+        const w = asking.find((x) => x.seq === a.seq), s = saved.find((x) => x.seq === a.seq);
+        return { ...a, held: w ? "asking" : s ? "saved" : "blocked", ...(w ? { expires: w.expires, words: w.explain.replace(/\.$/, "") } : {}), ...(s ? { times: s.times, words: s.explain.replace(/\.$/, ""), why: s.why, canApprove: s.canApprove } : {}) };
+      });
+    for (const [k, p] of passing) if (now - p.at > 60 * 60_000) passing.delete(k);
+    return {
+      now,
+      projects: roots.filter((r) => agents.some((a) => a.root === r) || held.some((h) => h.root === r)).map((r) => ({ root: r, name: names.get(r) })),
+      agents,
+      actions,
+      held,
+      passing: [...passing.values()].map((p) => ({ a: p.a, b: p.b })),
+      last: recent.at(-1)?.seq ?? after,
+      first: ledger.firstTime(),
+    };
+  };
+  /** Counts for a row of time slots, and every question and block in them. */
+  const activityView = (edgeList: unknown[], limit = 300): Record<string, unknown> => {
+    const edges = edgeList.map((x) => new Date(typeof x === "number" ? x : String(x))).filter((d) => !Number.isNaN(d.getTime())).map((d) => d.toISOString());
+    if (edges.length < 2 || edges.length > 200 || edges.some((e, i) => i > 0 && e <= edges[i - 1]!)) return { error: "ask for 1 to 199 time slots, in order" };
+    const roots = projectRoots(ledger.foldersSince(edges[0]!), userHome());
+    const names = projectNames(roots), rootOf = rootFor(roots);
+    const who: Array<{ agent: string; project: string }> = [];
+    const at = new Map<string, number>();
+    const slots = ledger.countSlots(edges).map((rows) => {
+      const by = new Map<number, number>();
+      for (const x of rows) {
+        const project = names.get(rootOf(x.cwd) ?? "") ?? projectOf(x.cwd);
+        const k = `${x.agent}\u0000${project}`;
+        if (!at.has(k)) at.set(k, who.push({ agent: x.agent, project }) - 1);
+        by.set(at.get(k)!, (by.get(at.get(k)!) ?? 0) + x.n);
+      }
+      return [...by].flat();
+    });
+    // Questions an earlier yes answered, and commands sent back to be rewritten, aren't news.
+    const rows = ledger.notable(edges[0]!, edges[edges.length - 1]!, 4000);
+    const all = actionsFrom(rows, roots).filter((a) => a.out !== "earlier" && a.out !== "sent-back");
+    const slotOf = (t: number) => edges.findIndex((e, i) => i < edges.length - 1 && t >= Date.parse(e) && t < Date.parse(edges[i + 1]!));
+    const marks = edges.slice(0, -1).map(() => [0, 0]);
+    for (const a of all) {
+      const i = slotOf(a.t);
+      if (i >= 0) marks[i]![a.out === "blocked" ? 1 : 0]!++;
+    }
+    const cooks = ledger.page({ tool: "Approval", since: edges[0]!, notes: true, limit: 200 }).map((e) => ({ t: Date.parse(e.ts), i: JSON.parse(e.input) as Record<string, unknown> })).filter((x) => typeof x.i.work === "string" && x.i.of === undefined);
+    return {
+      who,
+      slots,
+      marks,
+      needed: all.filter((a) => a.out !== "blocked").length,
+      blocked: all.filter((a) => a.out === "blocked").length,
+      notable: all.slice(0, limit),
+      more: Math.max(0, all.length - limit),
+      cooks: cooks.filter((x) => typeof x.i.until === "number").map((x) => ({ from: x.t, to: Math.min(x.i.until as number, cooks.find((y) => y.i.work === x.i.work && y.i.ended)?.t ?? Infinity) })),
+    };
+  };
+
   /** Results for one search, small enough for the phone. */
-  const searchForPhone = (q: string, before?: number): Record<string, unknown> => {
+  const rootsWith = (rows: Array<{ cwd: string | null }>): string[] => projectRoots([...projectsNow(), ...rows.map((r) => r.cwd ?? "")], userHome());
+  /** Sessions, newest first, each with what mattered most in it. */
+  const sessionsWith = (rows: ReturnType<typeof ledger.sessions>, count: (last: number) => number) => {
+    const roots = rootsWith(rows), names = projectNames(roots), rootOf = rootFor(roots);
+    return rows.map((r) => {
+      const n = count(r.last_seq);
+      return { ...r, name: names.get(rootOf(r.cwd) ?? "") ?? projectOf(r.cwd), actions: actionsFrom(ledger.sessionEntries(r.agent, r.session_id, r.cwd, n > 5, n), roots) };
+    });
+  };
+  const sessionsForPhone = (since: string, until: string | undefined, offset: number): Record<string, unknown> => {
+    const sessions = sessionsWith(ledger.sessions(since, offset, 10, until), () => 3), total = ledger.sessionCount(since, until);
+    while (sessions.length > 1 && Buffer.byteLength(JSON.stringify(sessions)) > 20_000) sessions.pop();
+    return { sessions, total };
+  };
+  /** One action for the phone: what the list has, plus why and the whole command, masked. */
+  const actionForPhone = (seq: number): Record<string, unknown> => {
+    const e = ledger.get(seq);
+    if (!e) return { error: "that entry isn't in the record" };
+    const s = work.waiting().find((x) => x.seq === seq), w = waitingNow.get(seq), snap = ledger.findSnapshot(seq);
+    let input: Record<string, unknown> = {};
+    try {
+      input = JSON.parse(e.input) as Record<string, unknown>;
+    } catch {
+      // shown without detail
+    }
+    return {
+      action: actionsFrom([e], rootsWith([e]))[0],
+      summary: redactSecrets(e.summary).slice(0, 1000),
+      folder: e.cwd,
+      full: e.decision === "recorded" ? "" : redactSecrets(typeof input.command === "string" ? input.command : describeCall({ tool_name: e.tool, tool_input: input })).slice(0, 4000),
+      copied: !!snap,
+      saved: s ? skippedForPhone(s) : null,
+      expires: w && w.expires > Date.now() ? w.expires : null,
+    };
+  };
+  const searchForPhone = (q: string, before?: number, range: { since?: string; until?: string } = {}, view = false): Record<string, unknown> => {
     const query = q.trim();
-    if (!query) return { entries: [], understood: [] };
+    if (!query && !range.since) return { entries: [], understood: [] };
     const parsed = parseQuery(query);
-    const rows = ledger.page({ search: parsed, q: query, before, limit: 25 });
+    const rows = ledger.page({ search: parsed, q: query || undefined, before, limit: 25, ...range });
+    if (view) {
+      const actions = actionsFrom(rows, rootsWith(rows));
+      while (actions.length && Buffer.byteLength(JSON.stringify(actions)) > 20_000) actions.pop();
+      return { actions, understood: parsed.understood, indexing: !ledger.searchReady(), more: rows.length === 25 || actions.length < rows.length };
+    }
     const out = rows.map((e) => {
       let input: Record<string, unknown> = {};
       try {
@@ -1646,6 +1817,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     if (told !== "deny" && call.session_id && caller?.check !== "other") {
       const key = lineageKey(agent, call.session_id);
       const talk = notes.saw({ key, agent, project: projectOf(call.cwd) }, sharedFiles(call, userHome(), root), (a, b) => lineage.family(a).some((n) => lineageKey(n.agent, n.session) === b));
+      if (talk) passing.set([key, talk.other.key].sort().join("\u0001"), { a: key, b: talk.other.key, at: Date.now() });
       if (talk) raise({ kind: "agent-notes", agent, project: projectOf(call.cwd), text: `${agentLabel(agent)} in ${projectOf(call.cwd)} and ${agentLabel(talk.other.agent)} in ${talk.other.project} are leaving files for each other in ${talk.files.slice(0, 2).join(" and ")}. If you didn't set that up, have a look at what they say.` }, { cwd: call.cwd, session: call.session_id });
     }
     if (newTool && told === "ask") known.asked(agent, call);
@@ -1978,24 +2150,56 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
               runs: [...runs.entries()].map(([pid, r]) => ({ pid, ...r })),
             });
           }
+          case "/action": {
+            // One action in full, for the panel that opens when you pick it.
+            const e = ledger.get(Number(url.searchParams.get("seq")));
+            if (!e) return send(res, 404, { error: "no such entry" });
+            const s = work.waiting().find((x) => x.seq === e.seq), w = waitingNow.get(e.seq);
+            let input: Record<string, unknown> = {};
+            try {
+              input = JSON.parse(e.input) as Record<string, unknown>;
+            } catch {
+              // shown without detail
+            }
+            const snap = ledger.findSnapshot(e.seq);
+            return send(res, 200, {
+              action: actionsFrom([e])[0],
+              tool: e.tool,
+              summary: e.summary,
+              folder: e.cwd,
+              input,
+              hash: e.hash,
+              copy: snap ? (JSON.parse(snap.input) as { kind?: string; root?: string; files?: unknown }) : null,
+              saved: s ? skippedForPhone(s) : null,
+              expires: w && w.expires > Date.now() ? w.expires : null,
+            });
+          }
+          case "/live":
+            return send(res, 200, liveView(Number(url.searchParams.get("after") ?? 0) || 0));
+          case "/activity":
+            return send(res, 200, activityView((url.searchParams.get("edges") ?? "").split(",")));
           // --- Dashboard queries: paged, filtered and summed in the database ---
           case "/summary": {
             const since = url.searchParams.get("since") ?? new Date(Date.now() - 86_400_000).toISOString();
             const sm = ledger.summary(since);
-            return send(res, 200, { ...sm, projects: sm.projects.map((c) => projectOf(c)), last: ledger.last()?.seq ?? 0 });
+            const back = ledger.sentBack(since);
+            return send(res, 200, { ...sm, first: ledger.firstTime(), blocked: sm.blocked - back, sentBack: back, earlier: ledger.answeredEarlier(since), projects: sm.projects.map((c) => projectOf(c)), last: ledger.last()?.seq ?? 0 });
           }
           case "/sessions": {
             const since = url.searchParams.get("since") ?? "1970-01-01T00:00:00Z";
             const offset = Math.max(0, Number(url.searchParams.get("offset") ?? 0) || 0);
             const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit") ?? 20) || 20));
-            const rows = ledger.sessions(since, offset, limit);
+            const until = url.searchParams.get("until") ?? undefined;
+            const rows = ledger.sessions(since, offset, limit, until);
+            const opened = url.searchParams.get("open")?.split(",") ?? [];
+            if (url.searchParams.get("view")) return send(res, 200, { sessions: sessionsWith(rows, (last) => (opened.includes(`${last}`) ? 200 : 5)), total: ledger.sessionCount(since, until) });
             const sessions = rows.map((r) => {
-              const all = url.searchParams.get("open")?.split(",").includes(`${r.last_seq}`) ?? false;
+              const all = opened.includes(`${r.last_seq}`);
               const entries = ledger.sessionEntries(r.agent, r.session_id, r.cwd, all, all ? 200 : 5).map((e) => ({ ...e, explain: explainEntry(e) }));
               const related = ledger.related(entries.map((e) => e.seq));
               return { ...r, entries, related };
             });
-            return send(res, 200, { sessions, total: ledger.sessionCount(since) });
+            return send(res, 200, { sessions, total: ledger.sessionCount(since, until) });
           }
           case "/page": {
             const q = (url.searchParams.get("q") || "").trim().slice(0, 300);
@@ -2004,6 +2208,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
             const entries = ledger
               .page({
                 since: url.searchParams.get("since") ?? undefined,
+                until: url.searchParams.get("until") ?? undefined,
                 agent: url.searchParams.get("agent") || undefined,
                 session: url.searchParams.get("session") ?? undefined,
                 cwd: url.searchParams.get("cwd") ?? undefined,
@@ -2016,9 +2221,9 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
                 limit: n("limit") ?? 50,
               })
               .map((e) => ({ ...e, explain: explainEntry(e) }));
+            const view = !!url.searchParams.get("view");
             return send(res, 200, {
-              entries,
-              related: ledger.related(entries.map((e) => e.seq)),
+              ...(view ? { actions: actionsFrom(entries, rootsWith(entries)) } : { entries, related: ledger.related(entries.map((e) => e.seq)) }),
               agents: ledger.agents(),
               // How the search was read, and whether older entries are still being indexed.
               ...(searchQuery ? { understood: searchQuery.understood, indexing: !ledger.searchReady() } : {}),
@@ -2026,7 +2231,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
           }
           case "/digest": {
             const d = await digestNow();
-            return send(res, 200, { text: d.text, by: d.by, facts: d.facts });
+            return send(res, 200, { text: d.text, by: d.by, facts: d.facts, day: d.day });
           }
           case "/baits":
             return send(res, 200, { count: baits.length });

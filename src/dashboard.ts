@@ -5,8 +5,8 @@
  * record). This small server runs as you, listens only on 127.0.0.1, and only
  * answers requests that carry a secret made fresh each time it starts, so
  * other web pages and other programs' links can't read through it. It relays
- * a few read-only questions to the daemon. The one thing it can change is to
- * stop all agents, which only ever makes things safer.
+ * a few read-only questions to the daemon. What it can change only ever makes things safer:
+ * stop agents, end or turn down approvals, and put files back.
  */
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -17,10 +17,21 @@ import { request, type Endpoint } from "./client.js";
 import { prepareUndo, previewRollback, rollbackSession, runUndo } from "./undo.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const PAGE = path.resolve(here, "..", "..", "dashboard", "index.html");
+const ROOT = path.resolve(here, "..", "..");
+const PAGE = path.join(ROOT, "dashboard", "index.html");
+/** The page's own files. The picture is shared with the phone app, so both draw the same thing. */
+const FILES: Record<string, { file: string; type: string }> = {
+  "/app.js": { file: "dashboard/app.js", type: "text/javascript; charset=utf-8" },
+  "/app.css": { file: "dashboard/app.css", type: "text/css; charset=utf-8" },
+  "/report.css": { file: "dashboard/report.css", type: "text/css; charset=utf-8" },
+  "/glass.js": { file: "relay/public/glass.js", type: "text/javascript; charset=utf-8" },
+  "/logo.svg": { file: "relay/public/logo-dark.svg", type: "image/svg+xml" },
+  "/fonts/geist.woff2": { file: "relay/public/fonts/geist.woff2", type: "font/woff2" },
+  "/fonts/geist-mono.woff2": { file: "relay/public/fonts/geist-mono.woff2", type: "font/woff2" },
+};
 
 /** Daemon questions the page may ask. Nothing else is relayed. */
-const READ_ONLY = new Set(["/log", "/status", "/verify", "/entry", "/snapshots", "/health", "/pending", "/summary", "/sessions", "/page", "/watches", "/export", "/diff", "/trusts", "/shadow", "/lineage"]);
+const READ_ONLY = new Set(["/log", "/status", "/verify", "/entry", "/snapshots", "/health", "/pending", "/summary", "/sessions", "/page", "/watches", "/export", "/diff", "/trusts", "/shadow", "/lineage", "/live", "/activity", "/action"]);
 
 export interface RunningDashboard {
   url: string;
@@ -35,7 +46,7 @@ export function startDashboard(ep: Endpoint, port = 0): Promise<RunningDashboard
       res.writeHead(status, {
         "content-type": type,
         "cache-control": "no-store",
-        "content-security-policy": "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+        "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
         "referrer-policy": "no-referrer",
         "x-content-type-options": "nosniff",
       });
@@ -52,10 +63,10 @@ export function startDashboard(ep: Endpoint, port = 0): Promise<RunningDashboard
       if (req.method === "GET" && (rest === "/" || rest === "/index.html")) {
         return send(200, fs.readFileSync(PAGE, "utf8"), "text/html; charset=utf-8");
       }
-      const font = /^\/fonts\/(atkinson-(?:400|600|700)\.woff2)$/.exec(rest);
-      if (req.method === "GET" && font) {
-        res.writeHead(200, { "content-type": "font/woff2", "cache-control": "max-age=86400" });
-        return res.end(fs.readFileSync(path.join(path.dirname(PAGE), "fonts", font[1]!)));
+      const own = FILES[rest];
+      if (req.method === "GET" && own) {
+        res.writeHead(200, { "content-type": own.type, "cache-control": rest.startsWith("/fonts/") ? "max-age=86400" : "no-store", "x-content-type-options": "nosniff" });
+        return res.end(fs.readFileSync(path.join(ROOT, own.file)));
       }
       // What rolling back a whole session would change.
       if (req.method === "GET" && rest === "/api/rollback-plan") {
@@ -78,7 +89,8 @@ export function startDashboard(ep: Endpoint, port = 0): Promise<RunningDashboard
         return send(r.status, r.json as object);
       }
       // The few changes this page may make, only from this page (checked by origin):
-      // stop all agents, end a time-limited approval, and undo (which is recorded and can itself be undone).
+      // stop agents, end or turn down an approval, and undo (which is recorded and can itself be undone).
+      // Nothing here lets an agent do more: that takes your phone, or an administrator password.
       if (req.method === "POST" && rest.startsWith("/api/")) {
         // Browsers always send Origin with a POST; a request without one didn't come from this page.
         const origin = req.headers.origin;
@@ -107,7 +119,7 @@ export function startDashboard(ep: Endpoint, port = 0): Promise<RunningDashboard
           if (!ref.agent) return send(400, { error: "which session?" });
           return send(200, await rollbackSession(ep, { agent: ref.agent, session: ref.session ?? null, cwd: ref.cwd ?? null }));
         }
-        for (const [path_, daemonPath] of [["/api/stop", "/stop"], ["/api/deny-all", "/deny-all"], ["/api/allowances/remove", "/allowances/remove"], ["/api/watches/add", "/watches/add"], ["/api/trust/end", "/trust/end"], ["/api/shadow/end", "/shadow/end"]] as const) {
+        for (const [path_, daemonPath] of [["/api/stop", "/stop"], ["/api/deny-all", "/deny-all"], ["/api/allowances/remove", "/allowances/remove"], ["/api/watches/add", "/watches/add"], ["/api/trust/end", "/trust/end"], ["/api/shadow/end", "/shadow/end"], ["/api/work/end", "/work/end"], ["/api/work/dismiss", "/work/dismiss"]] as const) {
           if (rest !== path_) continue;
           const body = await new Promise<string>((resolve) => {
             let b = "";

@@ -114,6 +114,25 @@
         <code>{rm,-rf,~}</code>
       </div>
     </div>
+    <div class="live">
+      <div class="live-head">
+        <div>
+          <h3>Watch how far every command goes.</h3>
+          <p>Each dish is a project, the big ring is your computer, and past it is the internet. What's fine moves on. What's risky waits at the glass for you. What's dangerous is blocked before it runs.</p>
+        </div>
+        <div class="live-tools">
+          <div class="live-seg" role="group" aria-label="Show as">
+            <button type="button" data-show="map" aria-pressed="true">Picture</button>
+            <button type="button" data-show="list" aria-pressed="false">List</button>
+          </div>
+          <button type="button" id="glass-pause">Pause</button>
+        </div>
+      </div>
+      <canvas id="glass" role="img" aria-label="Three projects inside one computer, with the commands agents ask to run. The list shows the same things."></canvas>
+      <ol id="glass-list" hidden></ol>
+      <p class="live-say" id="glass-say" aria-live="polite">Pick a command or a project to see more.</p>
+      <p class="live-foot">This is Urd's own dashboard picture, with made-up projects. It's on your phone too, and both can replay the last 24 hours. Urd works out how far a command would go by reading the command.</p>
+    </div>
   </div>
 </section>
 
@@ -122,33 +141,30 @@
   <div class="wrap two">
     <div>
       <h2>Step away. Your phone asks when it matters.</h2>
-      <p class="lede">When you're away, Urd's questions come to your phone: what the agent wants to do, why that matters, and whether it can be undone. One button stops every agent at once.</p>
+      <p class="lede">When you're away, Urd's questions come to your phone: what the agent wants to do, why that matters, and whether it can be undone. Two taps stop every agent.</p>
       <div class="points">
         <p><strong>Private.</strong> End-to-end encrypted. Pair with your fingerprint or face, and it signs every Approve. Your computer checks the signature against the exact request.</p>
-        <p><strong>Undo.</strong> <code>urd undo</code> puts files back. The dashboard rolls back everything one session did.</p>
+        <p><strong>Undo.</strong> <code>urd undo</code> puts files back. The dashboard shows what an undo would change, and can roll back everything one session did.</p>
         <p><strong>A quiet start.</strong> In shadow mode, Urd records everyday actions for the first 48 hours without asking about them. Then Urd suggests which questions to keep.</p>
       </div>
     </div>
     <div class="phone-wrap">
       <div class="phone" aria-label="An approval on the Urd phone app">
-        <img src="urd-logo-dark.svg" alt="Urd" width="62" height="20" class="phone-logo">
-        <div class="pcard">
-          <div class="odd">That's odd.</div>
-          <div class="who">Cursor in shop wants to:</div>
-          <div class="what">Send data.json to api.example.com</div>
-          <div class="pcmd">curl -X POST https://api.example.com/upload -d @data.json</div>
-          <div class="plabel">Why Urd asked</div>
-          <p class="why">Your files would leave this computer.</p>
-          <div class="plabel">If you approve</div>
-          <p class="why">It runs now. Urd can't undo this for you.</p>
-          <div class="timer"><div style="width:78%"></div></div>
-          <div class="timeleft">1:34 left. If you don't answer, the answer is no.</div>
-          <div class="answer">
-            <span class="pbtn">Deny</span>
-            <span class="pbtn go">Approve</span>
-          </div>
+        <div class="pstate"><i></i>Asking you now</div>
+        <div class="odd">That's odd.</div>
+        <div class="what big">Send data.json to api.example.com</div>
+        <div class="who">Cursor in shop is asking.</div>
+        <div class="pleft"><b>1:34</b> left. No answer means no.</div>
+        <div class="pcmd">curl -X POST https://api.example.com/upload -d @data.json</div>
+        <div class="plabel">Why Urd asked</div>
+        <p class="why">Your files would leave this computer.</p>
+        <div class="plabel">If you approve</div>
+        <p class="why">It runs now. Urd can't undo this for you.</p>
+        <div class="timer"><div style="width:78%"></div></div>
+        <div class="answer">
+          <span class="pbtn">Deny</span>
+          <span class="pbtn go">Approve</span>
         </div>
-        <span class="pbtn stop">Stop all agents</span>
       </div>
     </div>
   </div>
@@ -164,23 +180,23 @@
       </div>
     </div>
     <div class="phone-wrap">
-      <div class="phone" aria-label="What the Urd phone app shows while an agent works without asking">
+      <div class="phone" aria-label="What the Urd phone app shows after an agent worked without asking">
         <img src="urd-logo-dark.svg" alt="Urd" width="62" height="20" class="phone-logo">
-        <div class="ptitle">Let it cook</div>
-        <div class="pcard calm">
-          <div class="what">Claude Code in shop</div>
-          <p class="why">Working without asking until 08:00 AM. 41 approved so far, 2 saved for you.</p>
-          <div class="acts"><span class="pbtn">End now</span></div>
-        </div>
-        <div class="ptitle">Saved for you</div>
-        <div class="pcard calm">
+        <div class="what big">Two things are waiting for you</div>
+        <div class="who">Neither has run.</div>
+        <div class="want">
           <div class="what">Send data.json to api.example.com</div>
-          <div class="pcmd">curl -X POST https://api.example.com/upload -d @data.json</div>
-          <div class="acts"><span class="pbtn">Approve</span><span class="pbtn">Remove</span></div>
-          <div class="what next">Replace the shared copy of the branch checkout with the one on this computer</div>
-          <div class="pcmd">git push --force origin checkout</div>
-          <div class="acts"><span class="pbtn">Approve</span><span class="pbtn">Remove</span></div>
+          <p class="why">curl sends the contents of a local file.</p>
+          <div class="who">Claude Code in shop. Asked 3 h ago.</div>
+          <span class="pbtn light">Review</span>
         </div>
+        <div class="want">
+          <div class="what">Replace the shared copy of the branch checkout with the one on this computer</div>
+          <p class="why">git push --force rewrites history on the remote.</p>
+          <div class="who">Claude Code in shop. Asked 5 h ago.</div>
+          <span class="pbtn light">Review</span>
+        </div>
+        <div class="pnav"><span>Now</span><span class="on">Waiting <b>2</b></span><span>24 hours</span><span>History</span></div>
       </div>
     </div>
   </div>
@@ -349,5 +365,6 @@ urd doctor</pre>
 
 <script type="application/json" id="bench-data">/*BENCHMARK*/</script>
 <script src="app.js" defer></script>
+<script type="module" src="picture.js"></script>
 </body>
 </html>

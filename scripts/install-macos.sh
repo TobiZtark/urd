@@ -80,6 +80,8 @@ echo "2/6 Copying Urd and Node.js to $LIB (owned by root, so agents can't replac
 rm -rf "$LIB"
 mkdir -p "$LIB/bin"
 cp -R "$SRC_DIR/dist" "$SRC_DIR/node_modules" "$SRC_DIR/dashboard" "$SRC_DIR/package.json" "$LIB/"
+# The dashboard draws with the same files as the phone app.
+mkdir -p "$LIB/relay" && cp -R "$SRC_DIR/relay/public" "$LIB/relay/"
 cp "$(readlink -f "$NODE_BIN" 2>/dev/null || echo "$NODE_BIN")" "$LIB/node"
 write_launcher "$SRC_DIR/scripts/launcher.sh" "$LIB/bin/urd" "$LIB" "$ETC" "$VAR" "$SOCK"
 chown -R root:wheel "$LIB"
