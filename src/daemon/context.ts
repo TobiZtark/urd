@@ -240,7 +240,7 @@ export interface Daemon {
 
   // --- from preToolUse.ts ---
   alertsMutedUntil: number;
-  handlePreToolUse: (call: HookInput, agent?: string, opts?: { phoneEvenIfHere?: boolean; phoneBecause?: string; deadlineMs?: number; signal?: AbortSignal; caller?: Promise<Caller | null>; }) => Promise<Record<string, unknown> | null>;
+  handlePreToolUse: (call: HookInput, agent?: string, opts?: { phoneEvenIfHere?: boolean; phoneBecause?: string; deadlineMs?: number; signal?: AbortSignal; caller?: Promise<Caller | null>; /** Its commands go into Urd's own sandbox when that's on. */ boxes?: boolean; }) => Promise<Record<string, unknown> | null>;
 
   // --- from otherEvents.ts ---
   /** You typed a prompt: you're at the computer. Only the time is kept, never the prompt. */

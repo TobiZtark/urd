@@ -43,7 +43,7 @@ const NET_RULES = new Set([
   "pipe-to-shell", "expose-port", "make-public", "network-scan", "cloud-delete", "cloud-secret-read", "cloud-access-change", "infra-apply", "infra-apply-unattended", "money-move", "mcp-send", "mcp-delete",
 ]);
 const COMPUTER_RULES = new Set([
-  "outside-project-write", "outside-sandbox", "broad-kill", "admin-rights", "sudo-password", "rm-root-or-home", "disk-destroy", "startup-file-write", "tamper-urd", "protected-path-write",
+  "outside-project-write", "outside-sandbox", "unread-program", "broad-kill", "admin-rights", "sudo-password", "rm-root-or-home", "disk-destroy", "startup-file-write", "tamper-urd", "protected-path-write",
   "app-escape", "home-folder-change", "container-mount", "urd-recon",
 ]);
 const NET_PROGRAMS = new Set(["curl", "wget", "ssh", "scp", "sftp", "gh", "glab", "aws", "gcloud", "az", "kubectl", "fly", "flyctl", "vercel", "netlify", "heroku", "npx", "bunx", "pnpx", "nc", "ncat", "netcat", "telnet", "ping", "dig", "nslookup", "ftp"]);

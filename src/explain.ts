@@ -137,6 +137,7 @@ const WHY: Record<string, string> = {
   "mcp-delete": "It's deleted in the other service, so Urd can't undo it.",
   "mcp-send": "Other people would see it, in your name.",
   "mcp-first-use": "No agent has used this here before. If you approve it, Urd won't ask again just because it's new.",
+  "unread-program": "It's a built program or a very long script, so Urd can't tell what it does.",
   "outside-sandbox": "The sandbox stops a command changing files outside your project. This one would run without it.",
   "file-empty": "What was in the file is lost.",
   "bait-touched": "These are decoy keys Urd planted: no real task uses them. Something may be trying to steal your keys.",
@@ -234,6 +235,8 @@ function sentence(ruleId: string, reason: string, call: ToolCall): string {
       return `Use ${mcpName(call)} for the first time`;
     case "outside-sandbox":
       return `Run ${cmd ? `"${cmd.length > 60 ? cmd.slice(0, 59) + "…" : cmd}"` : "a command"} outside the sandbox`;
+    case "unread-program":
+      return `Run ${/^Runs (.+?), which Urd can't read/.exec(reason)?.[1] ?? "a program"}, which Urd can't read`;
     case "file-empty":
       return "Empty a file";
     case "network-scan":

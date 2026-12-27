@@ -115,7 +115,8 @@ detectors:
   sudo-password: critical          # sudo -S or an askpass helper: the agent has your password
   app-escape: high                 # making Terminal or another app run commands, where Urd can't check them
   outside-project-write: medium    # writing files outside the current project
-  outside-sandbox: high            # Claude Code running a command outside the sandbox (after: sudo urd sandbox on)
+  outside-sandbox: high            # running a command outside the sandbox (after: sudo urd sandbox on)
+  unread-program: high             # running a program Urd can't read, built or downloaded in the project, with no sandbox around it
   urd-undo: high                   # an agent running "urd undo" itself
   home-folder-change: high         # moving Documents, Desktop and other whole folders of yours
   container-mount: high            # giving a container your home folder, the disk or Docker itself
@@ -150,8 +151,8 @@ afterSecret:
 # to write out plainly, and you're asked only if that doesn't settle it. Set to ask to be asked straight away.
 unclear: rewrite                   # rewrite or ask
 
-# With the sandbox on, some commands have to run outside it. You're asked once a day in each project;
-# every command is still checked. Set to ask to be asked about each one.
+# With the sandbox on, some commands have to run outside it. You're asked once a day for each program in
+# each project; every command is still checked. Set to ask to be asked about each one.
 leavingSandbox: daily              # daily or ask
 
 # Snapshots let you undo what an agent did with: urd undo <entry number>

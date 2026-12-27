@@ -12,6 +12,10 @@ import { takeSnapshot, type SnapshotRequest } from "./snapshot.js";
 export interface Extra {
   /** Show these files with their values hidden, instead of running the call. */
   hide?: HideRequest;
+  /** Run it in Urd's sandbox. */
+  box?: { root: string; strict: boolean };
+  /** It asked to run outside, and may: run it without the words that asked. */
+  plain?: boolean;
   seq?: number;
   snapshot?: SnapshotRequest;
   /** The question said it could be undone, so without the copy it doesn't run. */

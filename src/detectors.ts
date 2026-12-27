@@ -889,6 +889,7 @@ function detectCommand(cmd: SimpleCommand, ctx: DetectorContext, add: (d: string
       if (sub === "sandbox" && args.some((a) => a === "on" || a === "off")) add("tamper-urd", "Runs urd sandbox, which changes the limits agents run under");
       if (sub === "bait" && args.includes("list")) add("tamper-urd", "Asks where Urd's decoys are");
       // Only agents run urd hook, never a command an agent types: from a shell it would add made-up entries to the record.
+      if (sub === "box") add("tamper-urd", "Runs urd box, which would hide a command from Urd's checks");
       if (sub === "hook") add("tamper-urd", "Runs urd hook by hand, which would add made-up entries to Urd's record");
       break;
     }

@@ -21,4 +21,6 @@ unset NODE_OPTIONS NODE_PATH NODE_REPL_EXTERNAL_MODULE NODE_V8_COVERAGE OPENSSL_
 : "${URD_POLICY:=@ETC@/policy.yaml}"
 : "${URD_HOME:=@VAR@}"
 export URD_SOCKET URD_POLICY URD_HOME
+# An agent's command in Urd's sandbox: only the part that does that, because it starts with every command.
+if [ "${1:-}" = box ]; then shift; exec "@LIB@/node" --no-warnings "@LIB@/dist/src/box.js" "$@"; fi
 exec "@LIB@/node" --no-warnings "@LIB@/dist/src/cli.js" "$@"

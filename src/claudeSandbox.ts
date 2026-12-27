@@ -25,21 +25,27 @@ const HOME_KEYS = ["~/.aws", "~/.azure", "~/.config/gcloud", "~/.gnupg", "~/.ssh
 const NEEDED_BY_TOOLS = /^~\/\.(npmrc|docker|kube|config\/gh)\b/;
 
 /** Package managers' download folders. None is on the PATH: something written there isn't run later by name. */
-const CACHES = ["~/.npm", "~/.cache", "~/Library/Caches", "~/.cargo/registry", "~/.cargo/git", "~/go/pkg", "~/.gradle/caches", "~/.m2/repository", "~/.local/share/pnpm/store", "~/Library/pnpm/store"];
+export const PACKAGE_CACHES = ["~/.npm", "~/.cache", "~/Library/Caches", "~/.cargo/registry", "~/.cargo/git", "~/go/pkg", "~/.gradle/caches", "~/.m2/repository", "~/.local/share/pnpm/store", "~/Library/pnpm/store"];
 
 /** Where packages come from. Broad hosts (github.com) are left out: a command could send your files there. */
 const REGISTRIES = ["registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org", "crates.io", "index.crates.io", "static.crates.io", "rubygems.org", "proxy.golang.org", "sum.golang.org"];
 
-export function sandboxSettings(policy: Pick<Policy, "secretPaths">, opts: { strict: boolean; home?: string } = { strict: false }): Record<string, unknown> {
-  const home = opts.home ?? userHome();
-  const hidden = opts.strict
+/** What a command in the sandbox can't read. */
+export function hiddenInSandbox(policy: Pick<Policy, "secretPaths">, strict: boolean): string[] {
+  const hidden = strict
     ? policy.secretPaths.filter((p) => p !== "**/.env.*")
     : [...HOME_KEYS, ...policy.secretPaths.filter((p) => p.startsWith("~/") && !NEEDED_BY_TOOLS.test(p) && !p.startsWith("~/.ssh"))];
   // In strict mode .env.example stays readable, so the real ones are named.
-  if (opts.strict) hidden.push("**/.env.local", "**/.env.production", "**/.env.development", "**/.env.staging", "**/.env.test");
+  if (strict) hidden.push("**/.env.local", "**/.env.production", "**/.env.development", "**/.env.staging", "**/.env.test");
+  return hidden;
+}
+
+export function sandboxSettings(policy: Pick<Policy, "secretPaths">, opts: { strict: boolean; home?: string } = { strict: false }): Record<string, unknown> {
+  const home = opts.home ?? userHome();
+  const hidden = hiddenInSandbox(policy, opts.strict);
   const files = [...new Set(hidden.map((p) => p.replace(/\/\*\*$/, "")))].map((p) => ({ path: p, mode: "deny" }));
   // Linux can only open up folders that exist.
-  const caches = CACHES.filter((c) => process.platform === "darwin" ? !/^~\/\.local/.test(c) : fs.existsSync(c.replace(/^~/, home)));
+  const caches = PACKAGE_CACHES.filter((c) => process.platform === "darwin" ? !/^~\/\.local/.test(c) : fs.existsSync(c.replace(/^~/, home)));
   return {
     sandbox: {
       enabled: true,

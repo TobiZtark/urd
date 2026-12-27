@@ -13,7 +13,7 @@ import { DEFAULT_PORT, ledgerPath, policyPath, urdHome, userHome } from "./paths
 import { evaluate, loadPolicy, parsePolicy } from "./policy.js";
 import { applySuggestions, SHADOW_DEFAULT_HOURS, type ShadowReport } from "./shadow.js";
 import { agentsAsRoot, findUnconnected, listProcesses, runHint } from "./agents.js";
-import { answerFor, installMore, isMoreAgent, MORE_AGENTS, moreInstalled, normalize, uninstallMore, type MoreAgent, type Normal } from "./moreAgents.js";
+import { answerFor, withCommand, installMore, isMoreAgent, MORE_AGENTS, moreInstalled, normalize, uninstallMore, type MoreAgent, type Normal } from "./moreAgents.js";
 import { antigravityHookStatus, antigravityHooksPath, installAntigravityHooks, uninstallAntigravityHooks } from "./antigravity.js";
 import { runMain, shellMain, writeShims } from "./urdShell.js";
 import { lockFiles, lockStatus, secretsIn, unlockFiles } from "./lock.js";
@@ -29,6 +29,7 @@ import { agentLabel } from "./explain.js";
 import { localCalls } from "./sessions.js";
 import { finishCall, hiddenText, type Extra } from "./finish.js";
 import { revealValue } from "./hiddenValues.js";
+import { inBox, testBox } from "./box.js";
 import { sandboxMissing, sandboxStatus, turnSandboxOff, turnSandboxOn } from "./claudeSandbox.js";
 import { CHECK_TIME_LIMIT_MS } from "./limits.js";
 import { RotatingFile } from "./daemon/rotatingFile.js";
@@ -79,7 +80,7 @@ Usage:
   urd dashboard [--no-open]     Open a live view of what your agents did, in your browser
   urd bait add [FOLDER]         Plant decoy credentials; any agent touching them sets off an alarm
   urd reveal FILE NAME          Print a real value from a secrets file (agents see them hidden, and you're asked first)
-  sudo urd sandbox on|off       Run Claude Code's commands in the operating system's sandbox (--strict: nothing leaves it)
+  sudo urd sandbox on|off       Run agents' commands in the operating system's sandbox (--strict: nothing leaves it)
   urd digest [--send]           What your agents did in the last 24 hours, in plain words
   urd advisor [--key-file F] [--hour H] [--off]
                                 Daily digest settings (needs sudo); with an API key, Claude writes it
@@ -706,12 +707,28 @@ async function main(argv: string[]): Promise<number> {
       return missing ? 1 : 0;
     }
 
+    case "outside":
+      console.error("These words only mean something at the very start of a command an agent runs: urd outside COMMAND. Nothing was run.");
+      return 1;
+
     case "sandbox": {
       const want = args[0] ?? "status";
       const st = sandboxStatus();
       if (want === "status") {
-        console.log(st.on ? `Claude Code's sandbox is on${st.strict ? " (strict)" : ""}, set by Urd in ${st.file}` : "Claude Code's sandbox isn't set up by Urd. Turn it on with: sudo urd sandbox on");
-        if (st.on) console.log("To check it, ask Claude Code to run: touch ~/sandbox-probe    It should fail, or ask to run outside the sandbox.");
+        if (!st.on) {
+          console.log("The sandbox is off. Turn it on with: sudo urd sandbox on");
+          return 0;
+        }
+        console.log(`The sandbox is on${st.strict ? " (strict: nothing leaves it)" : ""}, for commands from:\n  Claude Code: its own sandbox, set by Urd in ${st.file}`);
+        for (const a of (Object.keys(MORE_AGENTS) as MoreAgent[]).filter(moreInstalled)) console.log(`  ${MORE_AGENTS[a].label}: Urd's sandbox`);
+        try {
+          const list = ((await request(endpointFrom(args), "GET", "/status", undefined, 3000)).json as { leaving?: Array<{ agent: string; cwd: string; until: number; name: string }> }).leaving ?? [];
+          if (list.length) console.log("\nMay run outside it without asking:");
+          for (const l of list) console.log(`  ${l.name}: ${agentLabel(l.agent)} in ${l.cwd}, until ${new Date(l.until).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}`);
+        } catch {
+          // the daemon isn't answering, or this account may not ask
+        }
+        console.log("\nTo check it, ask an agent to run: touch ~/sandbox-probe    It should fail, or ask to run outside the sandbox.");
         return 0;
       }
       if (want !== "on" && want !== "off") {
@@ -723,8 +740,8 @@ async function main(argv: string[]): Promise<number> {
         return 1;
       }
       if (want === "off") {
-        console.log(turnSandboxOff() ? "Claude Code's sandbox settings from Urd are removed. Restart Claude Code." : "It wasn't on.");
-        await noteToDaemon(args, "Claude Code's sandbox turned off with sudo urd sandbox off", { sandbox: "off" });
+        console.log(turnSandboxOff() ? "The sandbox is off. Restart Claude Code." : "It wasn't on.");
+        await noteToDaemon(args, "The sandbox turned off with sudo urd sandbox off", { sandbox: "off" });
         return 0;
       }
       const missing = sandboxMissing();
@@ -734,13 +751,15 @@ async function main(argv: string[]): Promise<number> {
       }
       const strict = args.includes("--strict");
       const file = turnSandboxOn(loadPolicy(), strict, sudoUserHome());
-      await noteToDaemon(args, `Claude Code's sandbox turned on${strict ? " (strict)" : ""} with sudo urd sandbox on`, { sandbox: strict ? "strict" : "on" });
-      console.log(`Claude Code's shell commands now run in the operating system's sandbox (${file}). Restart Claude Code.
+      await noteToDaemon(args, `The sandbox turned on${strict ? " (strict)" : ""} with sudo urd sandbox on`, { sandbox: strict ? "strict" : "on" });
+      const others = (Object.keys(MORE_AGENTS) as MoreAgent[]).filter(moreInstalled).map((a) => MORE_AGENTS[a].label);
+      console.log(`Shell commands from Claude Code${others.length ? `, ${others.join(", ")}` : ""} now run in the operating system's sandbox (${file}). Restart Claude Code.
 
   They can change files in the project, in temporary folders and in package caches, and nothing else.
   They can't read your cloud logins or SSH keys${strict ? ", or any secrets file in your policy, .env included" : ""}.
-  Package registries are open; for any other site, Claude Code asks you once.
-  ${strict ? "Nothing runs outside it. Git over SSH and apps that read .env won't work from Claude." : "When Claude wants to run something outside it, Urd asks you."}
+  Claude Code opens package registries, and asks you once about any other site.${others.length ? ` ${others.length === 1 ? `${others[0]}'s commands` : "The others' commands"} can use the network.` : ""}
+  ${strict ? "Nothing runs outside it. Git over SSH and apps that read .env won't work from these agents." : "When an agent wants to run something outside it, Urd asks you: once a day for each program in each project."}
+  Cursor and Antigravity have their own sandbox, set in each. When one says a command will run outside it, Urd asks you.
 
 If something you need stops working: sudo urd sandbox off`);
       return 0;
@@ -1206,6 +1225,8 @@ async function moreHookCommand(agent: MoreAgent, args: string[]): Promise<number
   }
   // Several files in one patch: every one has to be fine.
   let allowed: string | null = null;
+  // The command to run instead: in the sandbox, or without the words that asked to leave it.
+  let instead: string | null = null;
   for (const call of n.calls) {
     const cwd = call.cwd ?? process.cwd();
     const command = call.tool_name === "Bash" && typeof call.tool_input.command === "string" ? call.tool_input.command : undefined;
@@ -1245,14 +1266,18 @@ async function moreHookCommand(agent: MoreAgent, args: string[]): Promise<number
     if (decision === "deny") reason = hiddenText(extra) ?? reason;
     if (decision === "allow" && f.stop) [decision, reason] = ["deny", f.stop];
     else if (decision === "ask" && f.noCopy) reason += ` But Urd couldn't save the copy (${f.noCopy}), so it can't be undone.`;
+    if (command !== undefined && extra?.box) instead = inBox(command, extra.box.root, extra.box.strict);
+    else if (command !== undefined && extra?.plain) instead = command;
     if (decision === "deny" || decision === "ask") {
-      say(decision, reason);
+      const answer = answerFor(agent, decision, reason);
+      process.stdout.write(JSON.stringify(decision === "ask" && MORE_AGENTS[agent].canAsk && instead !== null ? withCommand(agent, answer, n.args ?? {}, instead) : answer));
       return 0;
     }
     if (decision === "allow") allowed = reason;
     else if (n.calls.length > 1) allowed = null;
   }
-  say(allowed === null ? undefined : "allow", allowed ?? "");
+  const answer = answerFor(agent, allowed === null ? undefined : "allow", allowed ?? "");
+  process.stdout.write(JSON.stringify(instead === null ? answer : withCommand(agent, answer, n.args ?? {}, instead)));
   return 0;
 }
 
@@ -1521,7 +1546,15 @@ async function doctor(args: string[]): Promise<number> {
   if (sb.on) {
     const missing = sandboxMissing();
     if (missing) bad(`Claude Code's sandbox is turned on, but can't run: ${missing}`);
-    else ok(`Claude Code's commands run in the operating system's sandbox${sb.strict ? " (strict)" : "; leaving it asks you"}`);
+    else {
+      ok(`Claude Code's commands run in the operating system's sandbox${sb.strict ? " (strict)" : "; leaving it asks you"}`);
+      const others = (Object.keys(MORE_AGENTS) as MoreAgent[]).filter(moreInstalled).map((a) => MORE_AGENTS[a].label);
+      if (others.length && process.getuid?.() !== 0) {
+        const t = testBox();
+        if (t.works) ok(`So do commands from ${others.join(", ")}, in Urd's own`);
+        else bad(`Urd's own sandbox, for ${others.join(", ")}, doesn't hold here: ${t.why}`);
+      }
+    }
   } else if (hs.installed) warn("Claude Code's sandbox is off, so a program that does something its command doesn't show can change any of your files. Turn it on with: sudo urd sandbox on");
   const cs = cursorHookStatus();
   if (cs.installed) {
