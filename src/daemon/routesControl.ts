@@ -5,13 +5,15 @@ import { projectOf } from "../explain.js";
 import { userHome } from "../paths.js";
 import { SHADOW_MAX_HOURS } from "../shadow.js";
 import { TRUST_MINUTES } from "./approvals.js";
+import { peerOf } from "./caller.js";
+import type { LookoutReport } from "./lookout.js";
 import type { Asked, Daemon } from "./context.js";
 import { readBody, send } from "./http.js";
 import { writeJsonAtomic } from "./jsonFile.js";
 import { MODES, type Mode, type Stop } from "./state.js";
 import { isProject } from "./work.js";
 
-export async function controlRoutes(core: Daemon, { req, res, url }: Asked): Promise<true | undefined> {
+export async function controlRoutes(core: Daemon, { req, res, url, gone }: Asked): Promise<true | undefined> {
   // Sending approvals to the phone only makes things stricter, so anyone may. Keeping them in the
   // terminal ("here", "auto") needs the control token, like resuming: any program running as you
   // can reach this socket, so otherwise an agent could keep its requests away from your phone.
@@ -59,9 +61,26 @@ export async function controlRoutes(core: Daemon, { req, res, url }: Asked): Pro
     core.baits = [...core.readBaits().filter((x) => x.path !== b.path), { path: b.path, markers: b.markers, created: b.created ?? new Date().toISOString() }];
     writeJsonAtomic(core.baitFile, core.baits);
     core.baitsDamaged = null;
+    core.lookout.nudge();
     const e = core.ledger.appendEvent({ agent: "local", tool: "Bait", input: { project: projectOf(path.dirname(b.path)) }, tier: "low", decision: "recorded", summary: `Decoy credentials planted in ${projectOf(path.dirname(b.path))}` });
     core.log(`#${e.seq} ${e.summary}`);
     return send(res, 200, { ok: true });
+  }
+
+  // Only the lookout, which runs as root, reports here. It's told where the decoys are in return.
+  if (req.method === "POST" && url.pathname === "/lookout") {
+    const root = core.opts.isRoot ? core.opts.isRoot(req) : (await peerOf(req.socket))?.uid === 0;
+    if (!root) return send(res, 403, { error: "only the lookout reports here" });
+    return send(res, 200, await core.lookout.report(JSON.parse(await readBody(req)) as LookoutReport, gone.signal));
+  }
+  // Closing a program of yours, or not hearing about one again: your phone with its fingerprint, or root.
+  if (req.method === "POST" && ["/lookout/stop", "/lookout/allow", "/lookout/forget"].includes(url.pathname)) {
+    const b = JSON.parse(await readBody(req)) as { id?: string; token?: string };
+    if (!core.tokenOk(b.token)) return send(res, 403, { error: "That needs your phone, or root: sudo urd lookout" });
+    const id = String(b.id ?? "");
+    if (url.pathname === "/lookout/forget") return send(res, 200, { removed: core.lookout.forget(id, "the command line (sudo)") });
+    const r = url.pathname === "/lookout/stop" ? core.lookout.stop(id, "you (sudo urd lookout stop)") : core.lookout.allow(id, "you (sudo urd lookout allow)");
+    return "error" in r ? send(res, 400, r) : send(res, 200, r);
   }
 
   if (req.method === "POST" && url.pathname === "/digest/send") {

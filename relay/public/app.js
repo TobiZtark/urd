@@ -350,7 +350,7 @@ function handle(msg) {
     if (msg.result === "moved" && approvals.has(msg.id)) note("Moved to your computer: it's asked there now.");
     approvals.delete(msg.id);
   } else if (msg.type === "alert") {
-    state.alerts = [{ text: msg.text, at: msg.at, kind: msg.kind, agent: msg.agent, cwd: msg.cwd, session: msg.session, host: msg.host }, ...(state.alerts || [])].slice(0, 10);
+    state.alerts = [{ text: msg.text, at: msg.at, kind: msg.kind, agent: msg.agent, cwd: msg.cwd, session: msg.session, host: msg.host, program: msg.program }, ...(state.alerts || [])].slice(0, 10);
   } else if (msg.type === "result") {
     const a = asks.get(msg.requestId); // none: an answer that came too late
     if (a) msg.error ? a.reject(new Error(msg.error)) : a.resolve(msg);
@@ -387,7 +387,7 @@ let project = null, nth = 0, wantOpen = null, reviewing = null, allAlerts = fals
 /** Things just turned down, until your computer says they're gone. */
 const turned = new Set();
 const saved = () => (state.status?.skipped || []).filter((x) => !turned.has(x.seq));
-const SERIOUS = ["bait", "secret-out", "root-agent", "record-problem", "not-a-hook", "unseen", "instructions", "script-changed", "urd-recon", "mass-delete", "agent-notes", "crash-loop", "unclean-stop", "record-restored"];
+const SERIOUS = ["bait", "decoy-opened", "unknown-agent", "key-opened", "lookout", "secret-out", "root-agent", "record-problem", "not-a-hook", "unseen", "instructions", "script-changed", "urd-recon", "mass-delete", "agent-notes", "crash-loop", "unclean-stop", "record-restored"];
 /** Blocks leave the map after a minute; a touched decoy stays for as long as your computer reports it. */
 const heldNow = () => (live ? live.held.filter((h) => !turned.has(h.seq) && (h.held !== "blocked" || h.bait || Date.now() - h.t < 60_000)) : []);
 
@@ -576,13 +576,18 @@ function renderNow(st, now, silent) {
     p.append(x.text, el("small", "", ago(x.at)));
     // An agent Urd isn't connected to can't be stopped by Urd; the alert says how to connect it.
     if (x.agent && !["unconnected", "work", "trust", "shadow"].includes(x.kind)) acts.append(button("Stop this agent…", red ? "danger" : "", () => openStopSheet({ agent: x.agent, session: x.session, cwd: x.cwd })));
+    if (x.program) {
+      const now = (state.status?.lookout?.programs || []).find((p) => p.run === x.program.run);
+      if (x.program.stoppable && now) acts.append(button(now.state === "stopping" ? "Stopping…" : "Stop it…", "danger", () => stopProgram(x.program)));
+      acts.append(button("This is fine…", "", () => programFine(x.program).then((ok) => ok && dismiss(x))));
+    }
     if (x.kind === "new-domain" && x.host) acts.append(button("This site is fine", "", () => command({ type: "trust-site", host: x.host }, `${x.host} won't raise alerts again.`).then(() => dismiss(x))));
     acts.append(button("I've seen it", "link", () => dismiss(x)));
     s.append(p, acts);
     return keyed(s, `n${x.at}${x.kind}`);
   };
   const cut = (list, n) => (allAlerts ? list : list.slice(0, n)), more = (list, n) => (list.length > n && !allAlerts ? button(`Show ${plural(list.length - n, "more alert")}`, "link", () => { allAlerts = true; render(); }) : null);
-  swap($("alerts"), [bad.map((x) => [x.at, x.text]), allAlerts, minute], () => [...cut(bad, 2).map(strip), more(bad, 2)]);
+  swap($("alerts"), [bad.map((x) => [x.at, x.text]), (st.lookout?.programs || []).map((p) => [p.run, p.state]), allAlerts, minute], () => [...cut(bad, 2).map(strip), more(bad, 2)]);
   swap($("notices"), [minor.map((x) => [x.at, x.text]), allAlerts, !!dg, minute], () => {
     const out = [];
     if (dg) {
@@ -923,7 +928,7 @@ function renderSettings(st, now) {
   const work = (st.work || []).filter((x) => x.until > now), trusts = (st.trusts || []).filter((x) => x.until > now), grants = (st.grants || []).filter((x) => x.until > now), allow = st.allowances || [], stops = st.stops || [], ws = st.watches || [];
   const could = (st.workable || []).filter((r) => !work.some((w) => w.agent === r.agent && (r.cwd === w.cwd || r.cwd.startsWith(w.cwd + "/")))).slice(0, 6);
   const sh = st.shadow && st.shadow.until > now ? st.shadow : null, decisions = st.glance?.decisions || [];
-  swap($("settings"), [work, trusts, grants, allow, stops, ws, could, sh, decisions, state.frozen, Math.floor(now / 60_000)], () => {
+  swap($("settings"), [work, trusts, grants, allow, stops, ws, could, sh, decisions, st.lookout, state.frozen, Math.floor(now / 60_000)], () => {
     const tag = (t) => el("span", "good", t), sec = (title, note, rows) => [el("h2", "", title), note ? el("p", "sub", note) : null, ...rows];
     const can = [
       ...work.map((x) => settingRow(`${agentName(x.agent)} in ${x.project}`, [tag("Let it cook. "), `Until ${when(x.until)}${x.push ? ", and it may push to main" : ""}. ${num(x.approved)} approved without asking, ${num(x.waiting)} saved for you.`], button("End", "", () => command({ type: "work-end", id: x.id }, "Ended. A summary is on its way.")))),
@@ -940,6 +945,7 @@ function renderSettings(st, now) {
         await command({ type: "unstop", id: x.id }, "It can run again. Send the agent a new prompt to carry on.");
       }))) : [settingRow("Nothing is stopped", "Stop every agent at once, or only one.", button("Stop agents…", "danger", openStopAll))]),
       stops.length && !state.frozen ? button("Stop more agents…", "wide danger", openStopAll) : null,
+      ...lookoutRows(st.lookout, sec),
       sec("Saved searches", ws.length ? "You get an alert when an agent does one of these." : null, ws.length ? ws.map((w) => settingRow(w.label, w.query, button("Remove", "", async () => {
         if (!(await confirmIdentity())) return;
         await command({ type: "watch-remove", id: w.id }, "Removed. You won't get alerts for it any more.");
@@ -951,6 +957,18 @@ function renderSettings(st, now) {
       })) : null,
     ];
   });
+}
+
+/** What the lookout sees. An Urd from before 0.37 doesn't say. */
+function lookoutRows(l, sec) {
+  if (!l) return [];
+  if (!l.on) return [sec("Unknown programs", null, [settingRow("Nobody is watching for them", ["The lookout spots agents that aren't connected to Urd. Turn it on at your computer with ", el("code", "", "sudo urd lookout on")])])];
+  return [
+    sec("Unknown programs", l.files.on ? "The lookout is watching for agents Urd doesn't know, and for programs opening your keys or a decoy." : "The lookout is watching for agents Urd doesn't know. It can't see who opens your files yet: urd lookout on your computer says why.", l.programs.length
+      ? l.programs.map((p) => settingRow(p.name, `${p.what}${p.startedBy ? `. Started by ${p.startedBy}` : ""}, ${ago(p.since)}.`, button("It's fine…", "", () => programFine(p)), p.stoppable ? button(p.state === "stopping" ? "Stopping…" : "Stop…", "danger", () => stopProgram(p)) : null))
+      : [settingRow("None right now", "You get an alert when one appears.")]),
+    l.fine.length ? sec("Programs you said are fine", null, l.fine.map((f) => settingRow(f.name, f.key.startsWith("talks:") ? "May talk to an AI service and run commands." : f.key.startsWith("key:") ? "May open your keys." : "May open a decoy.", button("Remove", "", () => command({ type: "program-forget", id: f.key }, "Removed. It will raise an alert again."))))) : null,
+  ];
 }
 
 function button(label, cls, onclick) {
@@ -1300,6 +1318,17 @@ function openWorkSheet(who, folder, request) {
   openSheet();
 }
 
+// --- Programs that aren't agents Urd checks (the lookout found them) ---
+async function stopProgram(p) {
+  if (!(await sure(`Stop ${p.name}?`, "It and everything it started close at once, without saving. It can be opened again.", "Stop it"))) return;
+  await command({ type: "program-stop", id: p.run }, "Sent. It closes in a moment.");
+}
+async function programFine(p) {
+  if (!(await sure("Do you know this program?", `Urd won't alert you about ${p.name} doing this again. Say yes only if you know what it is.`, "Yes, it's fine"))) return false;
+  await command({ type: "program-fine", id: p.key }, `${p.name} won't raise this alert again.`);
+  return true;
+}
+
 // --- Stop sheet: how much to stop ---
 /** Everything, or one agent. Stopping takes this second tap, and nothing more. */
 function openStopAll() {
@@ -1348,7 +1377,7 @@ function openStopSheet(ref) {
 // --- Actions ---
 // Approve, and anything that loosens Urd, is signed with this phone's fingerprint key (when it
 // has one). Your computer checks the signature, so nothing can approve without your fingerprint.
-const SIGNED_COMMANDS = new Set(["resume", "unstop", "trust-site", "mute", "watch-remove", "work", "work-allow"]);
+const SIGNED_COMMANDS = new Set(["resume", "unstop", "trust-site", "mute", "watch-remove", "work", "work-allow", "program-stop", "program-fine"]);
 // Everything the card shows. The answer is signed over a fingerprint of it, and your computer
 // checks that against what it asked: a yes belongs to that exact text.
 const SHOWN = ["id", "tool", "what", "explain", "summary", "agent", "project", "cwd", "covers", "why", "undo", "plan", "diff"];

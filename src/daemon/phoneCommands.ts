@@ -34,6 +34,11 @@ export function connectPhone(core: Daemon): void {
       else if (c.type === "work-end") core.endWork(c.id ?? "all", `phone "${c.phoneName}"`);
       else if (c.type === "work-allow") core.allowSkipped(Number(c.id), `phone "${c.phoneName}"`);
       else if (c.type === "work-dismiss") core.dismissSkipped(c.id ?? "");
+      else if (c.type === "program-stop" || c.type === "program-fine") {
+        const r = c.type === "program-stop" ? core.lookout.stop(c.id ?? "", `phone "${c.phoneName}"`) : core.lookout.allow(c.id ?? "", `phone "${c.phoneName}"`);
+        if ("error" in r) link.notify("alert", { kind: "lookout", text: r.error, agent: "", project: "", host: null, cwd: null, session: null });
+      }
+      else if (c.type === "program-forget") core.lookout.forget(c.id ?? "", `phone "${c.phoneName}"`);
       else if (c.type === "end-shadow") {
         if (core.shadow.end(`ended from phone "${c.phoneName}"`)) core.shadowEnded(`ended from phone "${c.phoneName}"`);
       }

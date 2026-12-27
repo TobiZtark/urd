@@ -118,6 +118,14 @@ urd run aider
 
 `urd agents` lists anything running that Urd isn't checking.
 
+### Agents nobody told Urd about
+
+```sh
+sudo urd lookout on
+```
+
+This starts a small separate program, with administrator rights, that watches for unknown programs that talk to an AI service and run commands, and for ones that open your decoys or keys. You get an alert, and can stop the program from your phone. It's optional. [What it does and what it can't](how-it-works.md#the-lookout-agents-urd-doesnt-know).
+
 ## When something goes wrong
 
 - **Undo an agent's change:** `urd log` to find the entry, then `urd undo <entry>`. Or use **Roll back this session** in the dashboard.

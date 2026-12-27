@@ -56,6 +56,7 @@ export function standingYes(core: Daemon): void {
   const statusExtra = () => ({
     unconnected: core.unconnectedNow,
     asRoot: core.asRootNow,
+    lookout: core.lookout.status(),
     runs: [...core.runs.entries()].map(([pid, r]) => ({ pid, ...r })),
     by: core.state.frozenBy,
     since: core.state.frozenAt,

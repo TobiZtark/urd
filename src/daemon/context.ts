@@ -1,4 +1,5 @@
 /** What the daemon is made of, and what its parts share. */
+import type { LookoutReport, LookoutStatus } from "./lookout.js";
 import http from "node:http";
 import { type Alert, AlertWatcher, type Bait, type DigestDay, type DigestFacts } from "../advisor.js";
 import type { Proc, Unconnected } from "../agents.js";
@@ -71,6 +72,10 @@ export interface DaemonOptions {
   allowUids?: number[];
   /** Who sent a hook call, in place of asking the operating system (tests). */
   callerOf?: (req: http.IncomingMessage) => Promise<Caller | null>;
+  /** Is this caller root, in place of asking the operating system (tests). */
+  isRoot?: (req: http.IncomingMessage) => boolean;
+  /** The file that starts the lookout, when it's turned on (tests). */
+  lookoutUnit?: string;
 }
 
 export interface RunningDaemon {
@@ -175,6 +180,19 @@ export interface Daemon {
   fleetTimer: NodeJS.Timeout | null;
   recordTimer: NodeJS.Timeout | null;
   firstCheckIn: NodeJS.Timeout | null;
+
+  // --- from lookout.ts ---
+  lookout: {
+    report: (b: LookoutReport, gone: AbortSignal) => Promise<{ stop: string[]; decoys: string[] }>;
+    status: () => LookoutStatus;
+    /** There's something new for it: answer now. */
+    nudge: () => void;
+    /** Ask it to stop a program it told you about. Needs your fingerprint, or sudo. */
+    stop: (run: string, by: string) => { error: string } | { ok: true; name: string };
+    allow: (key: string, by: string) => { error: string } | { ok: true; name: string };
+    forget: (key: string, by: string) => number;
+    close: () => void;
+  };
 
   // --- from standing.ts ---
   /** When a desktop notifier last asked for notices: tells urd doctor whether notifications can show. */

@@ -34,6 +34,11 @@ if [[ -n "${SUDO_USER:-}" && -x $PREFIX/lib/urd/bin/urd ]]; then
   rm -f "$TARGET_HOME/Library/LaunchAgents/dev.urd.notify.plist"
 fi
 
+# The lookout, if it was turned on.
+[[ -x $PREFIX/lib/urd/bin/urd ]] && { $PREFIX/lib/urd/bin/urd lookout off >/dev/null 2>&1 || true; }
+launchctl bootout system /Library/LaunchDaemons/dev.urd.lookout.plist 2>/dev/null || true
+rm -rf /Library/LaunchDaemons/dev.urd.lookout.plist $PREFIX/lib/urd-lookout /var/log/urd-lookout.log
+
 echo "2/4 Stopping the daemon"
 launchctl bootout system /Library/LaunchDaemons/dev.urd.daemon.plist 2>/dev/null || true
 rm -f /Library/LaunchDaemons/dev.urd.daemon.plist

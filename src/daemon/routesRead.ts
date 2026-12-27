@@ -139,6 +139,7 @@ export async function readRoutes(core: Daemon, { req, res, url, gone }: Asked): 
           mutedUntil: core.alertsMutedUntil > Date.now() ? core.alertsMutedUntil : null,
           unconnected: core.unconnectedNow,
           asRoot: core.asRootNow,
+          lookout: core.lookout.status(),
           runs: [...core.runs.entries()].map(([pid, r]) => ({ pid, ...r })),
         });
       }

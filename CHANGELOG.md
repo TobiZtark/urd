@@ -2,6 +2,13 @@
 
 What changed in each version of Urd, newest first.
 
+## 0.37.0: a lookout for agents Urd doesn't know
+
+- **The lookout** (`sudo urd lookout on`): a separate, small program with administrator rights that watches for what Urd itself can't see. It's off until you turn it on, and one command removes it. It alerts you when a program Urd doesn't know talks to an AI service and runs commands, when a program opens a decoy, and when one opens your keys or cloud logins without being one that normally does. It works after the fact and can miss things: [what it sees and what it can't](docs/how-it-works.md#the-lookout-agents-urd-doesnt-know).
+- **Stop an unknown program from your phone,** with your fingerprint, or with `sudo urd lookout stop ID`. It and everything it started close at once. If it comes back by itself, you're told. **This is fine** ends the alerts for a program you know.
+- **Unknown programs** in the phone app's settings and on the dashboard list what the lookout found.
+- **The installer checks your Node.js before touching anything.** Homebrew's can't be copied to a safe place, and an update with it could leave Urd not working. The installer now stops first and says what to do.
+
 ## 0.36.0: a sandbox for more agents, and smaller yeses
 
 If the sandbox is on, it covers these agents as soon as you update. `urd sandbox` shows which.

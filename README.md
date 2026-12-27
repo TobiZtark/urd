@@ -28,6 +28,7 @@ It runs on your machine, approvals can come from your phone, and if Urd can't ch
 - **Undo.** Urd saves a copy before changes, so `urd undo` puts files back, or rolls back everything one agent session did. Folder snapshots leave out secrets files unless you ask for them.
 - **Shadow mode, for a quiet start.** For the first 48 hours Urd doesn't ask about everyday actions, only records them, then suggests a policy that fits how you work, so the questions that remain are worth reading. Dangerous actions are still blocked, and secrets, sending data out and pushes to protected branches still ask.
 - **Decoy credentials.** `urd bait add` plants what looks like forgotten production keys. An agent that opens them is blocked, and if a script prints them you're alerted: usually a sign of instructions hidden in a file or web page.
+- **A lookout for agents Urd doesn't know.** Optional, and off until you run `sudo urd lookout on`: a small separate program with administrator rights that tells you when an unknown program talks to an AI service and runs commands, or opens a decoy or your keys. Stop it from your phone with your fingerprint. It notices after the fact; it can't prevent. [What it sees and what it can't](docs/how-it-works.md#the-lookout-agents-urd-doesnt-know).
 - **A sandbox for what commands don't show.** `sudo urd sandbox on` runs commands from Claude Code, OpenCode, Codex, GitHub Copilot CLI and Gemini CLI in the operating system's sandbox, so even a compiled program can't change files outside your project. Leaving it asks you, once a day for each program in each project.
 - **Agents don't see your secrets.** An agent that opens `.env` gets the names with the values hidden, without asking you. A real value takes your yes.
 - **Thinks like an attacker.** Once Claude Code has seen a real secret, Urd looks for it in every web address and search, even disguised, and blocks it. Commands and tools that send data out ask first. Commands hidden in quotes, escapes, variables, base64, `bash -c`, scripts or package.json scripts are read the way the shell would run them.
@@ -73,6 +74,7 @@ urd skipped             What was saved for you to decide
 urd away                Send approvals to your phone
 sudo urd pair --relay URL    Pair your phone (again, to turn on fingerprint signing)
 sudo urd sandbox on     Run agents' commands in the system's sandbox
+sudo urd lookout on     Watch for agents Urd doesn't know
 ```
 
 `urd help` lists everything.
@@ -90,7 +92,7 @@ sudo urd sandbox on     Run agents' commands in the system's sandbox
 
 ## Status
 
-Version 0.36, in beta. Used daily with Claude Code, Cursor and Antigravity on macOS, and tested on Linux. OpenCode, Codex, GitHub Copilot CLI and Gemini CLI are new since 0.30. Found a way around Urd? Please report it privately; see [SECURITY.md](SECURITY.md).
+Version 0.37, in beta. Used daily with Claude Code, Cursor and Antigravity on macOS, and tested on Linux. OpenCode, Codex, GitHub Copilot CLI and Gemini CLI are new since 0.30. Found a way around Urd? Please report it privately; see [SECURITY.md](SECURITY.md).
 
 ## License
 

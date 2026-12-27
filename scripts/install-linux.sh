@@ -45,6 +45,17 @@ ETC=/etc/urd
 VAR=/var/lib/urd
 SOCK=/run/urd/urd.sock
 
+# Urd runs from its own copy of Node.js. Homebrew's needs other files next to it, so a copy doesn't
+# start: found out here, before anything installed is touched.
+TRY=$(mktemp -d); cp "$(readlink -f "$NODE_BIN" 2>/dev/null || echo "$NODE_BIN")" "$TRY/node"
+if ! "$TRY/node" -e 0 >/dev/null 2>&1; then
+  rm -rf "$TRY"
+  echo "Your Node.js ($NODE_BIN) can't be copied: it needs other files from the folder it's in, as Homebrew's does." >&2
+  echo "Install Node.js from https://nodejs.org (22.13 or later), open a new Terminal window, and run this again. Nothing was changed." >&2
+  exit 1
+fi
+rm -rf "$TRY"
+
 source "$SRC_DIR/scripts/install-paths.sh"
 for d in /opt /etc /var/lib; do
   WHY=$(unsafe_parent "$d") || { echo "$WHY can be changed by accounts other than root, so an agent could swap Urd's files there. Fix its ownership first (it should belong to root)." >&2; exit 1; }
@@ -134,5 +145,9 @@ if [[ $FRESH -eq 1 ]]; then
   URD_CLI="$LIB/bin/urd"
   source "$SRC_DIR/scripts/choose-mode.sh"
   choose_mode "${MODE_FLAG:-}"
+fi
+# The lookout, if you turned it on: start it again with the new version.
+if [[ -f /Library/LaunchDaemons/dev.urd.lookout.plist || -f /etc/systemd/system/urd-lookout.service ]]; then
+  "$LIB/bin/urd" lookout on --update || echo "  (The lookout didn't start again. Run: sudo urd lookout on)"
 fi
 echo; echo "Done. Check it with: urd doctor"

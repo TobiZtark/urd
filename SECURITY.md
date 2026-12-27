@@ -16,6 +16,7 @@ Please report security problems privately, not in a public issue: email **tobist
 |---|---|---|
 | The daemon, its record, snapshots index and keys | Urd's own system user (`_urd`, `urd`) | No: a different user's files. |
 | The program and its copy of Node.js | root (`/usr/local/lib/urd`, or `/Library/Urd` where `/usr/local` belongs to you) | No. The installer checks that every folder above it belongs to root too, so it can't be swapped. |
+| The lookout (off until `sudo urd lookout on`) | **root**, all the time it's on | No. It listens on nothing, takes one kind of order from the daemon (stop a program it reported in the last hour), and checks for itself that the program is yours and not part of the system or Urd. If the daemon were ever taken over, closing programs on that list is the most it could do through the lookout. |
 | The policy | root (`/usr/local/etc/urd/policy.yaml`) | No. |
 | Claude Code's and Cursor's hook settings | root (managed settings) | No. |
 | OpenCode's, Codex's, Copilot CLI's and Gemini CLI's system settings | root | Agents running as you can't change them. Starting one of them without Urd's hooks is blocked when another checked agent does it. |
@@ -51,7 +52,7 @@ Agents run as you. Everything that loosens protection (letting stopped agents ru
 
 So never run agents with `sudo`, and don't give your user passwordless sudo.
 
-**Programs running as you that Urd doesn't see.** Urd checks agents through their hooks, or through its shell when started with `urd run`. A program that isn't an agent Urd knows, or an agent started without `urd run`, isn't checked (Urd warns when it recognises one running). `urd run` is a seatbelt: a program calling `/bin/bash` by its full path from native code goes around it. For the files that matter most, `sudo urd lock` makes the operating system refuse any change or deletion, whatever program asks.
+**Programs running as you that Urd doesn't see.** Urd checks agents through their hooks, or through its shell when started with `urd run`. A program that isn't an agent Urd knows, or an agent started without `urd run`, isn't checked (Urd warns when it recognises one running). [The lookout](docs/how-it-works.md#the-lookout-agents-urd-doesnt-know), if you turn it on, notices unknown programs that talk to an AI service and run commands, and can stop one when you say so. It works after the fact, by address and by program name, so a program that hides on purpose can get past it. `urd run` is a seatbelt: a program calling `/bin/bash` by its full path from native code goes around it. For the files that matter most, `sudo urd lock` makes the operating system refuse any change or deletion, whatever program asks.
 
 **Reads of locked files.** A lock stops changes and deletion, not reading. A checked agent sees a secrets file with its values hidden, and Urd asks before it gets a real one, but an unchecked program can still read it. So the safest secret is one that isn't in the project folder at all: keep real credentials in a secrets manager or your system keychain and load them when needed, give agents development keys with limited access, and plant a decoy (`urd bait add`) so an agent that goes looking is caught.
 
@@ -77,7 +78,7 @@ So never run agents with `sudo`, and don't give your user passwordless sudo.
 
 **Shadow mode, while it's on.** Urd gives no opinion on everyday risky actions, so your agent's own permission settings decide (`rm -rf` inside a project, `git clean`, `find -delete`, writing outside the project), so an agent misled during those hours can delete files you didn't want deleted. They're recorded and snapshotted, so `urd undo` brings them back. It never quietens what's critical, what can't be approved for good (secrets, sending data out, publishing, root, agent settings, cloud keys) or what can't be undone from your computer (force pushes, pushes to protected branches, dropping tables, wiping databases, cloud deletes). Starting it needs root, it ends on its own, and stopping agents ends it.
 
-**Decoys are a tripwire, not a wall.** An agent that names one is blocked, and one that shows up in a command's output raises an alert after the fact. A script that reads one and says nothing isn't noticed, unless you planted a canary token that calls home (`urd bait add --from FILE`). Any program running as you can still find the file; it just isn't told which one it is.
+**Decoys are a tripwire, not a wall.** An agent that names one is blocked, and one that shows up in a command's output raises an alert after the fact. A script that reads one and says nothing isn't noticed, unless the lookout is on (`sudo urd lookout on`) or you planted a canary token that calls home (`urd bait add --from FILE`). Any program running as you can still find the file; it just isn't told which one it is.
 
 **Your phone.** On a phone paired since 0.23 that has a fingerprint or face reader, Approve needs your fingerprint or face. Otherwise anyone holding it unlocked can approve unless you turned on the fingerprint check in the app. Remove a lost phone with `sudo urd unpair --all`.
 

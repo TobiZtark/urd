@@ -68,6 +68,45 @@ If Claude Code stopped calling Urd's hook, nothing would reach Urd and nothing w
 
 **Cloud sessions aren't on your computer.** In the Claude desktop app, a session runs where the environment menu says: **Local** is your computer, **Cloud** is Anthropic's. Urd checks local sessions only. `urd doctor` says when Claude Code was opened here but ran nothing here.
 
+## The lookout: agents Urd doesn't know
+
+Urd checks the agents connected to it. An agent it has never heard of doesn't ask, and Urd's own account can't see what your other programs do. The lookout can. It's a separate, small program that runs with administrator rights, so it's **off until you turn it on**:
+
+```sh
+sudo urd lookout on
+urd lookout             # what it sees, and what it found
+sudo urd lookout off    # stops it and removes it
+```
+
+It looks for three things:
+
+- **A program that talks to an AI service and runs commands,** and isn't an agent Urd knows. You get an alert with its name, the service, and what started it.
+- **A program that opens a decoy.** Nothing real needs one.
+- **A program that opens your keys or cloud logins** (`~/.ssh`, `~/.aws`, `~/.kube` and a few more) and isn't one that normally does, like `ssh` or `aws`. Commands you type yourself in a terminal don't count.
+
+From the alert, or under **Unknown programs** in the phone app's settings, you can **stop it**: the program and everything it started close at once, without saving. That takes your fingerprint, or `sudo urd lookout stop ID`. If you know the program, choose **This is fine** and that alert won't come again.
+
+**What it can't do**
+
+- It notices things just after they happen. It can't prevent them.
+- It recognises AI services by their address. It doesn't look for Google Gemini, GitHub Copilot or DeepSeek, because their addresses also serve other things. It misses services it doesn't know, and agents that go through a VPN or proxy. It does notice models running on your own computer with Ollama or LM Studio, on their usual ports.
+- It goes by programs' names. One that calls itself `ssh` or `git` can pass for it.
+- Very short programs, and very busy moments, can be missed.
+- Stopping a program closes it and what it started. Something that has cut its ties with it, as background services do, stays open.
+
+**Seeing who opens files**
+
+- **On a Mac** (13 or later) it uses Apple's own `eslogger`. macOS may want your permission first: **System Settings, Privacy & Security, Full Disk Access**. `urd lookout` shows which file to add. Apple means `eslogger` for people looking into their own Mac, not as a part of other programs, so a macOS update could change it. While a lot of files are being opened at once, such as during a big build, it can use up to a whole processor core.
+- **On Linux** it needs `fatrace` (`sudo apt install fatrace`).
+- Without either, the lookout still finds unknown agents.
+
+**Why it's safe to have**
+
+- It listens on nothing: it reports to Urd, and no program can call it.
+- It never reads what's in your files or your traffic, only which program opens which file and which address it's connected to. It uses the network only to look up the addresses of AI services.
+- It never closes anything by itself. The only order it takes is to stop a program it reported in the last hour, and it checks that the program is yours and not part of your system or Urd.
+- It has its own copy of Node.js that only root can run, and it won't start if that copy depends on files an agent could change.
+
 ## Agents that start agents
 
 Agents start other agents: an orchestrator runs `claude -p`, a coding agent starts another, a script fans out workers. Each one checks in with Urd under its own session, so on its own it would look unrelated. Urd asks the operating system instead: every hook call is traced to the agent process that made it, and a new session whose process runs under another session's agent is that session's child. Nothing comes from the agent's own word.
@@ -350,6 +389,7 @@ Every file and setting, so you can check before running it with sudo (the script
 | Codex hook | `/etc/codex/requirements.toml` | `/etc/codex/requirements.toml` |
 | GitHub Copilot CLI hook | `/etc/github-copilot/policy.d/50-urd.json` | `/etc/github-copilot/policy.d/50-urd.json` |
 | Gemini CLI hook | `/Library/Application Support/GeminiCli/settings.json` | `/etc/gemini-cli/settings.json` |
+| The lookout, only after `sudo urd lookout on` | `/usr/local/lib/urd-lookout`, `/Library/LaunchDaemons/dev.urd.lookout.plist`, `/var/log/urd-lookout.log` | `/opt/urd-lookout`, `/etc/systemd/system/urd-lookout.service` |
 | Notifications | "Urd Notifications" app in `/usr/local/lib/urd`, started by `~/Library/LaunchAgents/dev.urd.notify.plist` | |
 
 Where Homebrew owns `/usr/local` (Intel Macs), the `/usr/local/…` folders in this table are under `/Library/Urd/` instead, except the `urd` link.
@@ -441,5 +481,5 @@ Urd is a guardrail that reads every command before it runs, not a sandbox. It ca
 - **Root beats everything.** If an agent gets your password or root, it can change anything, Urd included.
 - **Any program running as you can talk to Urd's socket**, because Claude Code's and Cursor's hooks run as you and need it. Everything that loosens protection (resuming, keeping approvals in the terminal, replacing a decoy, pairing) needs sudo or your phone, so that's what such a program can't do. What it can do: stop agents or deny what's waiting (only stricter), start an undo, and send made-up hook events. On an installed Urd, the operating system says which process sent each call: entries from a program that isn't an agent's hook are marked in the record and raise an alert, and can't make Urd think you're at your desk. What's still possible: a program started by an agent that runs Urd's own hook program with made-up input is recorded as that agent (running `urd hook` from a shell command is blocked, but a program built to do it can). `urd verify` proves entries weren't changed after they were written, not that an agent's reports are true.
 - **Antigravity's hooks are new and untested on a real install.** Urd follows Antigravity's documentation, which doesn't say how a failed or slow hook is handled, or exactly how `force_ask` behaves in its auto-run modes. Check with `urd doctor` and a harmless test after installing.
-- **Agents without hooks** are only checked when started with `urd run`, and then only for commands that go through a shell. Their file edits through their own code aren't checked, and a native program calling `/bin/bash` by its full path goes around the checked shell. Started any other way, Urd warns that they're running but can't check them or stop them. Urd recognises the agents listed above; others it doesn't know by name.
+- **Agents without hooks** are only checked when started with `urd run`, and then only for commands that go through a shell. Their file edits through their own code aren't checked, and a native program calling `/bin/bash` by its full path goes around the checked shell. Started any other way, Urd warns that they're running but can't check them. Urd recognises the agents listed above by name; for others, there's [the lookout](#the-lookout-agents-urd-doesnt-know), which can also stop them.
 - **MCP servers over HTTP** can't have Urd put in front of them by `urd mcp`; their calls are still checked when they come through Claude Code's or Cursor's hooks.

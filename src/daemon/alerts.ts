@@ -27,12 +27,12 @@ export function startAlerts(core: Daemon): void {
   core.readBaits = readBaits;
   core.baits = readBaits();
   const raise = (a: Alert, ctx: { cwd?: string | null; session?: string | null } = {}) => {
-    const e = core.ledger.appendEvent({ agent: "urd", tool: "Alert", input: { kind: a.kind, agent: a.agent, project: a.project, host: a.host ?? null }, tier: "high", decision: "recorded", summary: a.text });
+    const e = core.ledger.appendEvent({ agent: "urd", tool: "Alert", input: { kind: a.kind, agent: a.agent, project: a.project, host: a.host ?? null, ...(a.program ? { program: a.program } : {}) }, tier: "high", decision: "recorded", summary: a.text });
     core.log(`#${e.seq} ALERT ${a.text}`);
     core.notices.add({ kind: "alert", seq: e.seq, agent: a.agent, project: a.project, text: a.text });
     // Muting quiets the phone for ordinary alerts; a touched decoy always gets through.
-    if (a.kind !== "bait" && a.kind !== "root-agent" && Date.now() < core.alertsMutedUntil) return;
-    core.link.notify("alert", { kind: a.kind, text: a.text, seq: e.seq, agent: a.agent, project: a.project, host: a.host ?? null, cwd: ctx.cwd ?? null, session: ctx.session ?? null });
+    if (a.kind !== "bait" && a.kind !== "decoy-opened" && a.kind !== "root-agent" && Date.now() < core.alertsMutedUntil) return;
+    core.link.notify("alert", { kind: a.kind, text: a.text, seq: e.seq, agent: a.agent, project: a.project, host: a.host ?? null, cwd: ctx.cwd ?? null, session: ctx.session ?? null, ...(a.program ? { program: a.program } : {}) });
   };
   core.raise = raise;
   const digestNow = async () => {

@@ -29,6 +29,8 @@ import { agentLabel } from "./explain.js";
 import { localCalls } from "./sessions.js";
 import { finishCall, hiddenText, type Extra } from "./finish.js";
 import { revealValue } from "./hiddenValues.js";
+import type { LookoutStatus } from "./daemon/lookout.js";
+import { lookoutInstalled, lookoutLib, lookoutNode, turnLookoutOff, turnLookoutOn } from "./lookout/service.js";
 import { inBox, testBox } from "./box.js";
 import { sandboxMissing, sandboxStatus, turnSandboxOff, turnSandboxOn } from "./claudeSandbox.js";
 import { CHECK_TIME_LIMIT_MS } from "./limits.js";
@@ -81,6 +83,7 @@ Usage:
   urd bait add [FOLDER]         Plant decoy credentials; any agent touching them sets off an alarm
   urd reveal FILE NAME          Print a real value from a secrets file (agents see them hidden, and you're asked first)
   sudo urd sandbox on|off       Run agents' commands in the operating system's sandbox (--strict: nothing leaves it)
+  sudo urd lookout on|off       Watch for agents Urd doesn't know (urd lookout: what it found)
   urd digest [--send]           What your agents did in the last 24 hours, in plain words
   urd advisor [--key-file F] [--hour H] [--off]
                                 Daily digest settings (needs sudo); with an API key, Claude writes it
@@ -971,6 +974,9 @@ If something you need stops working: sudo urd sandbox off`);
     case "watch":
       return watchCommand(args);
 
+    case "lookout":
+      return lookoutCommand(args);
+
     case "trust":
       return trustCommand(args);
 
@@ -1541,6 +1547,12 @@ async function doctor(args: string[]): Promise<number> {
     } catch {
       // an older daemon, or files that can't be read
     }
+  }
+  if (lookoutInstalled()) {
+    const l = await request(ep, "GET", "/status", undefined, 3000).then((r) => (r.json as { lookout?: LookoutStatus }).lookout, () => undefined);
+    if (!l?.on) bad("The lookout is turned on but isn't answering. Start it again: sudo urd lookout on");
+    else if (!l.files.on) warn("The lookout is on, but can't see who opens your decoys and keys. See: urd lookout");
+    else ok("The lookout is watching for unknown agents, and for programs that open your decoys and keys");
   }
   const sb = sandboxStatus();
   if (sb.on) {
@@ -2231,6 +2243,102 @@ async function diffCommand(args: string[]): Promise<number> {
     else console.log(l);
   }
   if (j.diff.more) console.log(paint("2", `…and ${j.diff.more} more lines`));
+  return 0;
+}
+
+/** What the lookout can't see, and what to do about it. */
+function lookoutFiles(f: { on: boolean; why?: string }): string {
+  if (f.on) return "It can see which programs open your decoys and keys.";
+  if (f.why === "permission")
+    return `It can't see who opens your decoys and keys yet: macOS needs your permission for that.
+  1. Open System Settings, Privacy & Security, Full Disk Access.
+  2. Press +, then Cmd+Shift+G, and paste: ${lookoutNode()}
+  3. Turn it on in the list. The lookout notices within a minute.`;
+  if (f.why === "missing") return process.platform === "linux" ? "It can't see who opens your decoys and keys: install fatrace (sudo apt install fatrace), and it starts by itself." : "It can't see who opens your decoys and keys: that needs macOS 13 or later.";
+  return "It can't see who opens your decoys and keys right now. It tries again every half minute.";
+}
+
+/** The lookout: watches for agents Urd doesn't know, with administrator rights. Off until you turn it on. */
+async function lookoutCommand(args: string[]): Promise<number> {
+  const want = args[0] && !args[0].startsWith("-") ? args[0] : "status";
+  const root = process.getuid?.() === 0;
+  const usage = "Usage: urd lookout\n       sudo urd lookout on\n       sudo urd lookout off\n       sudo urd lookout stop ID      close a program it found\n       sudo urd lookout allow ID     you know it: no more alerts\n       sudo urd lookout forget ID    alert about it again";
+  if (want !== "status" && !root) {
+    console.error(["on", "off", "stop", "allow", "forget"].includes(want) ? `That needs root, so an agent can't: sudo urd lookout ${args.join(" ")}` : usage);
+    return ["on", "off", "stop", "allow", "forget"].includes(want) ? 1 : 2;
+  }
+  const status = async () => ((await request(endpointFrom(args), "GET", "/status", undefined, 3000)).json as { lookout?: LookoutStatus }).lookout;
+  if (want === "on") {
+    const socket = process.env.URD_SOCKET;
+    if (!socket || !fs.existsSync(path.join(lookoutLib, "node"))) {
+      console.error("The lookout works with an installed Urd. Install it first: see docs/quick-start.md");
+      return 1;
+    }
+    const update = args.includes("--update");
+    try {
+      turnLookoutOn({ lib: lookoutLib, node: lookoutNode(), socket, home: sudoUserHome(), urdUid: fs.statSync(path.dirname(socket)).uid, log: "/var/log/urd-lookout.log" });
+    } catch (e) {
+      console.error(`Couldn't start the lookout: ${(e as Error).message}`);
+      return 1;
+    }
+    if (update) return 0;
+    await noteToDaemon(args, "The lookout turned on with sudo urd lookout on", { lookout: "on" });
+    let st: LookoutStatus | undefined;
+    for (let i = 0; i < 12 && !(st?.on && (st.files.on || st.files.why !== "stopped")); i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      st = await status().catch(() => undefined);
+    }
+    if (!st?.on) {
+      console.error("The lookout was installed but hasn't reported yet. Look at: /var/log/urd-lookout.log");
+      return 1;
+    }
+    console.log(`The lookout is on. It's a small separate program with administrator rights, and it:
+  tells you when a program talks to an AI service and runs commands, and isn't an agent Urd checks
+  tells you when a program opens a decoy, or opens your keys without being one that normally does
+  closes a program when you say so, from your phone with your fingerprint, or with sudo
+
+It notices things just after they happen; it can't prevent them. It never closes anything by itself.
+${lookoutFiles(st.files)}
+
+Turn it off with: sudo urd lookout off`);
+    return 0;
+  }
+  if (want === "off") {
+    const was = turnLookoutOff();
+    if (was) await noteToDaemon(args, "The lookout turned off with sudo urd lookout off", { lookout: "off" });
+    console.log(was ? `The lookout is off and removed.${process.platform === "darwin" ? " If you gave it Full Disk Access, you can remove \"node\" from that list in System Settings too." : ""}` : "It wasn't on.");
+    return 0;
+  }
+  if (want === "stop" || want === "allow" || want === "forget") {
+    const id = args[1];
+    if (!id) {
+      console.error(usage);
+      return 2;
+    }
+    const token = fs.readFileSync(controlTokenPath(urdHome()), "utf8").trim();
+    const r = await request(endpointFrom(args), "POST", `/lookout/${want}`, JSON.stringify({ id, token }), 5000);
+    const j = r.json as { error?: string; name?: string; removed?: number };
+    if (r.status !== 200) {
+      console.error(j.error ?? "Urd didn't answer");
+      return 1;
+    }
+    console.log(want === "stop" ? `Stopping ${j.name}. The result is in the record: urd log` : want === "allow" ? `${j.name} won't raise this alert again.` : j.removed ? "Removed. It will raise an alert again." : "Nothing with that ID.");
+    return 0;
+  }
+  if (want !== "status") {
+    console.error(usage);
+    return 2;
+  }
+  const st = await status().catch(() => undefined);
+  if (!st?.on) {
+    console.log(lookoutInstalled() ? "The lookout is turned on, but isn't answering. Start it again with: sudo urd lookout on" : "The lookout is off, so nothing watches for agents that aren't connected to Urd. Turn it on with: sudo urd lookout on");
+    return lookoutInstalled() ? 1 : 0;
+  }
+  console.log(`The lookout is on.\n${lookoutFiles(st.files)}`);
+  console.log(st.programs.length ? "\nPrograms it found:" : "\nIt hasn't found any unknown agents.");
+  for (const p of st.programs) console.log(`  ${p.name}: ${p.what}${p.startedBy ? `. Started by ${p.startedBy}` : ""}\n    ${p.stoppable ? `close it: sudo urd lookout stop ${p.run}    ` : ""}it's fine: sudo urd lookout allow ${p.key}`);
+  if (st.fine.length) console.log("\nYou said these are fine:");
+  for (const f of st.fine) console.log(`  ${f.name}    alert me again: sudo urd lookout forget ${f.key}`);
   return 0;
 }
 

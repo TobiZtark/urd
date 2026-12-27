@@ -60,11 +60,13 @@ function isCommon(host: string): boolean {
 // ---------------------------------------------------------------------------
 
 export interface Alert {
-  kind: "mass-delete" | "new-domain" | "bait" | "unconnected" | "root-agent" | "unclean-stop" | "crash-loop" | "record-restored" | "record-problem" | "swarm" | "not-a-hook" | "watch" | "urd-recon" | "leftover" | "unseen" | "script-changed" | "secret-out" | "agent-notes" | "instructions";
+  kind: "mass-delete" | "new-domain" | "bait" | "unconnected" | "root-agent" | "unclean-stop" | "crash-loop" | "record-restored" | "record-problem" | "swarm" | "not-a-hook" | "watch" | "urd-recon" | "leftover" | "unseen" | "script-changed" | "secret-out" | "agent-notes" | "instructions" | "unknown-agent" | "decoy-opened" | "key-opened" | "lookout";
   text: string;
   agent: string;
   project: string;
   host?: string;
+  /** A program that isn't an agent Urd checks: which run of it, so you can stop it. */
+  program?: { run: string; key: string; name: string; stoppable: boolean };
 }
 
 const DELETE_RULES = new Set(["rm-recursive-force", "rm-recursive", "find-delete", "git-clean-force", "rm-root-or-home"]);
@@ -369,7 +371,7 @@ const clip = (t: string, n: number) => (t.length <= n ? t : `${t.slice(0, n - 1)
 const oneSentence = (t: string) => clip((/^.*?[.!?](?=\s+[A-Z]|\s*$)/s.exec(t.trim())?.[0] ?? t.trim()).replace(/\s+/g, " ").replace(/\.$/, ""), 150);
 
 /** What matters most, first. Kinds not listed come after these, and new websites last. */
-const FIRST = ["bait", "secret-out", "root-agent", "record-problem", "not-a-hook", "unseen", "instructions", "script-changed", "urd-recon", "mass-delete"];
+const FIRST = ["bait", "decoy-opened", "unknown-agent", "key-opened", "secret-out", "root-agent", "record-problem", "not-a-hook", "unseen", "instructions", "script-changed", "urd-recon", "mass-delete"];
 
 /** Forty alerts about the same thing are one thing to look at. */
 function groupAlerts(alerts: LedgerEntry[]): Array<{ text: string; count: number }> {

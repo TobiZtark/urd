@@ -18,6 +18,7 @@ import { Lineage, type LineageNode } from "./daemon/lineage.js";
 import { liveViews } from "./daemon/liveView.js";
 import { Notes } from "./daemon/notes.js";
 import { Notices } from "./daemon/notices.js";
+import { startLookout } from "./daemon/lookout.js";
 import { watchOtherAgents } from "./daemon/otherAgents.js";
 import { otherEvents } from "./daemon/otherEvents.js";
 import { connectPhone } from "./daemon/phoneCommands.js";
@@ -263,6 +264,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   core.watcher = watcher;
   startAlerts(core);
   watchOtherAgents(core);
+  startLookout(core);
   standingYes(core);
   connectPhone(core);
   stopsAndWatches(core);
@@ -331,6 +333,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
         close: () =>
           new Promise<void>((r) => {
             core.closed = true;
+            core.lookout.close();
             checks.close();
             lineage.close();
             if (indexTimer) clearInterval(indexTimer);

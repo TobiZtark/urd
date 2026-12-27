@@ -26,6 +26,10 @@ if [[ -x "$LIB/bin/urd" ]]; then
   fi
 fi
 
+# The lookout, if it was turned on.
+systemctl disable --now urd-lookout.service 2>/dev/null || true
+rm -rf /etc/systemd/system/urd-lookout.service /opt/urd-lookout
+
 echo "3/5 Stopping the daemon"
 systemctl disable --now urd.service 2>/dev/null || true
 rm -f /etc/systemd/system/urd.service
