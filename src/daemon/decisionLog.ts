@@ -15,6 +15,7 @@ export type DecidedBy =
   | "trusted-session" // you trusted this agent session for a while
   | "shadow" // shadow mode let an everyday action through and wrote it down
   | "work-time" // you let the agent work for a while: approved, or saved for you
+  | "saved" // already waiting for you, and you hadn't been back
   | "unattended-mode"; // the agent's mode could skip prompts, so Urd denied
 
 export interface Decision {

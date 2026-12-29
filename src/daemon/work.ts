@@ -147,9 +147,21 @@ export interface Skipped {
   /** For a tool no agent has used before: enough to remember it by. */
   tool?: { tool_name: string; mcp_server?: unknown };
   approvedAt?: number;
-  /** The agent has been told you said yes. */
-  told?: boolean;
+  /** You said no. Kept a while, so the agent can be told. */
+  refusedAt?: number;
+  /** The helper inside the session that asked, if one did. */
+  helper?: string;
+  /** Saved because nobody answered, rather than while it cooked. */
+  late?: boolean;
+  /** Your phone rang for it and you didn't answer. */
+  rang?: boolean;
+  /** For a change to a file, a website or a tool: exactly which one you were shown. */
+  exact?: string;
+  /** How the agent has been told what you decided. */
+  heard?: Heard[];
 }
+/** While it worked, just before it would have stopped, woken after it had, or with your next message. */
+export type Heard = "working" | "stopping" | "woken" | "prompt";
 
 interface Saved {
   passes: WorkPass[];
@@ -191,6 +203,7 @@ export class WorkTime {
   private pending: Array<{ agent: string; id: string; cwd: string; at: number; programs: Programs }> = [];
   /** Commands sent back to be written plainly: when, and which. */
   private sentBack = new Map<string, Array<{ at: number; text: string }>>();
+  private onScreen = new Map<string, Skipped>();
   private asks = new Map<string, number[]>();
   /** The folder each session started in: agents move around inside it. */
   private roots = new Map<string, { agent: string; cwd: string; at: number }>();
@@ -199,7 +212,7 @@ export class WorkTime {
     this.file = path.join(dataDir, "work.json");
     const d = readJson<Partial<Saved> | null>(this.file, null, onDamaged);
     const list = <T>(x: unknown): T[] => (Array.isArray(x) ? (x as T[]) : []);
-    this.data = { passes: list(d?.passes), skipped: list(d?.skipped), sandbox: list<Saved["sandbox"][number]>(d?.sandbox).filter((s) => typeof s?.key === "string") };
+    this.data = { passes: list(d?.passes), skipped: list<Skipped & { told?: boolean }>(d?.skipped).map(({ told, ...s }) => (told ? { ...s, heard: ["prompt" as const] } : s)), sandbox: list<Saved["sandbox"][number]>(d?.sandbox).filter((s) => typeof s?.key === "string") };
   }
 
   private save(): void {
@@ -280,7 +293,7 @@ export class WorkTime {
   }
 
   skip(call: ToolCall, v: Verdict, s: Omit<Skipped, "times" | "canApprove" | "rules" | "at">): Skipped {
-    const had = this.data.skipped.find((x) => !x.approvedAt && x.agent === s.agent && x.cwd === s.cwd && x.scope.kind === s.scope.kind && x.scope.text === s.scope.text);
+    const had = this.data.skipped.find((x) => !x.approvedAt && !x.refusedAt && x.agent === s.agent && x.cwd === s.cwd && x.scope.kind === s.scope.kind && x.scope.text === s.scope.text && x.exact === s.exact);
     const newTool = asking(v).every((m) => m.ruleId === "mcp-first-use");
     const full: Skipped = {
       ...s,
@@ -290,14 +303,16 @@ export class WorkTime {
       canApprove: newTool || !oneAtATime(v),
       ...(newTool ? { tool: { tool_name: call.tool_name, mcp_server: (call as { mcp_server?: unknown }).mcp_server } } : {}),
     };
-    this.data.skipped = [...this.data.skipped.filter((x) => x !== had), full].slice(-100);
+    // Decided long enough ago that it no longer counts.
+    const over = (x: Skipped) => Date.now() - (x.approvedAt ?? x.refusedAt ?? Date.now()) > APPROVED_FOR_MS;
+    this.data.skipped = [...this.data.skipped.filter((x) => x !== had && !over(x)), full].slice(-100);
     this.save();
     return full;
   }
 
   /** You said yes to one on the list. It still needs the agent to try it again. */
   approve(seq: number): Skipped | undefined {
-    const s = this.data.skipped.find((x) => x.seq === seq && x.canApprove && !x.approvedAt);
+    const s = this.data.skipped.find((x) => x.seq === seq && x.canApprove && !x.approvedAt && !x.refusedAt);
     if (s) {
       s.approvedAt = Date.now();
       this.save();
@@ -306,30 +321,70 @@ export class WorkTime {
   }
 
   dismiss(which: number | "all"): number {
-    const n = this.data.skipped.length;
-    this.data.skipped = which === "all" ? [] : this.data.skipped.filter((x) => x.seq !== which);
-    if (n !== this.data.skipped.length) this.save();
-    return n - this.data.skipped.length;
+    const list = this.data.skipped.filter((x) => !x.approvedAt && !x.refusedAt && (which === "all" || x.seq === which));
+    for (const s of list) s.refusedAt = Date.now();
+    if (list.length) this.save();
+    return list.length;
   }
 
-  /** Approved, and not tried again yet. */
-  readyFor(agent: string, cwd: string | null | undefined): Skipped[] {
-    return this.data.skipped.filter((s) => s.approvedAt && Date.now() - s.approvedAt < APPROVED_FOR_MS && s.agent === agent && (s.cwd === null || within(cwd, s.cwd) || within(s.cwd, cwd ?? "\0")));
+  /** What you decided that this session hasn't heard this way yet. */
+  news(agent: string, session: string | null | undefined, cwd: string | null | undefined, helper: unknown, how: Heard): Skipped[] {
+    const now = Date.now(), here = (s: Skipped) => s.cwd === null || within(cwd, s.cwd) || within(s.cwd, cwd ?? "\0");
+    return this.data.skipped.filter((s) => {
+      const at = s.approvedAt ?? s.refusedAt, heard = s.heard ?? [];
+      if (!at || now - at > APPROVED_FOR_MS || s.agent !== agent) return false;
+      // Your own message can go to a new session in the same project. Urd by itself tells only the one that asked.
+      if (s.session !== session && !(how === "prompt" && s.approvedAt && here(s))) return false;
+      if (helper !== undefined && helper !== s.helper) return false;
+      // A yes that wasn't used is worth one reminder before it stops. A no isn't worth keeping it going.
+      if (how === "stopping") return !!s.approvedAt && !heard.includes("stopping") && !heard.includes("woken");
+      // Woken, but not used: you're here now, so it's worth saying once more.
+      if (how === "prompt") return !heard.some((h) => h !== "woken");
+      return !heard.length && (how !== "woken" || !!s.approvedAt);
+    });
   }
 
-  toldAbout(list: Skipped[]): void {
-    for (const s of list) s.told = true;
+  /** Is this session waiting for you to decide something you can say yes to? */
+  awaited(agent: string, session: string): boolean {
+    return this.data.skipped.some((s) => s.agent === agent && s.session === session && s.canApprove && !s.approvedAt && !s.refusedAt);
+  }
+
+  /** The same thing, already waiting for you. */
+  sameWaiting(agent: string, cwd: string | null, scope: Scope, exact: string | undefined): Skipped | undefined {
+    return this.data.skipped.find((s) => !s.approvedAt && !s.refusedAt && s.agent === agent && s.cwd === cwd && s.scope.kind === scope.kind && s.scope.text === scope.text && s.exact === exact);
+  }
+
+  /** It's waiting for you, and now it's being asked on your screen too. */
+  askedAgain(id: string | undefined, s: Skipped): void {
+    if (!id) return;
+    this.onScreen.set(id, s);
+    if (this.onScreen.size > 200) this.onScreen.delete(this.onScreen.keys().next().value!);
+  }
+  ranAnyway(id: string | undefined): void {
+    this.settled(id ? this.onScreen.get(id) : undefined);
+    if (id) this.onScreen.delete(id);
+  }
+
+  /** You answered it another way: it isn't waiting any more. */
+  settled(s: Skipped | undefined): void {
+    if (!s) return;
+    this.data.skipped = this.data.skipped.filter((x) => x !== s);
+    this.save();
+  }
+
+  toldAbout(list: Skipped[], how: Heard): void {
+    for (const s of list) s.heard = [...new Set([...(s.heard ?? []), how])];
     if (list.length) this.save();
   }
 
   waiting(): Skipped[] {
-    return this.data.skipped.filter((s) => !s.approvedAt).reverse();
+    return this.data.skipped.filter((s) => !s.approvedAt && !s.refusedAt).reverse();
   }
 
   /** It ran after your yes: off the list. */
-  done(scope: Scope, agent: string): void {
+  done(scope: Scope, agent: string, exact?: string): void {
     const n = this.data.skipped.length;
-    this.data.skipped = this.data.skipped.filter((s) => !(s.approvedAt && s.agent === agent && s.scope.kind === scope.kind && s.scope.text === scope.text));
+    this.data.skipped = this.data.skipped.filter((s) => !(s.approvedAt && s.agent === agent && s.scope.kind === scope.kind && s.scope.text === scope.text && s.exact === exact));
     if (n !== this.data.skipped.length) this.save();
   }
 
@@ -345,7 +400,7 @@ export class WorkTime {
   list() {
     return this.data.passes.filter((p) => p.until > Date.now()).map((p) => ({
       id: p.id, agent: p.agent, project: p.project, cwd: p.cwd, until: p.until, push: p.push, approved: p.approved,
-      waiting: this.data.skipped.filter((s) => !s.approvedAt && s.agent === p.agent && within(s.cwd, p.cwd) && s.at >= p.started).length,
+      waiting: this.data.skipped.filter((s) => !s.approvedAt && !s.refusedAt && s.agent === p.agent && within(s.cwd, p.cwd) && s.at >= p.started).length,
     }));
   }
 

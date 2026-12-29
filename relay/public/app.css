@@ -45,7 +45,7 @@ main { padding: 0 16px calc(env(safe-area-inset-bottom) + 170px); }
 .item { display: flex; gap: 12px; align-items: flex-start; width: 100%; min-height: 58px; padding: 10px 0; text-align: left; background: transparent; border: 0; border-top: 1px solid var(--line); font-size: 15px; line-height: 20px; } .item .t { flex: 1; min-width: 0; } .item .r { max-width: 108px; font-size: 13.5px; line-height: 19px; text-align: right; } .item code { display: block; margin-top: 2px; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .item .t, .item code { max-width: 100%; }
 .listhead { margin: 18px 0 8px; font-size: 14px; line-height: 20px; font-weight: 500; } .empty { padding: 14px 0; color: var(--soft); font-size: 15px; }
 .row { display: flex; align-items: center; gap: 14px; min-height: 58px; padding: 10px 0; border-top: 1px solid var(--line); font-size: 16px; line-height: 21px; } .row > div:first-child { flex: 1; min-width: 0; } .row .btn { flex: none; max-width: 48%; } .good { color: var(--ok); } .bad { color: var(--stop); }
-.want { padding: 16px 0 18px; border-top: 1px solid rgba(170,200,255,.2); display: grid; gap: 6px; } .want h2 { margin: 0; font-size: 18px; line-height: 24px; } .want .btn { margin-top: 8px; } #wait-list { margin-top: 16px; }
+#cook:not(:empty) { margin-top: 14px; } .want { padding: 16px 0 18px; border-top: 1px solid rgba(170,200,255,.2); display: grid; gap: 6px; } .want h2 { margin: 0; font-size: 18px; line-height: 24px; } .want .btn { margin-top: 8px; } #wait-list { margin-top: 16px; }
 #btn-deny-all, #search-older, #btn-replay { margin-top: 16px; }
 
 /* 24 hours */

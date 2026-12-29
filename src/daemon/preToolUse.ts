@@ -24,7 +24,8 @@ import type { DecidedBy } from "./decisionLog.js";
 import { type LineageNode, lineageKey } from "./lineage.js";
 import { sharedFiles } from "./notes.js";
 import { UNATTENDED_MODES } from "./rules.js";
-import { scopeOf, scopeWords } from "./scope.js";
+import { HEARS } from "./later.js";
+import { exactOf, scopeOf, scopeWords } from "./scope.js";
 import { OFFER_AT, isProject, onlyLeavesSandbox, onlyUnclear } from "./work.js";
 
 export function checkCalls(core: Daemon): void {
@@ -320,6 +321,9 @@ export function checkCalls(core: Daemon): void {
     core.glanceSoon();
 
     const scope = scopeOf(call);
+    // For a yes that comes later: the exact change, who asked, and whether Urd can tell them.
+    const exact = exactOf(call), hears = HEARS.has(agent) && !!call.session_id;
+    const helper = typeof (call as { agent_id?: unknown }).agent_id === "string" ? { helper: (call as unknown as { agent_id: string }).agent_id } : {};
     // The company says its approvers answer this, not the person here: local approvals don't count.
     const viaCompany = verdict.decision === "ask" && companyAsks;
 
@@ -341,7 +345,7 @@ export function checkCalls(core: Daemon): void {
       core.noteDecision({ seq: entry.seq, at: Date.now(), explain: explainCall(call, verdict), outcome: "approved (always allowed here)", agent, project: projectOf(call.cwd) });
       response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: `Approved by your standing approval on your phone (always allowed here)` } };
     }
-    const grant = !standing && !viaCompany && verdict.decision === "ask" ? core.approvals.grantFor(verdict, agent, scope) : undefined;
+    const grant = !standing && !viaCompany && verdict.decision === "ask" ? core.approvals.grantFor(verdict, agent, scope, exact) : undefined;
     if (grant) {
       decidedBy = "time-limited";
       const until = new Date(grant.until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -351,7 +355,7 @@ export function checkCalls(core: Daemon): void {
         input: { of: entry.seq, answer: "allow", grant: grant.id, grantedAt: grant.of },
         tier: "low",
         decision: "recorded",
-        summary: `#${entry.seq} approved by your time-limited approval from #${grant.of} (until ${until})`,
+        summary: grant.once ? `#${entry.seq} approved: you said yes to it after it was saved (#${grant.of})` : `#${entry.seq} approved by your time-limited approval from #${grant.of} (until ${until})`,
         session_id: call.session_id ?? null,
         cwd: call.cwd ?? null,
       });
@@ -360,7 +364,7 @@ export function checkCalls(core: Daemon): void {
       response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: `Approved by your time-limited approval on your phone (Urd #${grant.of}, until ${until})` } };
       if (grant.once) {
         core.approvals.endGrants(grant.id);
-        core.work.done(scope, agent);
+        core.work.done(scope, agent, exact);
         core.link.notifyStatus(core.state.frozen, core.statusExtra());
       }
     }
@@ -409,7 +413,7 @@ export function checkCalls(core: Daemon): void {
       decidedBy = "work-time";
       allowedToRun = false;
       const explain = explainCall(call, verdict);
-      const s = core.work.skip(call, verdict, { seq: entry.seq, agent, session: call.session_id ?? null, cwd: call.cwd ?? null, project: projectOf(call.cwd), explain, why: verdict.summary, what: redactSecrets(describeCall(call)).slice(0, 500), scope });
+      const s = core.work.skip(call, verdict, { seq: entry.seq, agent, session: call.session_id ?? null, cwd: call.cwd ?? null, project: projectOf(call.cwd), explain, why: verdict.summary, what: redactSecrets(describeCall(call)).slice(0, 500), scope, exact, ...helper });
       const g = core.ledger.appendEvent({ agent: "user", tool: "Approval", input: { of: entry.seq, answer: "later", work: pass.id }, tier: "low", decision: "recorded", summary: `#${entry.seq} not run: saved for you to decide, and the agent was told to carry on without it`, session_id: call.session_id ?? null, cwd: call.cwd ?? null });
       core.log(`#${g.seq} ${g.summary}`);
       core.noteDecision({ seq: entry.seq, at: Date.now(), explain, outcome: "saved for you", agent, project: projectOf(call.cwd) });
@@ -417,7 +421,7 @@ export function checkCalls(core: Daemon): void {
         hookSpecificOutput: {
           hookEventName: "PreToolUse",
           permissionDecision: "deny",
-          permissionDecisionReason: `Not now (Urd #${entry.seq}): ${verdict.summary}. ${s.times > 1 ? "This was already saved for the user to decide; trying again doesn't change that. " : "The user let you work without being asked, and this is one for them, so it's saved for them to decide later. "}Leave it out and carry on with the rest of the task. Don't look for another way to do the same thing. When you finish, tell the user what was left out and why it matters.`,
+          permissionDecisionReason: `Not now (Urd #${entry.seq}): ${verdict.summary}. ${s.times > 1 ? "This was already saved for the user to decide; trying again doesn't change that. " : "The user let you work without being asked, and this is one for them, so it's saved for them to decide later. "}Leave it out and carry on with the rest of the task. Don't look for another way to do the same thing. When you finish, tell the user what was left out and why it matters.${s.canApprove && hears ? " If they approve it, Urd tells you." : ""}`,
         },
       };
       core.glanceSoon();
@@ -543,7 +547,28 @@ export function checkCalls(core: Daemon): void {
         if (askHour >= OFFER_AT) out.permissionDecisionReason += ` That's ${askHour} questions in an hour here. To let it cook without asking you, run in Terminal: sudo urd cook 8`;
       }
     }
-    phone: if (!pass && !viaCompany && !grant && !standing && !trust && !shadowed && verdict.decision === "ask" && (awayNow || opts.phoneEvenIfHere) && (await core.link.refresh())) {
+    /**
+     * Nobody could answer, so it's saved for you instead of lost. The agent carries on without it, and
+     * hears if you say yes later. A plan is different: there's nothing to carry on with until you've read it.
+     */
+    const saveForLater = (why: string, rang = false) => {
+      allowedToRun = false;
+      const s = core.work.skip(call, verdict, { seq: entry.seq, agent, session: call.session_id ?? null, cwd: call.cwd ?? null, project: projectOf(call.cwd), explain: explainCall(call, verdict), why: verdict.summary, what: redactSecrets(describeCall(call)).slice(0, 500), scope, exact, ...helper, late: true, ...(rang ? { rang } : {}) });
+      const g = core.ledger.appendEvent({ agent: "user", tool: "Approval", input: { of: entry.seq, answer: "later" }, tier: "low", decision: "recorded", summary: `#${entry.seq} not run: ${why}, so it's saved for you to decide`, session_id: call.session_id ?? null, cwd: call.cwd ?? null });
+      core.log(`#${g.seq} ${g.summary}`);
+      core.noteDecision({ seq: entry.seq, at: Date.now(), explain: explainCall(call, verdict), outcome: "saved for you", agent, project: projectOf(call.cwd) });
+      const next = !s.canApprove ? "This kind of thing can't be approved ahead of time, so ask again once the user is back. " : hears ? "It's saved for them to decide, and Urd tells you if they approve it, so don't try it again before then. " : "It's saved for them to decide; try it again once the user says it's approved. ";
+      response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `Not now (Urd #${entry.seq}): ${verdict.summary}. Not run: ${why}. ${next}Leave it out and carry on with the rest of the task. Don't look for another way to do the same thing. When you finish, tell the user what was left out and why it matters.` } };
+      core.link.notifyStatus(core.state.frozen, core.statusExtra());
+      core.glanceSoon();
+    };
+    const elsewhere = asksYou && planText === null ? core.work.sameWaiting(agent, call.cwd ?? null, scope, exact) : undefined;
+    // Asked already, nobody answered, and you haven't been back since: your phone needn't ring for it again.
+    if (elsewhere?.rang && (awayNow || opts.phoneEvenIfHere) && Math.max(core.lastPresence, core.lastAnswer) < elsewhere.at && Date.now() - elsewhere.at < 12 * 3_600_000) {
+      decidedBy = "saved";
+      saveForLater("it's already waiting for the user, who hasn't answered yet", true);
+    }
+    phone: if (decidedBy !== "saved" && !pass && !viaCompany && !grant && !standing && !trust && !shadowed && verdict.decision === "ask" && (awayNow || opts.phoneEvenIfHere) && (await core.link.refresh())) {
       const left = deadlineMs - (Date.now() - started) - 3000;
       const cancel = new AbortController();
       // Asked on the phone only because you're away: it can move back to the computer if you switch.
@@ -590,6 +615,8 @@ export function checkCalls(core: Daemon): void {
         break phone;
       }
       decidedBy = "phone";
+      if (answer === "allow" || answer === "deny") core.lastAnswer = Date.now();
+      if (answer === "allow" || answer === "deny") core.work.settled(core.work.sameWaiting(agent, call.cwd ?? null, scope, exact));
       if (answer !== "allow" && answer !== "deny") problem = answer;
       core.waitingNow.delete(entry.seq);
       if (answer === "allow" && asked.always && !core.state.frozen && !noStanding(verdict)) {
@@ -673,7 +700,9 @@ export function checkCalls(core: Daemon): void {
           : (final as string) === "too-short" ? "the hook's time limit is too short to wait for your phone"
           : final === "relay-down" ? `Urd's relay (${relayHost()}) is unreachable, so the user's phone couldn't be asked`
           : "your phone couldn't be reached";
-        response = {
+        // "abandoned" may have run, so it isn't something to approve again.
+        if (planText === null && final !== "abandoned" && !core.state.frozen) saveForLater(why.replace(/\byour phone\b/g, "the user's phone"), final === "timeout");
+        else response = {
           hookSpecificOutput: {
             hookEventName: "PreToolUse",
             permissionDecision: "deny",
@@ -689,7 +718,8 @@ export function checkCalls(core: Daemon): void {
     if (prompted && UNATTENDED_MODES.has(String(mode ?? ""))) {
       allowedToRun = false;
       decidedBy = "unattended-mode";
-      response = {
+      if (asksYou && planText === null) saveForLater(`Claude Code is in ${mode} mode, where a question on screen may be answered without the user${core.link.paired() ? "" : ", and no phone is paired with Urd"}`);
+      else response = {
         hookSpecificOutput: {
           hookEventName: "PreToolUse",
           permissionDecision: "deny",
@@ -736,6 +766,9 @@ export function checkCalls(core: Daemon): void {
       if (secret) core.sessionTaint.mark(agent, call, secret, entry.seq, { everything: verdict.matches.some((m) => m.ruleId === "keychain-read" || m.ruleId === "cloud-secret-read") });
       if (browses) core.sessionTaint.visited(agent, call, taints);
     }
+    // What you'd said yes to has been used. Asked on screen instead: if it runs, you said yes there.
+    if (told === "allow" || told === "pass") core.work.done(scope, agent, exact);
+    else if (told === "ask" && elsewhere) core.work.askedAgain(call.tool_use_id, elsewhere);
     // A yes on your phone makes a new tool known; a yes on screen shows when the tool runs.
     if (daily && told === "ask") core.work.askedToLeave(agent, call, root, daily);
     if (odder.length && told === "ask") core.instructions.asked(agent, call.tool_use_id, odder);

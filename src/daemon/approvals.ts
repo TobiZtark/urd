@@ -22,6 +22,8 @@ export interface Grant {
   scope: Scope;
   /** For one time only: a yes to something saved while the agent worked. */
   once?: boolean;
+  /** Only this exact change, address or tool call. */
+  exact?: string;
 }
 
 export interface Allowance {
@@ -114,10 +116,10 @@ export class Approvals {
     return (this.grants = this.grants.filter((g) => g.until > Date.now()));
   }
 
-  grantFor(verdict: Verdict, agent: string, scope: Scope): Grant | undefined {
+  grantFor(verdict: Verdict, agent: string, scope: Scope, exact?: string): Grant | undefined {
     if (oneAtATime(verdict)) return undefined;
     const needed = neededRules(verdict);
-    return this.live().find((g) => g.agent === agent && scopeCovers(g.scope, scope) && needed.every((r) => g.rules.includes(r)));
+    return this.live().find((g) => g.agent === agent && scopeCovers(g.scope, scope) && (g.exact === undefined || g.exact === exact) && needed.every((r) => g.rules.includes(r)));
   }
 
   allowanceFor(verdict: Verdict, agent: string, scope: Scope): Allowance | undefined {

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { DEFAULT_POLICY_YAML } from "./defaultPolicy.js";
-import { commandHandler, hookStatus, httpHandler, installHook, installManagedHook, uninstallHook } from "./hookConfig.js";
+import { WAKE_WITHIN_S, commandHandler, hookStatus, httpHandler, installHook, installManagedHook, uninstallHook } from "./hookConfig.js";
 import { describe, endpointFrom, request, type Endpoint } from "./client.js";
 import type { LedgerEntry, VerifyResult } from "./ledger.js";
 import { Ledger } from "./ledger.js";
@@ -1080,6 +1080,7 @@ async function hookCommand(args: string[]): Promise<number> {
     // leave it to the daemon to reject
   }
   const event = typeof input.hook_event_name === "string" ? input.hook_event_name : "PreToolUse";
+  if (args.includes("--wait")) return waitToWake(ep, input);
 
   if (event !== "PreToolUse") {
     // Recording events must never get in the way of the user's work.
@@ -1292,6 +1293,65 @@ async function moreHookCommand(agent: MoreAgent, args: string[]): Promise<number
   const answer = answerFor(agent, allowed === null ? undefined : "allow", allowed ?? "");
   process.stdout.write(JSON.stringify(instead === null ? answer : withCommand(agent, answer, n.args ?? {}, instead)));
   return 0;
+}
+
+/**
+ * What Claude Code leaves running after a session stops with something waiting for you. When you say
+ * yes, it ends with code 2, which is how Claude Code is told to wake the session, and what it prints is
+ * what Claude hears. Every other way it ends does nothing.
+ */
+async function waitToWake(ep: ReturnType<typeof endpointFrom>, input: Record<string, unknown>): Promise<number> {
+  const call = { session_id: input.session_id, cwd: input.cwd, agent_id: input.agent_id, ...(input.cursor_version !== undefined ? { cursor_version: input.cursor_version } : {}) };
+  // The hook that runs just before a session stops may have told it already: let that one go first.
+  await new Promise((r) => setTimeout(r, 1500));
+  // Nobody left to wake once Claude Code has gone: the programs that started this one.
+  const above = upToClaude(process.pid);
+  const gone = () => process.ppid !== above[0] || above.some((p) => !alive(p));
+  const until = Date.now() + WAKE_WITHIN_S * 1000 - 60_000;
+  for (let failed = 0; Date.now() < until && failed < 60; ) {
+    if (gone()) return 0;
+    try {
+      const r = (await request(ep, "POST", "/hook/claude-code/wait", JSON.stringify({ ...call, wait_ms: 20_000 }), 40_000)).json as { text?: string; done?: boolean };
+      failed = 0;
+      if (r.done) return 0;
+      if (typeof r.text === "string" && r.text) {
+        if (gone()) return 0;
+        process.stderr.write(r.text + "\n");
+        return 2;
+      }
+    } catch {
+      // Urd is restarting, or stopped.
+      failed++;
+      await new Promise((x) => setTimeout(x, 5000));
+    }
+  }
+  return 0;
+}
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+/** The programs above this one, nearest first: any shell that ran it, then Claude Code itself. */
+function upToClaude(pid: number): number[] {
+  const up = new Map<number, { by: number; name: string }>();
+  try {
+    for (const l of execFileSync("ps", ["-A", "-o", "pid=,ppid=,comm="], { encoding: "utf8", timeout: 5000 }).split("\n")) {
+      const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l);
+      if (m) up.set(Number(m[1]), { by: Number(m[2]), name: path.basename(m[3]!.trim()).replace(/^-/, "") });
+    }
+  } catch {
+    return [process.ppid];
+  }
+  const out: number[] = [];
+  for (let p = up.get(pid)?.by ?? process.ppid; p > 1 && out.length < 6; p = up.get(p)?.by ?? 0) {
+    out.push(p);
+    if (!/^(ba|z|da|k|fi|tc|c)?sh$|^urd$|^env$/.test(up.get(p)?.name ?? "")) break;
+  }
+  return out.length ? out : [process.ppid];
 }
 
 /** What Cursor runs for each hook event. Check events fail closed (exit 2); notes never get in the way. */
@@ -2051,7 +2111,7 @@ async function skippedCommand(args: string[]): Promise<number> {
   const words = args.filter((a) => !a.startsWith("--"));
   if (words[0] === "clear") {
     const r = (await request(ep, "POST", "/work/dismiss", JSON.stringify({ id: words[1] ?? "all" }), 5000)).json as { dismissed: number };
-    console.log(r.dismissed ? `Cleared ${r.dismissed}. They stay in the record.` : "Nothing to clear.");
+    console.log(r.dismissed ? `Cleared ${r.dismissed}. They won't run, and stay in the record.` : "Nothing to clear.");
     return 0;
   }
   if (words[0] === "allow") {
@@ -2062,9 +2122,9 @@ async function skippedCommand(args: string[]): Promise<number> {
       console.error(`Approving needs root: sudo urd skipped allow ${words[1] ?? "NUMBER"}   (or use your phone)`);
       return 1;
     }
-    const r = (await request(ep, "POST", "/work/allow", JSON.stringify({ token, seq: Number(String(words[1] ?? "").replace(/^#/, "")) }), 5000)).json as { approved?: { explain: string }; tool?: boolean; error?: string };
+    const r = (await request(ep, "POST", "/work/allow", JSON.stringify({ token, seq: Number(String(words[1] ?? "").replace(/^#/, "")) }), 5000)).json as { approved?: { explain: string; hears?: boolean }; tool?: boolean; error?: string };
     if (!r.approved) return console.error(r.error ?? "Couldn't approve it."), 1;
-    console.log(`Approved: ${r.approved.explain.replace(/\.$/, "")}. ${r.tool ? "Agents can use that tool from now on." : "It can run once in the next 2 hours."} Tell the agent to try it again.`);
+    console.log(`Approved: ${r.approved.explain.replace(/\.$/, "")}. ${r.tool ? "Agents can use that tool from now on." : "It can run once in the next 2 hours."} ${r.approved.hears ? "Urd tells the agent." : "Tell the agent to try it again."}`);
     return 0;
   }
   const info = (await request(ep, "GET", "/work", undefined, 5000)).json as WorkInfo;

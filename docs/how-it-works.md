@@ -187,7 +187,7 @@ These four are connected through system-wide settings that belong to root, so an
 
 Being asked every few minutes doesn't make you safer: after a while you tap yes without reading. So you can let the agent cook: give one yes for a stretch of work, from half an hour to 16 hours.
 
-- **On your phone:** open the Urd app and tap **Let it cook…** next to the project, or tap **Approve, and let it cook…** on a request. It's signed with your fingerprint, and a phone paired without one can't start it.
+- **On your phone:** open the Urd app and tap **Let it cook…** beside the agent on the first screen, or tap **Approve, and let it cook…** on a request. It's signed with your fingerprint, and a phone paired without one can't start it.
 - **In Terminal:** `sudo urd cook 8`, or `sudo urd cook morning` for until 8 am. An agent can't start it.
 
 It covers one kind of agent in one project folder: every session there, and the sub-agents Claude Code runs inside a session. The folder is the one the session started in; an agent can't widen it. It can't be your home folder, or one that holds everything, like Downloads. There's no limit on the number of actions. While it's on, nobody is asked:
@@ -198,11 +198,31 @@ It covers one kind of agent in one project folder: every session there, and the 
 | **Saved for you**, not run | Everything else that would have asked: passwords and keys, sending data out, publishing, administrator access, scanning a network, wiping databases, force pushes, deleting outside the project (through a link too), deleting a secrets file or anything else Urd couldn't copy, changing GitHub Actions workflows, files Urd can't tell the name of, scripts that delete or hide what they do, new MCP tools. Pushing to a protected branch such as `main` too, unless you allow it when you start (`--push`). |
 | **Blocked**, as always | `rm -rf ~`, changing Urd, decoys, a secret on its way out. |
 
-When something is saved for you, the agent is told to leave it out, carry on, and tell you at the end. The list is on your phone and the dashboard under **Waiting**, and in `urd skipped`. Nothing on it runs by itself. Approve one (on the phone, or `sudo urd skipped allow NUMBER`) and it can run once in the next 2 hours, if the agent tries exactly the same thing again. Claude Code is told what you approved with your next message. Administrator rights and moving money can't be approved ahead of time: they ask when they happen, once it's over.
+When something is saved for you, the agent is told to leave it out, carry on, and tell you at the end. The list is on your phone and the dashboard under **Waiting**, and in `urd skipped`. Nothing on it runs by itself. Approve one (on the phone, or `sudo urd skipped allow NUMBER`) and it can run once in the next 2 hours, if the agent tries exactly the same thing again. [Claude Code is told by itself](#when-you-answer-late); tell other agents to try it again. Administrator rights and moving money can't be approved ahead of time: they ask when they happen, once it's over.
 
-It ends when the time is up, when you end it (`urd cook --end`, or **End** in Settings on your phone or the dashboard), or when you stop agents. You then get a summary of what went ahead and what's waiting. If one project has asked you five times in an hour, Urd offers this first.
+It ends when the time is up, when you end it (`urd cook --end`, or **End** on the first screen or in Settings, on your phone or the dashboard), or when you stop agents. You then get a summary of what went ahead and what's waiting. If one project has asked you five times in an hour, Urd offers this first.
 
 Your company's rules still come first: what needs its approvers goes to them.
+
+## When you answer late
+
+If you don't answer in time, the action doesn't run, and it isn't lost: it's saved under **Waiting** on your phone and the dashboard, and in `urd skipped`. The agent is told to leave it out and carry on with the rest. Your phone rings once for it, not again each time the agent retries, until you're back at your computer, answer something else, or 12 hours have passed.
+
+When you approve it later, **Claude Code hears by itself**, so you don't have to remind it:
+
+- while it's working, with its next action;
+- when it's about to finish, just before it stops;
+- when it has already stopped, Urd wakes the session, as long as it's still open, for up to 16 hours after it stopped.
+
+If you turn it down, it's told that too, so it doesn't try again. The rules stay strict:
+
+- **One yes is for exactly that action, once, within 2 hours.** A changed command, a different version of a file, or a script that was edited since asks again.
+- **Only the session that asked is told.** If you've closed it, Claude Code hears with your next message in that project.
+- **The agent decides whether it still needs it.** Urd never runs anything by itself.
+- **Administrator access and moving money can't be approved late.** The agent has to ask again when you're there.
+- Stopped agents aren't told or woken.
+
+Other agents can't be told this way: say "try it again" to them. Plans and requests that go to your company's approvers aren't saved. While a stopped session has something waiting for you, one small `urd hook --wait` process stays open for it; it ends when you decide, when the session carries on, or when you close Claude Code.
 
 ## Skills and instruction files
 
@@ -279,6 +299,7 @@ sudo urd resume             # let them run again (needs your password, so an age
 - **Switching back moves what's waiting.** Switch requests to your computer (or come back to it in Automatic) and requests still waiting on your phone are asked on the computer instead. A few can't be asked there: Claude Code in auto or bypass mode (which can skip its own questions), some of Cursor's, agents started with `urd run`, and MCP tools. Those still go to your phone, and the card says why.
 - **No answer means no.** If your phone doesn't answer within 2 minutes (change it with `sudo urd approval-wait <seconds>`), or the relay can't be reached, the call is denied and the agent is told why. Urd never approves on its own: an approval always comes from you.
 - **Approve a plan once.** When Claude Code finishes planning while you're away, your phone shows the plan. **Approve** starts it; **Approve, and let it work on this plan…** also trusts the session for 15, 30 or 60 minutes (up to 40 actions), so its steps don't each ask. Passwords and keys, sending data out, publishing, administrator access and a new plan still ask every time. The trust shows in Settings, under What can run without asking you, ends when you stop agents, and you get a list of what it approved when it ends. At your computer, Claude Code asks you about the plan itself, as usual.
+- **A stop holds from the next action on.** Nothing new an agent asks for runs, a request waiting on your phone is answered no, and Claude Code ends its turn. A command that had already started isn't cut off: it runs to its end, and so does anything it left running in the background, like a dev server. To end one of those, close it on your computer.
 - **Stopping agents sticks.** A freeze survives restarts, denies anything still waiting, and blocks new prompts until you resume from your phone or with `sudo urd resume`.
 - **Only you can pair.** Pairing and resuming need root, and Urd blocks agents that try to run them. Pairing the same phone again offers to remove its earlier pairing, which could otherwise still approve.
 - **Approvals are signed with your fingerprint.** When you pair, the phone makes a key held by its fingerprint or face reader, and it's part of the 6-digit code you compare. Every Approve, and every command that loosens Urd (letting agents run again, muting alerts, trusting a site), is signed with it, and Urd checks the signature on your computer. So even a changed phone app can't approve without your fingerprint. Phones paired before 0.23, or without a fingerprint, don't have the key: `urd doctor` says so, and `sudo urd pair` again turns it on (with the relay on 0.28.2 or later; before that, a phone that was already paired ignored the new link). The fingerprint switch in the phone app isn't this key: on a phone without the key, only the phone checks it.
@@ -296,7 +317,7 @@ The relay is a small server you deploy yourself: `fly launch` with the included 
 `urd dashboard` opens a page in your browser, and the phone app shows the same things. Both have five parts:
 
 - **Now.** A live map: your projects as glass dishes inside a ring that stands for your computer. The agents working in each one are clusters of dots, with their helpers around them. Every command they ask to run moves out as far as it would go: inside its project, into your computer or another project, out to the internet, or to your passwords and keys. A question waits at the edge, in yellow, until you answer. Something blocked is stopped there, in red. **List** shows the same entries as text.
-- **Waiting.** What agents are asking now, and what was saved for you while one cooked. Nothing here has run.
+- **Waiting.** What agents are asking now, what you didn't answer in time, and what was saved for you while one cooked. Nothing here has run.
 - **Last 24 hours.** A timeline: a ring with a bar for every ten minutes, a circle for each time an agent needed you and a square for each block. **Replay it** plays the day back on the map. **List** has the same entries. On your phone the list can show only what's waiting, blocked or approved, repeats are one line, a search covers just these 24 hours, and the daily summary is below.
 - **History.** Every session, or every entry, for today, 7 days, 30 days or since the start, with search (`deleted 7d`, `agent:cursor`, `.env`). Pick an entry to see the whole command, why Urd asked and how far it goes.
 - **Settings and permissions.** Everything that can run without asking you, each with a way to end it, stopped agents, saved searches and where requests go.
@@ -324,7 +345,7 @@ A few things to know:
   Blocked calls never reach the server. Changing `.mcp.json` or running `claude mcp add`/`remove` asks you first, so an agent can't quietly take Urd out.
 - **Publishing.** Before a publish, Urd asks npm which files would go in the package. If one is a secrets file such as `.env`, the publish is blocked. It catches `npm pub`, `npm --registry X publish`, `npx npm publish` and publishing through a script. If npm can't list the files, the approval request says the check didn't run. A real `--dry-run` passes.
 - **npm scripts.** `npm run release`, `pnpm build` and `npm test` are judged by what the script runs, including npm's automatic pre/post scripts. Ordinary housekeeping inside the project, like `rm -rf dist`, stays quiet, because snapshots cover the project folder. Anything that reaches outside the project, publishes, or touches secrets is reported.
-- **When you're away and the phone doesn't answer in time, the answer is no**, because nobody is at the terminal. The agent is told to wait for you. In Claude Code's bypass-permissions and `dontAsk` modes, which may skip prompts, Urd denies instead of asking.
+- **When you're away and the phone doesn't answer in time, the answer is no**, because nobody is at the terminal. The request is [saved for you](#when-you-answer-late), and the agent is told to carry on without it. In Claude Code's bypass-permissions, `dontAsk` and auto modes, which may skip prompts, Urd asks your phone, or saves the request, instead of leaving it to a prompt.
 
 ## A computer that has joined a company
 

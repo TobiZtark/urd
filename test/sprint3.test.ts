@@ -167,17 +167,39 @@ test("denying on the phone blocks the call", async () => {
 test("no answer from the phone while you're away means no, not a prompt nobody sees", async () => {
   const r = await hook("npm publish");
   assert.equal(decisionOf(r), "deny");
-  assert.match(r.hookSpecificOutput.permissionDecisionReason, /no answer from your phone/);
+  assert.match(r.hookSpecificOutput.permissionDecisionReason, /Not run: no answer from the user's phone in time\. It's saved for them to decide, and Urd tells you/);
   await nextMessages(phone); // drain
 });
 
+test("nobody answered: saved, the phone doesn't ring for it again until you're back, and a yes on the phone still counts later", async () => {
+  await nextMessages(phone);
+  const c = "npm publish --tag later";
+  assert.match((await hook(c)).hookSpecificOutput.permissionDecisionReason, /carry on with the rest/);
+  assert.equal((await nextMessages(phone)).filter((m) => m.type === "approval").length, 1);
+  const t = Date.now(), again = await hook(c);
+  assert.match(again.hookSpecificOutput.permissionDecisionReason, /^Not now.*already waiting for the user/s);
+  assert.ok(Date.now() - t < 1200, "it didn't wait for the phone");
+  assert.equal((await nextMessages(phone)).filter((m) => m.type === "approval").length, 0, "one ring");
+  const mine = async () => (((await request(ep, "GET", "/status")).json as any).skipped as any[]).filter((x) => x.what === c);
+  assert.equal((await mine()).length, 1);
+  assert.equal((await mine())[0].times, 2);
+  // You answer something else, so you're there: it rings again, and a yes takes it off the list.
+  const other = hook("npm publish --tag other");
+  await sealedReply(phone, "reply", { type: "reply", id: (await waitForApproval(phone)).id, decision: "deny" });
+  await other;
+  const live = hook(c);
+  await sealedReply(phone, "reply", { type: "reply", id: (await waitForApproval(phone)).id, decision: "allow" });
+  assert.equal(decisionOf(await live), "allow");
+  assert.equal((await mine()).length, 0);
+});
+
 test("a replayed approval is ignored", async () => {
-  const first = hook("npm publish");
+  const first = hook("npm publish --tag replay");
   const a = await waitForApproval(phone);
   const blob = await sealedReply(phone, "reply", { type: "reply", id: a.id, decision: "allow" });
   assert.equal(decisionOf(await first), "allow");
   // Someone who copied that reply sends it again for the next request.
-  const second = hook("npm publish");
+  const second = hook("npm publish --tag replay");
   await waitForApproval(phone);
   await phoneApi(phone, "POST", "/v1/phone/replies", { kind: "reply", blob });
   assert.equal(decisionOf(await second), "deny");
@@ -187,7 +209,7 @@ test("a replayed approval is ignored", async () => {
 test("a forged answer from a phone that wasn't confirmed is ignored", async () => {
   // Paired at the relay, but the user never confirmed it, so it isn't trusted.
   const rogue = (await pairPhone(String(reg.deviceToken), key.pub, false)).phone;
-  const pending = hook("npm publish");
+  const pending = hook("npm publish --tag forged");
   const a = await waitForApproval(phone);
   await sealedReply(rogue, "reply", { type: "reply", id: a.id, decision: "allow" });
   // And a reply that was tampered with on the way is rejected too.
@@ -367,12 +389,12 @@ test("the relay keeps a message until the computer confirms it, so a dropped one
 
 test("Urd answers within the hook's time limit: too little time to ask the phone means no", async () => {
   await nextMessages(phone);
-  const r = (await request(ep, "POST", "/hook/claude-code", JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "npm publish" }, cwd: path.join(home, "proj"), urd_deadline_ms: 6000 }))).json as Record<string, any>;
+  const r = (await request(ep, "POST", "/hook/claude-code", JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "npm publish --tag short" }, cwd: path.join(home, "proj"), urd_deadline_ms: 6000 }))).json as Record<string, any>;
   assert.equal(decisionOf(r), "deny");
   assert.match(r.hookSpecificOutput.permissionDecisionReason, /too short/);
   assert.equal((await nextMessages(phone)).filter((m) => m.type === "approval").length, 0);
   // From the hook's URL too (development installs).
-  const viaUrl = (await request(ep, "POST", "/hook/claude-code?deadline=8", JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "npm publish" }, cwd: path.join(home, "proj") }))).json as Record<string, any>;
+  const viaUrl = (await request(ep, "POST", "/hook/claude-code?deadline=8", JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "npm publish --tag short" }, cwd: path.join(home, "proj") }))).json as Record<string, any>;
   assert.match(viaUrl.hookSpecificOutput.permissionDecisionReason, /too short/);
 });
 
@@ -381,7 +403,7 @@ test("if the agent stops waiting, the record says the call may have run, not tha
   await fetch(`http://127.0.0.1:${daemon.port}/hook/claude-code`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "npm publish" }, cwd: path.join(home, "proj"), urd_deadline_ms: 60_000 }),
+    body: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: "npm publish --tag gone" }, cwd: path.join(home, "proj"), urd_deadline_ms: 60_000 }),
     signal: AbortSignal.timeout(400),
   }).catch(() => {});
   let note: { summary: string; tier: string } | undefined;
@@ -718,6 +740,10 @@ test("trusting a session: its requests go through for a while, but secrets and s
 
 test("let it work, from a request on the phone: no more questions, and what's saved can be approved there", async () => {
   await nextMessages(phone);
+  // Everything that went unanswered above was saved, and listed once each. Start with an empty list.
+  const left = ((await request(ep, "GET", "/status")).json as any).skipped as Array<{ what: string; late: boolean; times: number }>;
+  assert.ok(left.length > 0 && left.every((x) => x.late));
+  await request(ep, "POST", "/work/dismiss", JSON.stringify({ id: "all" }));
   const first = hook("git push --force origin feature");
   const a = await waitForApproval(phone);
   // This phone has no fingerprint key, so it isn't offered, and asking for it anyway is only a plain yes.

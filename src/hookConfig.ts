@@ -61,6 +61,9 @@ function isUrdHandler(h: HookHandler): boolean {
 export const HOOK_TIMEOUT_S = 180;
 export const HOOK_DEADLINE_S = 170;
 
+/** How long a stopped session can still be woken by your yes. */
+export const WAKE_WITHIN_S = 16 * 3600;
+
 /** A hook that talks to the daemon over a local TCP port (development). */
 export function httpHandler(port: number): HookHandler {
   return {
@@ -118,7 +121,7 @@ function withoutUrd(groups: MatcherGroup[]): MatcherGroup[] {
 }
 
 /** The hook events Urd listens to. PreToolUse decides; the others record. */
-export const URD_EVENTS = ["PreToolUse", "PostToolUse", "PostToolUseFailure", "SessionStart", "UserPromptSubmit"] as const;
+export const URD_EVENTS = ["PreToolUse", "PostToolUse", "PostToolUseFailure", "SessionStart", "UserPromptSubmit", "Stop"] as const;
 
 function groupsFor(handler: HookHandler): Record<string, MatcherGroup[]> {
   // Only the deciding hook blocks on failure; the recording hooks must never get in the way.
@@ -135,6 +138,9 @@ function groupsFor(handler: HookHandler): Record<string, MatcherGroup[]> {
     SessionStart: [{ hooks: [recorder] }],
     // Tells Urd you're at the computer. Only the time is kept, never what you typed.
     UserPromptSubmit: [{ hooks: [recorder] }],
+    // Before it stops, it hears what you've said yes to since. After, a hook in the background waits
+    // for your yes and wakes it. It ends at once when nothing is waiting for you.
+    Stop: [{ hooks: handler.type === "command" ? [recorder, { ...recorder, command: `${handler.command} --wait`, async: true, asyncRewake: true, timeout: WAKE_WITHIN_S }] : [recorder] }],
   };
 }
 

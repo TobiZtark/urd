@@ -21,6 +21,7 @@ import { Notes } from "./daemon/notes.js";
 import { Notices } from "./daemon/notices.js";
 import { startLookout } from "./daemon/lookout.js";
 import { watchOtherAgents } from "./daemon/otherAgents.js";
+import { laterControl } from "./daemon/later.js";
 import { otherEvents } from "./daemon/otherEvents.js";
 import { connectPhone } from "./daemon/phoneCommands.js";
 import { PolicyHolder } from "./daemon/policyHolder.js";
@@ -149,6 +150,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   };
   core.tokenOk = tokenOk;
   core.lastPresence = 0;
+  core.lastAnswer = 0;
 
   const anchorSoon = () =>
     core.link.anchorSoon(() => {
@@ -272,6 +274,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   companyControl(core);
   liveViews(core);
   checkCalls(core);
+  laterControl(core);
   otherEvents(core);
 
   const server = http.createServer(async (req, res) => {
@@ -337,6 +340,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
             core.closed = true;
             core.lookout.close();
             core.closeCompany?.();
+            core.closeLater?.();
             checks.close();
             lineage.close();
             if (indexTimer) clearInterval(indexTimer);

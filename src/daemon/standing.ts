@@ -8,7 +8,8 @@ import { TRUST_MINUTES, type Trust } from "./approvals.js";
 import { describeCall } from "./calls.js";
 import type { Daemon } from "./context.js";
 import { who } from "./rules.js";
-import { scopeOf } from "./scope.js";
+import { HEARS } from "./later.js";
+import { exactOf, scopeOf } from "./scope.js";
 import { APPROVED_FOR_MS, type Skipped, type WorkPass, isProject, parseWork, within } from "./work.js";
 
 export function standingYes(core: Daemon): void {
@@ -135,7 +136,7 @@ export function standingYes(core: Daemon): void {
     return trust;
   };
   core.startTrust = startTrust;
-  const skippedForPhone = (s: Skipped) => ({ seq: s.seq, at: s.at, agent: s.agent, project: s.project, explain: s.explain, why: s.why.slice(0, 200), what: s.what.slice(0, 300), times: s.times, canApprove: s.canApprove });
+  const skippedForPhone = (s: Skipped) => ({ seq: s.seq, at: s.at, agent: s.agent, project: s.project, explain: s.explain, why: s.why.slice(0, 200), what: s.what.slice(0, 300), times: s.times, canApprove: s.canApprove, late: !!s.late, hears: HEARS.has(s.agent) && !!s.session });
   core.skippedForPhone = skippedForPhone;
   /** Work time ended: what went ahead, and what's waiting for you. */
   function workEnded(p: WorkPass, why: string): void {
@@ -160,7 +161,7 @@ export function standingYes(core: Daemon): void {
     if (!c) return;
     cooking.delete(seq);
     core.work.undid(c.pass, c.explain);
-    core.work.skip(c.call, c.verdict, { seq, agent: c.pass.agent, session: c.call.session_id ?? null, cwd: c.call.cwd ?? null, project: projectOf(c.call.cwd), explain: c.explain, why: `Urd couldn't make a copy that would undo it: ${why}`, what: redactSecrets(describeCall(c.call)).slice(0, 500), scope: c.scope });
+    core.work.skip(c.call, c.verdict, { seq, agent: c.pass.agent, session: c.call.session_id ?? null, cwd: c.call.cwd ?? null, project: projectOf(c.call.cwd), explain: c.explain, why: `Urd couldn't make a copy that would undo it: ${why}`, what: redactSecrets(describeCall(c.call)).slice(0, 500), scope: c.scope, exact: exactOf(c.call) });
     const e = core.ledger.appendEvent({ agent: "user", tool: "Approval", input: { of: seq, answer: "later", work: c.pass.id }, tier: "low", decision: "recorded", summary: `#${seq} not run: Urd couldn't make a copy that would undo it (${why}), so it's saved for you to decide`, session_id: c.call.session_id ?? null, cwd: c.call.cwd ?? null });
     core.log(`#${e.seq} ${e.summary}`);
   };
@@ -203,18 +204,22 @@ export function standingYes(core: Daemon): void {
     if (!s) return null;
     if (s.tool) {
       core.known.allowed({ tool_input: {}, ...s.tool } as ToolCall);
-      core.work.dismiss(seq);
-    } else core.approvals.addGrant({ id: crypto.randomUUID().slice(0, 8), of: seq, rules: s.rules, agent: s.agent, cwd: s.cwd, until: Date.now() + APPROVED_FOR_MS, explain: s.explain, project: s.project, scope: s.scope, once: true });
+    } else core.approvals.addGrant({ id: crypto.randomUUID().slice(0, 8), of: seq, rules: s.rules, agent: s.agent, cwd: s.cwd, until: Date.now() + APPROVED_FOR_MS, explain: s.explain, project: s.project, scope: s.scope, once: true, ...(s.exact ? { exact: s.exact } : {}) });
     const e = core.ledger.appendEvent({ agent: "user", tool: "Approval", input: { of: seq, answer: "allow", later: true, by }, tier: "low", decision: "recorded", summary: `#${seq} approved afterwards by ${by}: ${s.tool ? "agents can use that tool now" : "it can run once if the agent tries it again in the next 2 hours"}`, session_id: s.session, cwd: s.cwd });
     core.log(`#${e.seq} ${e.summary}`);
     core.link.notifyStatus(core.state.frozen, statusExtra());
+    core.lastAnswer = Date.now();
+    core.somethingDecided();
     return s;
   };
   core.allowSkipped = allowSkipped;
   const dismissSkipped = (id: string): number => {
     const n = core.work.dismiss(id === "all" ? "all" : Number(id));
     if (n) core.ledger.appendEvent({ agent: "user", tool: "Approval", input: { dismissed: id }, tier: "low", decision: "recorded", summary: id === "all" ? `Cleared the ${n} thing${n === 1 ? "" : "s"} saved for you, without approving them` : `#${id} taken off the list saved for you, without approving it` });
-    if (n) core.link.notifyStatus(core.state.frozen, statusExtra());
+    if (n) {
+      core.link.notifyStatus(core.state.frozen, statusExtra());
+      core.somethingDecided();
+    }
     return n;
   };
   core.dismissSkipped = dismissSkipped;

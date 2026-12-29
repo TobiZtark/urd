@@ -70,7 +70,7 @@ function turnDown(a) {
   turning.set(a.seq, true); picked = null; render();
   toast("It won't run.", { undo: () => { turning.delete(a.seq); render(); }, done: () => { post("/work/dismiss", { id: String(a.seq) }).then(poll).catch((e) => toast(e.message, { bad: true })).finally(() => setTimeout(() => turning.delete(a.seq), 4000)); } });
 }
-const approveHow = (a) => (a.canApprove === false ? "Tell the agent to try it again: it has to be asked about when it happens." : "It hasn't run. Approve it on your phone.");
+const approveHow = (a) => (a.canApprove === false ? "Tell the agent to try it again: it has to be asked about when it happens." : "It hasn't run. " + (a.hears ? "Approve it on your phone, and Urd tells the agent." : "Approve it on your phone, then tell the agent to try it again."));
 
 // ---- The panel for one action ----------------------------------------------------------------------------------
 function folder(d) {
@@ -184,19 +184,44 @@ function renderNow() {
   const side = $("now-side");
   if (picked?.tab === "now") return swap(side, ["pick", picked.seq, !!picked.d, live.held.find((h) => h.seq === picked.seq)?.held], () => (picked.d ? detail(picked.d, unpick) : el("div", "panel", "Opening…")));
   const inside = project ? ps.find((p) => p.name === project) : null;
-  swap(side, ["now", wait.map((w) => [w.seq, w.times]), ps.map((p) => [p.name, p.n, p.waits]), inside?.agents.map((a) => [a.key, a.state, a.helpers]), Math.floor(Date.now() / 60_000), live.passing.length], () => {
+  swap(side, ["now", wait.map((w) => [w.seq, w.times]), ps.map((p) => [p.name, p.n, p.waits]), inside?.agents.map((a) => [a.key, a.state, a.helpers]), Math.floor(Date.now() / 60_000), live.passing.length, cooking(), cookOff()], () => {
     const q = el("div", "panel tight", el("h2", "", "Waiting for you"), ...(wait.length ? wait.slice(0, 6).map((w) => { const b = el("button", "row-btn with-dot", dot(outOf(w)), el("span", "", titleOf(w), el("small", "", `${agentName(w.agent)} in ${w.project}, ${w.held === "asking" ? "asking now" : w.times > 1 ? `asked ${w.times} times` : `asked ${ago(w.t)}`}`))); b.type = "button"; b.onclick = () => pick(w.seq); return b; }) : [el("p", "sub", "Nothing.")]), wait.length > 6 ? btn(`See all ${wait.length}`, "link", () => goTab("waiting")) : null);
-    if (!inside) return [q, ps.length ? el("div", "panel tight", el("h2", "", "Projects"), ...ps.map((p) => { const b = el("button", "row-btn", el("span", "line", el("strong", "", p.name), el("span", "sub", plural(p.n, "agent")), p.waits ? el("span", "wait-n", `${p.waits} waiting`) : el("span"))); b.append(el("small", "", names(p))); b.type = "button"; b.onclick = () => goProject(p.name); return b; })) : null];
+    const cook = cookPanel();
+    if (!inside) return [q, cook, ps.length ? el("div", "panel tight", el("h2", "", "Projects"), ...ps.map((p) => { const b = el("button", "row-btn", el("span", "line", el("strong", "", p.name), el("span", "sub", plural(p.n, "agent")), p.waits ? el("span", "wait-n", `${p.waits} waiting`) : el("span"))); b.append(el("small", "", names(p))); b.type = "button"; b.onclick = () => goProject(p.name); return b; })) : null];
     const other = live.passing.map((x) => [x.a, x.b]).filter((x) => x.some((k) => inside.agents.some((a) => a.key === k))).map((x) => live.agents.find((a) => x.includes(a.key) && a.project !== inside.name)?.project).filter(Boolean);
-    return [q, el("div", "panel tight", el("h2", "", `Agents in ${inside.name}`), ...inside.agents.map((a) => { const from = live.agents.find((x) => x.key === a.parent); return el("div", "row", el("div", "", agentName(a.agent), a.helpers || from ? el("small", "", [a.helpers ? `with ${plural(a.helpers, "helper")}` : "", from ? `started by ${agentName(from.agent)} in ${from.project}` : ""].filter(Boolean).join(", ")) : null), el("span", a.state === "stopped" ? "bad" : a.state === "working" ? "good" : "sub", { stopped: "Stopped", working: "Working", idle: "Idle" }[a.state])); }), other.length ? el("p", "sub", `Passing files with ${[...new Set(other)].join(" and ")}`) : null)];
+    return [q, cook, el("div", "panel tight", el("h2", "", `Agents in ${inside.name}`), ...inside.agents.map((a) => { const from = live.agents.find((x) => x.key === a.parent); return el("div", "row", el("div", "", agentName(a.agent), a.helpers || from ? el("small", "", [a.helpers ? `with ${plural(a.helpers, "helper")}` : "", from ? `started by ${agentName(from.agent)} in ${from.project}` : ""].filter(Boolean).join(", ")) : null), el("span", a.state === "stopped" ? "bad" : a.state === "working" ? "good" : "sub", { stopped: "Stopped", working: "Working", idle: "Idle" }[a.state])); }), other.length ? el("p", "sub", `Passing files with ${[...new Set(other)].join(" and ")}`) : null)];
   });
+}
+
+// ---- Let it cook -----------------------------------------------------------------------------------------------------------------
+const cooking = () => (lost ? [] : status.work || []).filter((w) => w.until > Date.now());
+const cookOff = () => status.frozen || status.company?.cook === false || status.company?.stops.some((x) => !x.agent);
+function timeLeft(until) { const m = Math.max(1, Math.ceil((until - Date.now()) / 60_000)), h = Math.floor(m / 60); return h ? `${h} h${m % 60 ? ` ${m % 60} min` : ""} left` : `${m} min left`; }
+/** Who works without asking, for how long, and how to let another. */
+function cookPanel() {
+  const on = cooking(); if (lost || (!on.length && (cookOff() || !live.agents.length))) return null;
+  return el("div", "panel tight", el("h2", "", "Let it cook"), ...(on.length ? on.map((w) => row(`${agentName(w.agent)} in ${w.project}`, [el("span", "good", `${timeLeft(w.until)}. `), `${num(w.approved)} approved without asking, ${num(w.waiting)} saved for you.`], btn("End", "", async () => { await post("/work/end", { id: w.id }); toast("Ended. It asks you again from now on."); poll(); }))) : [el("p", "sub", "Too many questions? Let an agent work for a few hours without asking. What needs you is saved.")]), cookOff() ? null : btn(on.length ? "Let another cook…" : "Let it cook…", "", cookSheet));
+}
+/** It loosens Urd, so this page can't start it: an agent on this computer could press the button too. It says how. */
+function cookSheet() {
+  const max = typeof status.company?.cook === "number" ? status.company.cook : 16, hours = Math.min(8, max), line = `sudo urd cook ${hours}`, signed = status.phones?.some((p) => p.signed), d = $("dialog");
+  const copy = btn("Copy", "", async () => { await navigator.clipboard.writeText(line); copy.textContent = "Copied"; setTimeout(() => (copy.textContent = "Copy"), 2000); });
+  d.replaceChildren(el("div", "in", el("div", "line", el("h2", "", "Let it cook"), btn("Close", "link", shutDialog)),
+    el("p", "", "Urd stops asking you about one agent in one project until the time you choose. It covers every session there and the helpers they start."),
+    el("div", "",
+      row("Goes ahead", "Deleting files inside the project (Urd copies them first), running outside the sandbox and stopping Node.js programs."),
+      row("Saved for you", "Passwords and keys, sending data out, publishing, administrator access, wiping databases and force pushes. The agent carries on without those."),
+      signed ? row("Start it on your phone", "Open Urd there. Beside the agent, tap Let it cook… and choose how long.") : null,
+      row(signed ? "Or start it in Terminal" : "Start it in Terminal", [cmd(line), el("br"), "It asks which agent, if there's more than one."], copy)),
+    el("p", "small-print", "This page can't start it by itself: an agent on this computer could press the button too. Your fingerprint or password shows it's you.")));
+  slideIn(d);
 }
 
 // ---- Waiting -----------------------------------------------------------------------------------------------------------
 function renderWaiting() {
   const w = waitingList(), n = w.length;
   $("wait-head").textContent = n ? `${NUMBERS[n] || `${n} things`} ${n === 1 ? "is" : "are"} waiting for you` : "Nothing is waiting for you";
-  $("wait-sub").textContent = n ? `${n === 1 ? "It hasn't" : "None of these has"} run. Approve on your phone, or say no here.` : "When an agent works without asking, what needs you is saved here and on your phone.";
+  $("wait-sub").textContent = n ? `${n === 1 ? "It hasn't" : "None of these has"} run. Approve on your phone, or say no here.` : "What you didn't answer, and what an agent asks while you let it cook, is saved here and on your phone.";
   swap($("wait-list"), w.map((a) => [a.seq, a.held, a.times]), () => w.map((a) => el("article", "card", el("div", "what", el("h2", "", titleOf(a)), a.why ? el("p", "", `${plain(a.why)}.`) : null, el("pre", "", a.cmd), el("p", "sub", `${agentName(a.agent)} in ${a.project}. ${a.to ? `Goes to ${a.to}. ` : ""}${a.times > 1 ? `Asked ${a.times} times, last` : "Asked"} at ${when(a.t)}.${a.canApprove === false ? " It has to be asked about when it happens." : ""}`)), el("div", "do", el("span", "wait-n", a.held === "asking" ? "Asking now, on your phone" : a.canApprove === false ? "" : "Approve on your phone"), a.held === "asking" ? null : btn("Don't run", "", () => turnDown(a)), btn("Details", "link", () => { goTab("now"); pick(a.seq); })))).map((c, i) => { c.dataset.key = w[i].seq; return c; }));
 }
 
@@ -369,6 +394,9 @@ function stopSheet(ref) {
     if (!rows.length) rows.push(el("p", "sub", "No agent has worked in the last half hour. You can still stop every agent, so nothing starts."));
   }
   d.replaceChildren(el("div", "in", el("div", "line", el("h2", "", ref ? `Stop ${agentName(ref.agent)}` : "Stop which agents?"), btn("Close", "link", shutDialog)), status.frozen ? el("p", "bad", "Every agent is already stopped.") : all, el("div", "", ...rows), say, el("p", "small-print", "To let them run again, use your phone, or ", cmd("sudo urd resume"), " in Terminal.")));
+  slideIn(d);
+}
+function slideIn(d) {
   if (!d.open) { d.showModal(); glass.rest(500); run(d, [{ transform: "translateX(110%)" }, { transform: "none" }], spring(300, 28)); arrive(d.querySelectorAll(".row"), { from: "translateX(34px)", gap: 32, wait: 70 }); }
 }
 /** The panel slides out the way it came; nothing waits for it. */

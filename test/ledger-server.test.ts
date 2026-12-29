@@ -166,7 +166,7 @@ test("installing the hook keeps other settings and is idempotent", () => {
   let s = JSON.parse(fs.readFileSync(file, "utf8"));
   assert.equal(s.model, "opus");
   assert.equal(s.hooks.PreToolUse.length, 2);
-  assert.equal(s.hooks.Stop.length, 1);
+  assert.equal(s.hooks.Stop.length, 2, "yours, and the one that passes on what you approved later");
   assert.deepEqual(hookStatus(file), { installed: true, target: "http://127.0.0.1:7341/hook/claude-code?deadline=170", failsClosed: true, current: true, timeout: 180 });
 
   installHook(commandHandler("/usr/local/lib/urd/bin/urd hook --socket /x.sock"), file);
@@ -177,6 +177,7 @@ test("installing the hook keeps other settings and is idempotent", () => {
   assert.equal(uninstallHook(file).removed, true);
   s = JSON.parse(fs.readFileSync(file, "utf8"));
   assert.equal(s.hooks.PreToolUse.length, 1);
+  assert.deepEqual(s.hooks.Stop, [{ hooks: [{ type: "command", command: "say done" }] }]);
   assert.equal(s.hooks.PreToolUse[0].hooks[0].command, "my-linter");
   assert.equal(hookStatus(file).installed, false);
 

@@ -55,6 +55,18 @@ export function scopeOf(call: ToolCall): Scope {
   return { kind: "tool", text: call.tool_name, cwd };
 }
 
+/**
+ * For a yes that's used later: exactly what you were shown. A command and its scripts are in the scope
+ * already, and reading a file is the same whichever part is read. A change to a file, a web address or
+ * a tool has to be the same one.
+ */
+export function exactOf(call: ToolCall): string | undefined {
+  const s = scopeOf(call);
+  if (s.kind === "command" || (s.kind === "file" && /Read/.test(call.tool_name))) return undefined;
+  const order = (v: unknown): unknown => (Array.isArray(v) ? v.map(order) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, x]) => [k, order(x)])) : v);
+  return crypto.createHash("sha256").update(JSON.stringify([call.tool_name, order(call.tool_input)])).digest("hex");
+}
+
 /** One plain command, with nothing worked out at run time: safe to compare word by word. */
 function plainOne(text: string): SimpleCommand | null {
   const a = analyzeShell(text);

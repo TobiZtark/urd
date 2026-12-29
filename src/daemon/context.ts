@@ -32,7 +32,7 @@ import { scopeOf } from "./scope.js";
 import type { DaemonState, Mode, Stop } from "./state.js";
 import { Helpers } from "./view.js";
 import { Watches } from "./watches.js";
-import { type Skipped, type WorkPass, WorkTime } from "./work.js";
+import { type Heard, type Skipped, type WorkPass, WorkTime } from "./work.js";
 
 export interface DaemonOptions {
   host: string;
@@ -131,6 +131,8 @@ export interface Daemon {
   state: DaemonState;
   tokenOk: (t: unknown) => boolean;
   lastPresence: number;
+  /** When you last answered on your phone. */
+  lastAnswer: number;
   anchorSoon: () => void;
   setState: (next: Partial<DaemonState>) => void;
   /** Stop every agent. Returns false when they were already stopped. */
@@ -207,7 +209,7 @@ export interface Daemon {
   /** You switched requests to your computer: what's waiting on the phone and can be asked on the computer moves there. */
   moveWaitingHere: () => void;
   noteDecision: (d: { seq: number; at: number; explain: string; outcome: string; agent: string; project: string; }) => void;
-  statusExtra: () => { unconnected: (Unconnected & { since: string; hint: string; })[]; asRoot: Unconnected[]; runs: { agent: string; session: string; cwd: string | null; started: string; pid: number; }[]; by: string | null; since: string | null; grants: { id: string; of: number; explain: string; covers: string; project: string; agent: string; until: number; }[]; trusts: { plan?: number | undefined; id: string; agent: string; session: string; project: string; until: number; used: number; limit: number; by: string; }[]; work: { id: string; agent: string; project: string; cwd: string; until: number; push: boolean; approved: number; waiting: number; }[]; skipped: { seq: number; at: number; agent: string; project: string; explain: string; why: string; what: string; times: number; canApprove: boolean; }[]; workable: { agent: string; cwd: string; project: string; }[]; shadow: { until: number; quiet: number; } | null; stops: Stop[]; allowances: { id: string; explain: string; covers: string; agent: string; project: string; created: string; }[]; watches: { id: string; query: string; label: string; }[]; mutedUntil: number | null; mode: Mode; away: boolean; glance: { calls: number; asked: number; blocked: number; working: { agent: string; project: string; last: number; }[]; decisions: { seq: number; at: number; explain: string; outcome: string; agent: string; project: string; }[]; }; };
+  statusExtra: () => { unconnected: (Unconnected & { since: string; hint: string; })[]; asRoot: Unconnected[]; runs: { agent: string; session: string; cwd: string | null; started: string; pid: number; }[]; by: string | null; since: string | null; grants: { id: string; of: number; explain: string; covers: string; project: string; agent: string; until: number; }[]; trusts: { plan?: number | undefined; id: string; agent: string; session: string; project: string; until: number; used: number; limit: number; by: string; }[]; work: { id: string; agent: string; project: string; cwd: string; until: number; push: boolean; approved: number; waiting: number; }[]; skipped: { seq: number; at: number; agent: string; project: string; explain: string; why: string; what: string; times: number; canApprove: boolean; late: boolean; hears: boolean; }[]; workable: { agent: string; cwd: string; project: string; }[]; shadow: { until: number; quiet: number; } | null; stops: Stop[]; allowances: { id: string; explain: string; covers: string; agent: string; project: string; created: string; }[]; watches: { id: string; query: string; label: string; }[]; mutedUntil: number | null; mode: Mode; away: boolean; glance: { calls: number; asked: number; blocked: number; working: { agent: string; project: string; last: number; }[]; decisions: { seq: number; at: number; explain: string; outcome: string; agent: string; project: string; }[]; }; };
   glanceSoon: () => void;
   /** A trust ended: record it, and tell you what it approved while it was on. */
   trustEnded: (t: Trust, why: string) => void;
@@ -224,6 +226,12 @@ export interface Daemon {
   /** Start work time. Loosening, so only from your phone (with your fingerprint) or sudo. */
   startWork: (w: { agent: string; cwd: string; minutes: number; push: boolean; }, by: string) => WorkPass | null;
   /** You said yes to something saved while the agent worked. It can run once, if the agent tries it again. */
+  /** What you decided after an agent moved on: what it should hear now, and a stopped session waiting to. */
+  newsFor: (call: HookInput, how: Heard) => string | null;
+  sessionActive: (session: string | undefined) => void;
+  somethingDecided: () => void;
+  waitForNews: (call: HookInput, caller: Caller | null, signal: AbortSignal | undefined, ms: number) => Promise<{ text?: string; done?: boolean }>;
+  closeLater?: () => void;
   allowSkipped: (seq: number, by: string) => Skipped | null;
   dismissSkipped: (id: string) => number;
   /** Shadow mode ended: record it, and tell you what it found and what to change. */
@@ -278,6 +286,7 @@ export interface Daemon {
 
   // --- from otherEvents.ts ---
   /** You typed a prompt: you're at the computer. Only the time is kept, never the prompt. */
+  handleStop: (call: HookInput, caller: Caller | null) => Record<string, unknown>;
   handleUserPromptSubmit: (call: HookInput, caller?: Caller | null) => Record<string, unknown>;
   handlePostToolUse: (call: HookInput, agent?: string, caller?: Caller | null) => Record<string, unknown>;
   /** Only what Urd's hook could have sent: a few files, not too long. */

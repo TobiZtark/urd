@@ -14,23 +14,29 @@ export function otherEvents(core: Daemon): void {
   const handleUserPromptSubmit = (call: HookInput, caller: Caller | null = null): Record<string, unknown> => {
     // Only a real hook says you're here: anything else could be an agent pretending, to keep
     // approvals off your phone.
-    if (caller?.check !== "other") {
+    // Claude Code also reports its own notes this way: a background task that ended, or Urd waking it.
+    // Nobody typed those, so they don't say you're here.
+    const typed = !/^\s*<task-notification>/.test(String((call as { prompt?: unknown }).prompt ?? ""));
+    if (typed && caller?.check !== "other") {
       core.lastPresence = Date.now();
       core.sessionTaint.prompted("claude-code", call);
       // Automatic: you're back at the computer, so what's waiting on the phone is asked here.
       if (core.state.mode === "auto") core.moveWaitingHere();
     }
-    else core.log(`ignored a "you're here" signal from a program that isn't one of Urd's hooks: pid ${caller.pid}`);
+    else if (caller?.check === "other") core.log(`ignored a "you're here" signal from a program that isn't one of Urd's hooks: pid ${caller.pid}`);
     if (core.state.frozen) return { decision: "block", reason: FROZEN_REASON };
     const x = core.stopFor("claude-code", call.session_id, call.cwd);
     if (x) return { decision: "block", reason: core.stoppedReason(x) };
     // What you approved from the list since it was saved: the agent has to try it again, so it needs to know.
-    const ready = caller?.check === "other" ? [] : core.work.readyFor("claude-code", call.cwd).filter((s) => !s.told);
-    if (ready.length) {
-      core.work.toldAbout(ready);
-      return { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: `Urd: the user has since approved, once each, these actions that were left out earlier. If they're still needed, run exactly the same thing again: ${ready.slice(0, 10).map((s) => `#${s.seq}: ${s.what}`).join(" | ")}` } };
-    }
-    return {};
+    if (caller?.check === "other") return {};
+    core.sessionActive(call.session_id);
+    const news = core.newsFor(call, "prompt");
+    return news ? { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: news } } : {};
+  };
+  /** It's about to stop. If you've said yes to something it left out, it hears first, and carries on. */
+  core.handleStop = (call: HookInput, caller: Caller | null): Record<string, unknown> => {
+    const news = caller?.check === "other" ? null : core.newsFor(call, "stopping");
+    return news ? { hookSpecificOutput: { hookEventName: "Stop", additionalContext: news } } : {};
   };
   core.handleUserPromptSubmit = handleUserPromptSubmit;
 
@@ -51,6 +57,7 @@ export function otherEvents(core: Daemon): void {
     if (caller?.check !== "other") {
       core.known.ran(agent, call as ToolCall);
       core.instructions.ran(agent, call.tool_use_id);
+      core.work.ranAnyway(call.tool_use_id);
       const left = core.work.ran(agent, call.tool_use_id);
       if (left) {
         const project = left.cwd, names = listed(left.programs.names);

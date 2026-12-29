@@ -245,12 +245,26 @@ export async function hookRoutes(core: Daemon, { req, res, url, gone, callerP }:
       const response = await core.handlePreToolUse(call, "claude-code", { phoneEvenIfHere: unattended, phoneBecause: `Claude Code is in ${pm} mode, which can skip the questions on your computer.`, deadlineMs: deadlineOf(call, url), signal: gone.signal, caller: callerP });
       // Fail closed: an error status makes Claude Code block the call.
       if (!response) return send(res, 400, { error: "missing tool_name or tool_input" });
+      // What you decided since about something it left out earlier.
+      if ((await callerP)?.check !== "other") {
+        core.sessionActive(call.session_id);
+        const news = core.newsFor(call, "working");
+        if (news) response.hookSpecificOutput = { hookEventName: "PreToolUse", ...(response.hookSpecificOutput as object | undefined), additionalContext: news };
+      }
       return send(res, 200, response);
     }
+    if (event === "Stop") return send(res, 200, core.handleStop(call, await callerP));
     if (event === "PostToolUse" || event === "PostToolUseFailure") return send(res, 200, core.handlePostToolUse(call, "claude-code", await callerP));
     if (event === "SessionStart") return send(res, 200, core.handleSessionStart(call));
     if (event === "UserPromptSubmit") return send(res, 200, core.handleUserPromptSubmit(call, await callerP));
     return send(res, 200, {});
+  }
+
+  // A session that has stopped, with something waiting for you, waits here to be woken by your yes.
+  if (req.method === "POST" && url.pathname === "/hook/claude-code/wait") {
+    const call = JSON.parse(await readBody(req)) as HookInput;
+    if (typeof (call as { cursor_version?: unknown }).cursor_version === "string") return send(res, 200, { done: true });
+    return send(res, 200, await core.waitForNews(call, await callerP, gone.signal, Math.min(600_000, Math.max(0, Number((call as { wait_ms?: unknown }).wait_ms) || 0))));
   }
 
   // `urd hook` reports the snapshot it took, proving with the one-time token that Urd asked for it.

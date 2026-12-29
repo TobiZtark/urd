@@ -540,6 +540,29 @@ function item(a, time = when) {
   return b;
 }
 
+// --- Let it cook ---
+/** Agents and folders that could work without asking for a while. Your computer lists them only for a phone that signs with a fingerprint. */
+function canCook(st) {
+  if (state.frozen || st.company?.cook === false || st.company?.stops.some((x) => !x.agent)) return [];
+  const on = (st.work || []).filter((w) => w.until > Date.now());
+  return (st.workable || []).filter((r) => !on.some((w) => w.agent === r.agent && (r.cwd === w.cwd || r.cwd.startsWith(w.cwd + "/")))).slice(0, 6);
+}
+const endCook = (x) => button("End", "", () => command({ type: "work-end", id: x.id }, "Ended. A summary is on its way."));
+function timeLeft(until, now) {
+  const m = Math.max(1, Math.ceil((until - now) / 60_000)), h = Math.floor(m / 60);
+  return h ? `${h} h${m % 60 ? ` ${m % 60} min` : ""} left` : `${m} min left`;
+}
+/** On the home screen: who is cooking and for how long, and a button beside each agent at work that isn't. */
+function renderCook(st, now) {
+  const on = (st.work || []).filter((x) => x.until > now), busy = live ? live.agents.filter((a) => a.state !== "stopped") : st.glance?.working || [];
+  const could = canCook(st).filter((r) => busy.some((a) => a.agent === r.agent && a.project === r.project)), room = Math.max(1, 3 - on.length);
+  swap($("cook"), [on, could, Math.floor(now / 60_000)], () => [
+    ...on.map((x) => keyed(settingRow(`${agentName(x.agent)} in ${x.project}`, [el("span", "good", "Cooking. "), `${timeLeft(x.until, now)}${x.waiting ? `, ${num(x.waiting)} saved for you` : ""}`], endCook(x)), `c${x.id}`)),
+    ...could.slice(0, room).map((r) => keyed(settingRow(`${agentName(r.agent)} in ${r.project}`, "Asks you about risky actions", button("Let it cook…", "", () => openWorkSheet(r, r.cwd))), `w${r.agent}|${r.cwd}`)),
+    could.length > room ? button(`${plural(could.length - room, "more agent")} you can let cook`, "link", () => goTab("settings")) : null,
+  ]);
+}
+
 // --- Now ---
 function renderNow(st, now, silent) {
   const ask = [...approvals.values()].sort((a, b) => a.expires - b.expires), wait = saved(), n = wait.length, working = st.glance?.working || [];
@@ -616,6 +639,8 @@ function renderNow(st, now, silent) {
     return keyed(c, f.seq);
   });
 
+  renderCook(st, now);
+
   // An Urd from before 0.33 can't draw itself here. Everything else still works.
   const old = !live && liveFails > 1 && online && !silent;
   $("old").hidden = !old;
@@ -657,7 +682,7 @@ function sawDigest() {
 function renderWaiting(n) {
   const ask = [...approvals.values()], wait = saved();
   $("wait-head").textContent = `${things(n)} ${n === 1 ? "is" : n ? "are" : "is"} waiting for you`;
-  $("wait-sub").textContent = n ? (n === 1 ? "It hasn't run." : n === 2 ? "Neither has run." : "None of these has run.") : "When an agent needs you, it shows up here. What it asks while you let it cook is saved here too.";
+  $("wait-sub").textContent = n ? (n === 1 ? "It hasn't run." : n === 2 ? "Neither has run." : "None of these has run.") : "When an agent needs you, it shows up here. What you miss, and what it asks while you let it cook, is saved here.";
   swap($("wait-list"), [ask.map((a) => a.id), wait.map((x) => [x.seq, x.times]), Math.floor(Date.now() / 60_000)], () => [
     ...ask.map((a) => {
       const c = el("article", "want");
@@ -929,19 +954,19 @@ function renderSettings(st, now) {
   $("set-picture").checked = !state.openList;
 
   const work = (st.work || []).filter((x) => x.until > now), trusts = (st.trusts || []).filter((x) => x.until > now), grants = (st.grants || []).filter((x) => x.until > now), allow = st.allowances || [], stops = st.stops || [], ws = st.watches || [];
-  const could = (st.workable || []).filter((r) => !work.some((w) => w.agent === r.agent && (r.cwd === w.cwd || r.cwd.startsWith(w.cwd + "/")))).slice(0, 6);
+  const could = canCook(st);
   const sh = st.shadow && st.shadow.until > now ? st.shadow : null, decisions = st.glance?.decisions || [];
   swap($("settings"), [work, trusts, grants, allow, stops, ws, could, sh, decisions, st.lookout, st.company, state.frozen, Math.floor(now / 60_000)], () => {
     const tag = (t) => el("span", "good", t), sec = (title, note, rows) => [el("h2", "", title), note ? el("p", "sub", note) : null, ...rows];
     const can = [
-      ...work.map((x) => settingRow(`${agentName(x.agent)} in ${x.project}`, [tag("Let it cook. "), `Until ${when(x.until)}${x.push ? ", and it may push to main" : ""}. ${num(x.approved)} approved without asking, ${num(x.waiting)} saved for you.`], button("End", "", () => command({ type: "work-end", id: x.id }, "Ended. A summary is on its way.")))),
+      ...work.map((x) => settingRow(`${agentName(x.agent)} in ${x.project}`, [tag("Let it cook. "), `Until ${when(x.until)}${x.push ? ", and it may push to main" : ""}. ${num(x.approved)} approved without asking, ${num(x.waiting)} saved for you.`], endCook(x))),
       ...trusts.map((x) => settingRow(`${agentName(x.agent)} in ${x.project}`, [tag("Trusted session. "), `${x.plan ? `Working on its plan (#${x.plan}). ` : ""}Until ${clock(x.until)}. ${x.used} of ${x.limit} actions approved so far.`], button("End", "", () => command({ type: "end-trust", id: x.id }, "Ended. A list of what it approved is on its way.")))),
       ...grants.map((x) => settingRow(short(x.explain), [tag("Approved for a while. "), `${agentName(x.agent)} in ${x.project}, until ${clock(x.until)}.${x.covers ? ` Covers ${plain(x.covers)}.` : ""}`], button("End", "", () => command({ type: "revoke", grantId: x.id }, "Ended.")))),
       ...allow.map((x) => settingRow(short(x.explain), [tag("Always allowed. "), `${agentName(x.agent)} in ${x.project}.${x.covers ? ` Covers ${plain(x.covers)}.` : ""}`], button("Remove", "", () => command({ type: "remove-allowance", id: x.id }, "Removed. It will ask you again.")))),
       sh ? settingRow("Shadow mode", [tag("On while Urd learns how you work. "), `Until ${when(sh.until)}. ${plural(sh.quiet, "everyday action")} let through and recorded so far. Risky actions still ask; dangerous ones are still blocked.`], button("End", "", () => command({ type: "end-shadow" }, "Ended. Urd asks as usual again, and a summary is on its way."))) : null,
     ].filter(Boolean);
     return [
-      could.length && !state.frozen && !st.company?.stops.some((x) => !x.agent) && st.company?.cook !== false ? sec("Let an agent work without asking", typeof st.company?.cook === "number" ? `${st.company.name} allows at most ${plural(st.company.cook, "hour")}.` : null, could.map((r) => settingRow(`${agentName(r.agent)} in ${r.project}`, "Asks you about risky actions.", button("Let it cook…", "", () => openWorkSheet(r, r.cwd))))) : null,
+      could.length ? sec("Let an agent work without asking", typeof st.company?.cook === "number" ? `${st.company.name} allows at most ${plural(st.company.cook, "hour")}.` : null, could.map((r) => settingRow(`${agentName(r.agent)} in ${r.project}`, "Asks you about risky actions.", button("Let it cook…", "", () => openWorkSheet(r, r.cwd))))) : null,
       sec("What can run without asking you", null, can.length ? [...can, grants.length > 1 ? button("End everything approved for a while", "wide", () => command({ type: "revoke", grantId: "all" }, "Ended.")) : null] : [settingRow("Nothing", "Every risky action asks you.")]),
       ...companyRows(st.company, sec),
       sec("Stopped agents", null, state.frozen ? [settingRow("Every agent is stopped", "Let them run again with the button below.")] : stops.length ? stops.map((x) => settingRow(`${x.label.charAt(0).toUpperCase()}${x.label.slice(1)}`, `Stopped ${ago(Date.parse(x.at))}`, button("Let it run", "", async () => {
@@ -1087,7 +1112,7 @@ function openAction(a, keep) {
     const parts = [el("h1", "what", titleOf(b))];
     if (why) parts.push(el("p", "", why));
     if (cmd) parts.push(el("pre", "cmd", cmd));
-    parts.push(factList([["Who", `${who(b.agent)}${b.project ? `, in ${b.project}` : ""}`], ["Goes to", b.to], ["When", `${when(b.t)}, ${ago(b.t).toLowerCase()}`], ["Asked", s && s.times > 1 ? `${s.times} times` : ""], ["Folder", d?.folder], ["Entry", `#${b.seq}`]]));
+    parts.push(factList([["Who", `${who(b.agent)}${b.project ? `, in ${b.project}` : ""}`], ["Goes to", b.to], ["When", `${when(b.t)}, ${ago(b.t).toLowerCase()}`], ["Asked", s && s.times > 1 ? `${s.times} times` : ""], ["Why it's here", s ? (s.late ? "Nobody answered when it asked" : "Saved while you let it cook") : ""], ["Folder", d?.folder], ["Entry", `#${b.seq}`]]));
     if (d && !b.note) parts.push(steps({ ...b, out: o }));
     if (d && b.undo) {
       const p = el("p", "sub", "Urd saved the files first, so this can be undone. Undo it on your computer, in the dashboard, or with ");
@@ -1110,7 +1135,7 @@ function openAction(a, keep) {
       const b = answering(true);
       try {
         if (!(await confirmIdentity())) return b.no();
-        await command({ type: "work-allow", id: String(s.seq) }, "Approved. Tell the agent to try it again.");
+        await command({ type: "work-allow", id: String(s.seq) }, s.hears ? `Approved. Urd tells ${agentName(s.agent)}, and it can run once in the next 2 hours.` : "Approved. Tell the agent to try it again.");
         await b.done();
       } catch (e) {
         b.no();
@@ -1323,7 +1348,7 @@ function openWorkSheet(who, folder, request) {
       if (request) return void answer(request, "allow", { trust });
       try {
         if (!(await confirmIdentity())) return;
-        await command({ type: "work", agent: who.agent, cwd: folder, id: `${who.agent}|${folder}`, trust }, "Sent. It shows in Settings once your computer confirms.");
+        await command({ type: "work", agent: who.agent, cwd: folder, id: `${who.agent}|${folder}`, trust }, "Sent. It shows under Now once your computer confirms.");
       } catch (e) {
         error(e.message);
       }
@@ -1351,7 +1376,7 @@ function openStopAll() {
   $("sheet-title").textContent = "Stop agents";
   const all = el("button", "option all");
   all.type = "button";
-  all.append(el("b", "", "Stop every agent"), el("span", "", "What they're doing ends, and nothing runs until you let them run again."));
+  all.append(el("b", "", "Stop every agent"), el("span", "", "Nothing new they ask for runs until you let them run again. A command that had already started may still finish."));
   all.onclick = () => { closeSheet(); freeze().catch((e) => error(e.message)); };
   const seen = new Set(), list = live ? live.agents.filter((a) => a.state !== "stopped") : (state.status?.glance?.working || []);
   const one = list.filter((a) => { const k = `${a.agent}|${a.project}|${a.session || ""}`; return !seen.has(k) && seen.add(k); }).slice(0, 12).map((a) => {
@@ -1384,9 +1409,9 @@ function openStopSheet(ref) {
   };
   if (ref.session) opt("Just this session", "Other work by the same agent carries on.", { scope: "session", agent: ref.agent, session: ref.session, cwd: ref.cwd });
   if (ref.session) opt("This session and every agent it started", "Also any agent it starts later. Others carry on.", { scope: "family", agent: ref.agent, session: ref.session, cwd: ref.cwd });
-  if (ref.agent) opt(`${agentName(ref.agent)}, everywhere`, "Every session of this agent stops.", { scope: "agent", agent: ref.agent });
+  if (ref.agent) opt(`${agentName(ref.agent)}, everywhere`, "Nothing new it asks for runs, in any session.", { scope: "agent", agent: ref.agent });
   if (ref.cwd) opt(`Every agent in ${projectOf(ref.cwd)}`, "Agents in other projects carry on.", { scope: "project", cwd: ref.cwd });
-  $("sheet-options").replaceChildren(...opts);
+  $("sheet-options").replaceChildren(...opts, el("p", "note", "A command that had already started may still finish."));
   openSheet();
 }
 
