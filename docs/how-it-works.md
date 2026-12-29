@@ -228,7 +228,7 @@ If you turn it down, it's told that too, so it doesn't try again. The rules stay
 - **Only the session that asked is told.** If you've closed it, a new Claude Code session in that project hears with your first message.
 - **The agent decides whether it still needs it.** Urd never runs anything by itself.
 - **Administrator access and moving money can't be approved late.** The agent has to ask again when you're there.
-- Stopped agents aren't told or woken.
+- Stopped agents aren't told or woken. Neither is a session you interrupted yourself: it hears once you send it another message.
 
 Plans and requests that go to your company's approvers aren't saved. A request is also saved when the agent can't show you Urd's question and no phone is paired. While a stopped Claude Code or OpenCode session has something waiting for you, one small `urd hook --wait` process stays open for it; it ends when you decide, when the session carries on, or when you close the agent.
 
