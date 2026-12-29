@@ -136,6 +136,8 @@ export function cursorHooksFor(command: string): Record<string, CursorHook[]> {
     postToolUse: [{ command: cmd, timeout: 15 }],
     beforeSubmitPrompt: [{ command: cmd, timeout: 15 }],
     sessionStart: [{ command: cmd, timeout: 15 }],
+    // Something you said yes to since: it hears before it stops, and carries on.
+    stop: [{ command: cmd, timeout: 15 }],
   };
 }
 

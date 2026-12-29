@@ -142,7 +142,7 @@ test("the real hook, for each: ordinary work passes, danger stops, secrets are h
   for (const a of Object.keys(REAL) as A[]) {
     assert.equal(await runHook(a, REAL[a].pre("ls -la")), "{}", `${a}: ordinary work`);
     assert.match(await runHook(a, REAL[a].pre("rm -rf ~")), /deny/, `${a}: blocked`);
-    assert.match(await runHook(a, REAL[a].pre("rm -rf build")), a === "copilot" ? /"ask"/ : /can't show Urd's questions/, `${a}: asks`);
+    assert.match(await runHook(a, REAL[a].pre("rm -rf build")), a === "copilot" ? /"ask"/ : /saved for them to decide/, `${a}: asks`);
     const shown = await runHook(a, REAL[a].read);
     assert.match(shown, /STRIPE_KEY=\(hidden\)/, `${a}: names`);
     assert.doesNotMatch(shown, /topsecretvalue42/);

@@ -18,6 +18,7 @@ import { Shadow } from "../shadow.js";
 import type { SnapshotRecord } from "../snapshot.js";
 import type { ToolCall, Verdict } from "../types.js";
 import { Approvals, type Trust } from "./approvals.js";
+import type { One, Ran, Running } from "../running.js";
 import type { Caller } from "./caller.js";
 import { DecisionLog } from "./decisionLog.js";
 import { InstructionsSeen } from "./instructionsSeen.js";
@@ -209,7 +210,7 @@ export interface Daemon {
   /** You switched requests to your computer: what's waiting on the phone and can be asked on the computer moves there. */
   moveWaitingHere: () => void;
   noteDecision: (d: { seq: number; at: number; explain: string; outcome: string; agent: string; project: string; }) => void;
-  statusExtra: () => { unconnected: (Unconnected & { since: string; hint: string; })[]; asRoot: Unconnected[]; runs: { agent: string; session: string; cwd: string | null; started: string; pid: number; }[]; by: string | null; since: string | null; grants: { id: string; of: number; explain: string; covers: string; project: string; agent: string; until: number; }[]; trusts: { plan?: number | undefined; id: string; agent: string; session: string; project: string; until: number; used: number; limit: number; by: string; }[]; work: { id: string; agent: string; project: string; cwd: string; until: number; push: boolean; approved: number; waiting: number; }[]; skipped: { seq: number; at: number; agent: string; project: string; explain: string; why: string; what: string; times: number; canApprove: boolean; late: boolean; hears: boolean; }[]; workable: { agent: string; cwd: string; project: string; }[]; shadow: { until: number; quiet: number; } | null; stops: Stop[]; allowances: { id: string; explain: string; covers: string; agent: string; project: string; created: string; }[]; watches: { id: string; query: string; label: string; }[]; mutedUntil: number | null; mode: Mode; away: boolean; glance: { calls: number; asked: number; blocked: number; working: { agent: string; project: string; last: number; }[]; decisions: { seq: number; at: number; explain: string; outcome: string; agent: string; project: string; }[]; }; };
+  statusExtra: () => { unconnected: (Unconnected & { since: string; hint: string; })[]; asRoot: Unconnected[]; runs: { agent: string; session: string; cwd: string | null; started: string; pid: number; }[]; by: string | null; since: string | null; grants: { id: string; of: number; explain: string; covers: string; project: string; agent: string; until: number; }[]; trusts: { plan?: number | undefined; id: string; agent: string; session: string; project: string; until: number; used: number; limit: number; by: string; }[]; work: { id: string; agent: string; project: string; cwd: string; until: number; push: boolean; approved: number; waiting: number; }[]; skipped: { seq: number; at: number; agent: string; project: string; explain: string; why: string; what: string; times: number; canApprove: boolean; late: boolean; hears: boolean; idle: boolean; }[]; workable: { agent: string; cwd: string; project: string; }[]; shadow: { until: number; quiet: number; } | null; stops: Stop[]; allowances: { id: string; explain: string; covers: string; agent: string; project: string; created: string; }[]; watches: { id: string; query: string; label: string; }[]; mutedUntil: number | null; mode: Mode; away: boolean; glance: { calls: number; asked: number; blocked: number; working: { agent: string; project: string; last: number; }[]; decisions: { seq: number; at: number; explain: string; outcome: string; agent: string; project: string; }[]; }; };
   glanceSoon: () => void;
   /** A trust ended: record it, and tell you what it approved while it was on. */
   trustEnded: (t: Trust, why: string) => void;
@@ -226,11 +227,20 @@ export interface Daemon {
   /** Start work time. Loosening, so only from your phone (with your fingerprint) or sudo. */
   startWork: (w: { agent: string; cwd: string; minutes: number; push: boolean; }, by: string) => WorkPass | null;
   /** You said yes to something saved while the agent worked. It can run once, if the agent tries it again. */
+  /** What stopped agents had already started: still running, and ending it. */
+  sawCommand: (r: Ran) => void;
+  runningNow: () => Array<{ seq: number; agent: string; project: string; explain: string; since: number }>;
+  lookRunning: () => Promise<Running[]>;
+  watchRunning: () => void;
+  endOrder: () => One[] | null;
+  endRunning: (by: string, here: boolean) => Promise<{ found: number; ones?: One[]; error?: string }>;
   /** What you decided after an agent moved on: what it should hear now, and a stopped session waiting to. */
-  newsFor: (call: HookInput, how: Heard) => string | null;
-  sessionActive: (session: string | undefined) => void;
+  newsFor: (call: HookInput, how: Heard, agent?: string) => string | null;
+  willHear: (s: Skipped) => boolean;
+  sessionActive: (session: string | undefined, agent?: string) => void;
+  sessionStops: (call: HookInput, agent: string, quiet?: boolean) => string | null;
   somethingDecided: () => void;
-  waitForNews: (call: HookInput, caller: Caller | null, signal: AbortSignal | undefined, ms: number) => Promise<{ text?: string; done?: boolean }>;
+  waitForNews: (call: HookInput, caller: Caller | null, signal: AbortSignal | undefined, ms: number, agent?: string) => Promise<{ text?: string; done?: boolean }>;
   closeLater?: () => void;
   allowSkipped: (seq: number, by: string) => Skipped | null;
   dismissSkipped: (id: string) => number;

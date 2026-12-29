@@ -22,7 +22,7 @@ It runs on your machine, approvals can come from your phone, and if Urd can't ch
 | `rm -rf ~`, change Urd or the agent's own settings, wipe a disk | Blocks it |
 
 - **Approve from your phone.** When you're away, requests go to your phone, end-to-end encrypted. See the exact command and the file changes, then Approve or Deny. Your fingerprint or face signs each Approve, and your computer checks it against the exact request. Approve an agent's plan once and let it work on it for a while. Two taps stop every agent.
-- **Missed a request? Answer it later.** What you don't answer is saved, and the agent carries on with the rest. Approve it hours later and Claude Code is told by itself, even if it had stopped. [How that works](docs/how-it-works.md#when-you-answer-late).
+- **Missed a request? Answer it later.** What you don't answer is saved, and the agent carries on with the rest. Approve it hours later and the agent is told by itself; Claude Code and OpenCode even if they had stopped. [How that works](docs/how-it-works.md#when-you-answer-late).
 - **Going to bed? Let it cook.** Tap **Let it cook…** on your phone, or run `sudo urd cook 8`: one yes covers an agent in one project for hours, or until morning. What can be undone goes ahead and is recorded. Secrets, sending data out, publishing and admin access aren't run: they're saved in a list for you, and the agent carries on with the rest. [What goes ahead and what doesn't](docs/how-it-works.md#let-it-cook).
 - **A live map.** The dashboard and the phone app map your projects and agents, and every command moving out as far as it would go: inside its project, into your computer, out to the internet, or to your passwords. What needs you waits at the edge, and what's blocked is stopped there. A list next to it has the same entries, and the last 24 hours can be replayed. [How to read it](docs/how-it-works.md#the-dashboard-and-the-phone-app).
 - **Smaller yeses too.** Approve one command, file or tool for 10 minutes or for good.
@@ -69,6 +69,7 @@ urd shadow              What shadow mode let through, and the policy changes it 
 urd tree                Which agent started which
 urd stop --family ...   Stop a session and every agent it started
 urd freeze              Stop every agent now (sudo urd resume to let them run again)
+urd freeze --end        The same, and end the commands they had already started
 sudo urd cook 8         Let an agent work for 8 hours without asking you
 urd skipped             What was saved for you to decide
 urd away                Send approvals to your phone

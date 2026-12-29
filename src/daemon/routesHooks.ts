@@ -1,4 +1,5 @@
 /** Calls from agents' hooks, and what the hooks report back. Each answers and returns true, or leaves the question to the next. */
+import { fromUrd } from "./later.js";
 import path from "node:path";
 import { processInfo } from "../agents.js";
 import { type AntigravityInput, antigravityResponse, antigravityToCall } from "../antigravity.js";
@@ -114,7 +115,18 @@ export async function hookRoutes(core: Daemon, { req, res, url, gone, callerP }:
       for (const k of ["urd_publish", "urd_unread", "urd_scripts", "urd_files", "urd_nearby_secrets", "urd_instructions"] as const) if (input[k] !== undefined) (call as unknown as Record<string, unknown>)[k] = input[k];
       const r = await core.handlePreToolUse(call as HookInput, "antigravity", { deadlineMs: deadlineOf(input, url), signal: gone.signal, caller: callerP });
       if (!r) return send(res, 400, { error: "invalid call" });
-      return send(res, 200, antigravityResponse(r));
+      const out = antigravityResponse(r);
+      if ((await callerP)?.check !== "other") {
+        core.sessionActive(input.conversationId, "antigravity");
+        const news = out.decision === "deny" && r.continue !== false ? core.newsFor(call as HookInput, "working", "antigravity") : null;
+        if (news) out.reason = `${String(out.reason ?? "")}\n\n${news}`;
+      }
+      return send(res, 200, out);
+    }
+    if (event === "Stop") {
+      const from = { session_id: input.conversationId, cwd: input.workspacePaths?.[0] ?? input.cwd } as HookInput;
+      const news = (await callerP)?.check === "other" ? null : core.sessionStops(from, "antigravity", input.terminationReason !== "NO_TOOL_CALL");
+      return send(res, 200, news ? { decision: "continue", reason: news } : { decision: "stop" });
     }
     if (event === "PostToolUse") {
       const call = antigravityToCall(input);
@@ -132,7 +144,7 @@ export async function hookRoutes(core: Daemon, { req, res, url, gone, callerP }:
 
   // OpenCode, Codex, Copilot CLI and Gemini CLI: their hook has already put the call in Urd's words.
   if (req.method === "POST" && url.pathname === "/hook/more") {
-    const b = JSON.parse(await readBody(req)) as { agent?: string; event?: string; call?: HookInput; session?: string; cwd?: string; response?: unknown };
+    const b = JSON.parse(await readBody(req)) as { agent?: string; event?: string; call?: HookInput; session?: string; cwd?: string; response?: unknown; own?: boolean; quiet?: boolean };
     if (!isMoreAgent(b.agent)) return send(res, 400, { error: "unknown agent" });
     const agent = b.agent;
     const { label, canAsk } = MORE_AGENTS[agent];
@@ -157,6 +169,13 @@ export async function hookRoutes(core: Daemon, { req, res, url, gone, callerP }:
           expectBox(`${agent}|${b.call.tool_use_id}`);
         } else if (askedOutside) r.urd = { ...(r.urd as object | undefined), plain: true };
       }
+      // What you decided since. With a no it goes in the reason; otherwise these agents take it best with the action's result.
+      if ((await callerP)?.check !== "other") {
+        core.sessionActive(b.call.session_id, agent);
+        const no = r.continue !== false && (r.hookSpecificOutput as { permissionDecision?: string } | undefined)?.permissionDecision === "deny";
+        const news = no || agent === "opencode" ? core.newsFor(b.call, "working", agent) : null;
+        if (news) r.later = news;
+      }
       return send(res, 200, r);
     }
     const caller = await callerP;
@@ -169,11 +188,25 @@ export async function hookRoutes(core: Daemon, { req, res, url, gone, callerP }:
         core.raise({ kind: "unseen", agent, project: projectOf(b.call.cwd), text }, { cwd: b.call.cwd ?? null, session: b.call.session_id ?? null });
       }
     }
-    if (b.event === "PostToolUse" && b.call) return send(res, 200, core.handlePostToolUse({ ...b.call, hook_event_name: "PostToolUse", tool_input: {}, tool_response: b.response } as HookInput, agent, caller));
+    const from = { session_id: b.session, cwd: b.cwd } as HookInput, real = caller?.check !== "other";
+    if (b.event === "PostToolUse" && b.call) {
+      const r = core.handlePostToolUse({ ...b.call, hook_event_name: "PostToolUse", tool_input: {}, tool_response: b.response } as HookInput, agent, caller) as Record<string, unknown>;
+      const news = real && agent !== "opencode" ? core.newsFor(b.call, "working", agent) : null;
+      return send(res, 200, news ? { ...r, later: news } : r);
+    }
+    if (b.event === "Stop") {
+      const news = real ? core.sessionStops(from, agent, b.quiet === true) : null;
+      return send(res, 200, news ? { later: news } : {});
+    }
+    // Urd's own words, reported as a prompt: that wasn't you.
+    if (b.event === "UserPromptSubmit" && b.own === true) return send(res, 200, {});
     if (b.event === "UserPromptSubmit" && caller?.check !== "other") {
       core.lastPresence = Date.now();
       core.sessionTaint.prompted(agent, { session_id: b.session, cwd: b.cwd });
       if (core.state.mode === "auto") core.moveWaitingHere();
+      core.sessionActive(b.session, agent);
+      const news = agent === "codex" || agent === "gemini" ? core.newsFor(from, "prompt", agent) : null;
+      if (news) return send(res, 200, { later: news });
     }
     if (b.event === "SessionStart") {
       const e = core.ledger.appendEvent({ agent, tool: "SessionStart", input: {}, tier: "low", decision: "recorded", summary: `${label} session started`, session_id: b.session ?? null, cwd: b.cwd ?? null });
@@ -200,7 +233,19 @@ export async function hookRoutes(core: Daemon, { req, res, url, gone, callerP }:
       (call as HookInput).session_id = input.conversation_id;
       const r = await core.handlePreToolUse(call as HookInput, "cursor", { phoneEvenIfHere, phoneBecause: "Cursor can't ask you about this on your computer.", deadlineMs: deadlineOf(input, url), signal: gone.signal, caller: callerP });
       if (!r) return send(res, 400, { error: "missing tool_name or tool_input" });
-      return send(res, 200, cursorResponse(event, r));
+      const out = cursorResponse(event, r);
+      if ((await callerP)?.check !== "other") {
+        core.sessionActive(input.conversation_id, "cursor");
+        const news = out.permission === "deny" && r.continue !== false ? core.newsFor(call as HookInput, "working", "cursor") : null;
+        if (news) out.agent_message = `${String(out.agent_message ?? "")}\n\n${news}`;
+      }
+      return send(res, 200, out);
+    }
+    if (event === "stop") {
+      // Only when it finished by itself: if you stopped it, it stays stopped.
+      const from = { session_id: input.conversation_id, cwd: input.workspace_roots?.[0] } as HookInput;
+      const news = (await callerP)?.check === "other" ? null : core.sessionStops(from, "cursor", input.status !== "completed");
+      return send(res, 200, news ? { followup_message: news } : {});
     }
     if (event === "postToolUse") {
       const tool = String(input.tool_name ?? "unknown");
@@ -208,7 +253,7 @@ export async function hookRoutes(core: Daemon, { req, res, url, gone, callerP }:
       return send(res, 200, (core.handlePostToolUse({ ...input, tool_name: tool === "Shell" ? "Bash" : tool, tool_input: {}, ...(typeof input.tool_input?.command === "string" ? { tool_use_id: shellId(input.conversation_id, input.tool_input.command) } : {}), session_id: input.conversation_id } as HookInput, "cursor", caller), {}));
     }
     if (event === "beforeSubmitPrompt") {
-      if ((await callerP)?.check !== "other") {
+      if ((await callerP)?.check !== "other" && !fromUrd(input.prompt)) {
         core.lastPresence = Date.now();
         if (core.state.mode === "auto") core.moveWaitingHere();
       }
@@ -264,7 +309,7 @@ export async function hookRoutes(core: Daemon, { req, res, url, gone, callerP }:
   if (req.method === "POST" && url.pathname === "/hook/claude-code/wait") {
     const call = JSON.parse(await readBody(req)) as HookInput;
     if (typeof (call as { cursor_version?: unknown }).cursor_version === "string") return send(res, 200, { done: true });
-    return send(res, 200, await core.waitForNews(call, await callerP, gone.signal, Math.min(600_000, Math.max(0, Number((call as { wait_ms?: unknown }).wait_ms) || 0))));
+    return send(res, 200, await core.waitForNews(call, await callerP, gone.signal, Math.min(600_000, Math.max(0, Number((call as { wait_ms?: unknown }).wait_ms) || 0)), String((call as { agent?: unknown }).agent ?? "claude-code")));
   }
 
   // `urd hook` reports the snapshot it took, proving with the one-time token that Urd asked for it.

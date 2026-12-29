@@ -93,7 +93,8 @@ export async function controlRoutes(core: Daemon, { req, res, url, gone }: Asked
     const b = JSON.parse((await readBody(req)) || "{}") as { scope?: string; agent?: string; session?: string; cwd?: string };
     if (!["session", "agent", "project", "family"].includes(b.scope ?? "")) return send(res, 400, { error: "scope must be session, family, agent or project" });
     const r = core.addStop(b.scope as Stop["scope"], b, "the dashboard or command line");
-    return "error" in r ? send(res, 400, r) : send(res, 200, { stop: r });
+    if ("error" in r) return send(res, 400, r);
+    return send(res, 200, { stop: r, ...((b as { end?: unknown }).end === true ? { ended: await core.endRunning("the dashboard or command line", true) } : {}) });
   }
   if (req.method === "POST" && url.pathname === "/deny-all") {
     const n = core.waitingNow.size;
@@ -222,9 +223,13 @@ export async function controlRoutes(core: Daemon, { req, res, url, gone }: Asked
 
   // Anyone may stop the agents. That only ever makes things safer.
   if (req.method === "POST" && url.pathname === "/freeze") {
+    const b = JSON.parse((await readBody(req)) || "{}") as { end?: unknown };
     const changed = core.freeze("the command line");
-    return send(res, 200, { frozen: true, already: !changed });
+    return send(res, 200, { frozen: true, already: !changed, ...(b.end === true ? { ended: await core.endRunning("the command line", true) } : {}) });
   }
+  // End what stopped agents had already started. Only what a stop covers, so anyone can ask.
+  if (req.method === "POST" && url.pathname === "/end-running") return send(res, 200, await core.endRunning("the dashboard or command line", true));
+  if (req.method === "GET" && url.pathname === "/running") return send(res, 200, { running: (await core.lookRunning(), core.runningNow()) });
 
   // A root action done on this computer (sudo urd lock), recorded with the control token.
   if (req.method === "POST" && url.pathname === "/note") {

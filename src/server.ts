@@ -21,6 +21,7 @@ import { Notes } from "./daemon/notes.js";
 import { Notices } from "./daemon/notices.js";
 import { startLookout } from "./daemon/lookout.js";
 import { watchOtherAgents } from "./daemon/otherAgents.js";
+import { ending } from "./daemon/ending.js";
 import { laterControl } from "./daemon/later.js";
 import { otherEvents } from "./daemon/otherEvents.js";
 import { connectPhone } from "./daemon/phoneCommands.js";
@@ -181,6 +182,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
     const e = ledger.appendEvent({ agent: who(by), tool: "Freeze", input: { by }, tier: "low", decision: "recorded", summary: `All agents stopped by ${by}` });
     log(`#${e.seq} ${e.summary}`);
     core.link.notifyStatus(true, core.statusExtra());
+    core.watchRunning();
     anchorSoon();
     return true;
   };
@@ -275,6 +277,7 @@ export function startDaemon(opts: DaemonOptions): Promise<RunningDaemon> {
   liveViews(core);
   checkCalls(core);
   laterControl(core);
+  ending(core);
   otherEvents(core);
 
   const server = http.createServer(async (req, res) => {

@@ -18,6 +18,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { fromUrd } from "./daemon/later.js";
 import { asksOutside, outOfBox } from "./box.js";
 import type { ToolCall } from "./types.js";
 
@@ -32,7 +33,11 @@ export const isMoreAgent = (a: string | undefined): a is MoreAgent => a !== unde
 
 type Obj = Record<string, unknown>;
 export interface Normal {
-  event: "PreToolUse" | "PostToolUse" | "SessionStart" | "UserPromptSubmit" | null;
+  event: "PreToolUse" | "PostToolUse" | "SessionStart" | "UserPromptSubmit" | "Stop" | null;
+  /** A prompt that is Urd's own words, not something you typed. */
+  own?: boolean;
+  /** It finished, but not by itself: there's nothing to tell it. */
+  quiet?: boolean;
   session?: string;
   cwd?: string;
   /** Usually one. A patch that changes several files is one call for each. */
@@ -47,6 +52,7 @@ const EVENTS: Record<string, Normal["event"]> = {
   PostToolUse: "PostToolUse", AfterTool: "PostToolUse", postToolUse: "PostToolUse",
   SessionStart: "SessionStart", sessionStart: "SessionStart",
   UserPromptSubmit: "UserPromptSubmit", BeforeAgent: "UserPromptSubmit", userPromptSubmitted: "UserPromptSubmit",
+  Stop: "Stop", AfterAgent: "Stop", agentStop: "Stop",
 };
 const str = (v: unknown): string | undefined => (typeof v === "string" && v !== "" ? v : undefined);
 const obj = (v: unknown): Obj => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {});
@@ -148,7 +154,7 @@ export function normalize(agent: MoreAgent, input: Obj, eventArg?: string): Norm
   const session = str(input.session_id) ?? str(input.sessionId) ?? str(input.sessionID);
   const cwd = str(input.cwd);
   const tool = str(input.tool_name) ?? str(input.toolName);
-  const n: Normal = { event, session, cwd, calls: [] };
+  const n: Normal = { event, session, cwd, calls: [], ...(event === "UserPromptSubmit" && fromUrd(input.prompt) ? { own: true } : {}), ...(input.urd_quiet === true ? { quiet: true } : {}) };
   if (!tool || (event !== "PreToolUse" && event !== "PostToolUse")) return n;
   let raw: unknown = input.tool_input ?? input.toolArgs ?? {};
   if (typeof raw === "string") {
@@ -189,6 +195,21 @@ export function answerFor(agent: MoreAgent, decision: string | undefined, reason
     case "gemini":
       return { decision: "deny", reason };
   }
+}
+
+/** What you decided about something it left out earlier, as each agent takes it: with a no, beside a result, or when it's about to stop. */
+export function telling(agent: MoreAgent, event: Normal["event"], answer: Obj, text: string): Obj {
+  if (agent === "opencode") return typeof answer.deny === "string" ? { ...answer, deny: `${answer.deny}\n\n${text}` } : { ...answer, context: text };
+  if (event === "Stop") return { decision: "block", reason: text };
+  if (event === "PreToolUse") {
+    const out = answer.hookSpecificOutput as Obj | undefined;
+    if (agent === "codex") return out?.permissionDecision === "deny" ? { hookSpecificOutput: { ...out, permissionDecisionReason: `${String(out.permissionDecisionReason)}\n\n${text}` } } : answer;
+    if (agent === "copilot") return answer.permissionDecision === "deny" ? { ...answer, permissionDecisionReason: `${String(answer.permissionDecisionReason)}\n\n${text}` } : answer;
+    return answer.decision === "deny" ? { ...answer, reason: `${String(answer.reason)}\n\n${text}` } : answer;
+  }
+  if (agent === "copilot") return { ...answer, additionalContext: text };
+  const names = agent === "gemini" ? { PostToolUse: "AfterTool", UserPromptSubmit: "BeforeAgent" } : { PostToolUse: "PostToolUse", UserPromptSubmit: "UserPromptSubmit" };
+  return { ...answer, hookSpecificOutput: { hookEventName: names[event as keyof typeof names], additionalContext: text } };
 }
 
 /**
@@ -249,18 +270,50 @@ const ask = (body, ms) => new Promise((done) => {
   p.on("close", (code) => { try { end(code === 0 ? JSON.parse(out || "{}") : null); } catch { end(null); } });
   p.stdin.end(JSON.stringify(body));
 });
-const server = async ({ directory }) => {
+const server = async ({ client, directory }) => {
   void ask({ hook_event_name: "SessionStart", cwd: directory }, 15000);
+  // What you decided about something it left out earlier: said with the action's result, or as a message once it has finished.
+  const news = new Map(), last = new Map(), waiting = new Map(), stopped = new Set(), helpers = new Set();
+  const tell = (id, text) => client.session.promptAsync({ path: { id }, body: { ...last.get(id), parts: [{ type: "text", text }] } }).catch(() => {});
+  const finished = async (id) => {
+    const quiet = stopped.has(id) || helpers.has(id);
+    const r = await ask({ hook_event_name: "Stop", session_id: id, cwd: directory, ...(quiet ? { urd_quiet: true } : {}) }, 15000);
+    if (quiet) return;
+    if (r?.context) return tell(id, r.context);
+    waiting.get(id)?.kill();
+    let text = "";
+    const p = spawn("/bin/sh", ["-c", COMMAND + " --wait"], { stdio: ["pipe", "ignore", "pipe"] });
+    waiting.set(id, p);
+    p.on("error", () => {});
+    p.stdin.on("error", () => {});
+    p.stderr.on("data", (d) => { text += d; });
+    p.on("close", (code) => { if (waiting.get(id) !== p) return; waiting.delete(id); if (code === 2 && text.trim()) tell(id, text.trim()); });
+    p.stdin.end(JSON.stringify({ hook_event_name: "Stop", session_id: id, cwd: directory }));
+  };
   return {
-    "chat.message": async (input) => { void ask({ hook_event_name: "UserPromptSubmit", session_id: input.sessionID, cwd: directory }, 15000); },
+    event: async ({ event }) => {
+      const p = event.properties ?? {};
+      if (event.type === "session.created" && p.info?.parentID) helpers.add(p.info.id);
+      // You stopped it: it stays stopped.
+      if (event.type === "session.error" && /abort/i.test(String(p.error?.name)) && p.sessionID) stopped.add(p.sessionID);
+      if (event.type === "session.idle" && p.sessionID) void finished(p.sessionID);
+    },
+    "chat.message": async (input, output) => {
+      stopped.delete(input.sessionID);
+      last.set(input.sessionID, { ...(input.agent ? { agent: input.agent } : {}), ...(input.model ? { model: input.model } : {}) });
+      void ask({ hook_event_name: "UserPromptSubmit", session_id: input.sessionID, cwd: directory, prompt: String(output?.parts?.find((x) => x.type === "text")?.text ?? "").slice(0, 200) }, 15000);
+    },
     "tool.execute.before": async (input, output) => {
       const r = await ask({ hook_event_name: "PreToolUse", session_id: input.sessionID, tool_use_id: input.callID, cwd: directory, tool_name: input.tool, tool_input: output.args }, 178000);
       if (r === null) throw new Error(NO);
       if (r.deny) throw new Error(r.deny);
       if (r.args) Object.assign(output.args, r.args);
+      if (r.context) news.set(input.callID, r.context);
     },
     "tool.execute.after": async (input, output) => {
-      void ask({ hook_event_name: "PostToolUse", session_id: input.sessionID, tool_use_id: input.callID, cwd: directory, tool_name: input.tool, tool_input: input.args, tool_response: String(output?.output ?? "").slice(0, 600000) }, 15000);
+      const result = String(output?.output ?? "");
+      if (output && news.has(input.callID)) { output.output = result + "\\n\\n" + news.get(input.callID); news.delete(input.callID); }
+      void ask({ hook_event_name: "PostToolUse", session_id: input.sessionID, tool_use_id: input.callID, cwd: directory, tool_name: input.tool, tool_input: input.args, tool_response: result.slice(0, 600000) }, 15000);
     },
   };
 };
@@ -280,7 +333,8 @@ function codexBlock(command: string): string {
     one("PreToolUse", guarded(command, "codex"), 180, true),
     one("PostToolUse", noted(command, "codex"), 15, true),
     one("SessionStart", noted(command, "codex"), 15),
-    one("UserPromptSubmit", noted(command, "codex"), 15), END, "",
+    one("UserPromptSubmit", noted(command, "codex"), 15),
+    one("Stop", noted(command, "codex"), 15), END, "",
   ].join("\n");
 }
 
@@ -305,7 +359,7 @@ function write(file: string, text: string): void {
 }
 const json = (v: unknown) => JSON.stringify(v, null, 2) + "\n";
 const ours = (v: unknown) => /\burd(\.js)?["']?\s+hook\b|\bcli\.js hook\b/.test(JSON.stringify(v ?? ""));
-const GEMINI_EVENTS = ["BeforeTool", "AfterTool", "SessionStart", "BeforeAgent"];
+const GEMINI_EVENTS = ["BeforeTool", "AfterTool", "SessionStart", "BeforeAgent", "AfterAgent"];
 
 /** Connect one agent, keeping whatever else is in its file. */
 export function installMore(agent: MoreAgent, command: string): string {
@@ -336,6 +390,7 @@ export function installMore(agent: MoreAgent, command: string): string {
           postToolUse: one(noted(command, "copilot", "postToolUse"), 15),
           sessionStart: one(noted(command, "copilot", "sessionStart"), 15),
           userPromptSubmitted: one(noted(command, "copilot", "userPromptSubmitted"), 15),
+          agentStop: one(noted(command, "copilot", "agentStop"), 15),
         },
       }));
       return file;

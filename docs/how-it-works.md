@@ -198,7 +198,7 @@ It covers one kind of agent in one project folder: every session there, and the 
 | **Saved for you**, not run | Everything else that would have asked: passwords and keys, sending data out, publishing, administrator access, scanning a network, wiping databases, force pushes, deleting outside the project (through a link too), deleting a secrets file or anything else Urd couldn't copy, changing GitHub Actions workflows, files Urd can't tell the name of, scripts that delete or hide what they do, new MCP tools. Pushing to a protected branch such as `main` too, unless you allow it when you start (`--push`). |
 | **Blocked**, as always | `rm -rf ~`, changing Urd, decoys, a secret on its way out. |
 
-When something is saved for you, the agent is told to leave it out, carry on, and tell you at the end. The list is on your phone and the dashboard under **Waiting**, and in `urd skipped`. Nothing on it runs by itself. Approve one (on the phone, or `sudo urd skipped allow NUMBER`) and it can run once in the next 2 hours, if the agent tries exactly the same thing again. [Claude Code is told by itself](#when-you-answer-late); tell other agents to try it again. Administrator rights and moving money can't be approved ahead of time: they ask when they happen, once it's over.
+When something is saved for you, the agent is told to leave it out, carry on, and tell you at the end. The list is on your phone and the dashboard under **Waiting**, and in `urd skipped`. Nothing on it runs by itself. Approve one (on the phone, or `sudo urd skipped allow NUMBER`) and it can run once in the next 2 hours, if the agent tries exactly the same thing again. [The agent is told by itself](#when-you-answer-late) while it's working. Administrator rights and moving money can't be approved ahead of time: they ask when they happen, once it's over.
 
 It ends when the time is up, when you end it (`urd cook --end`, or **End** on the first screen or in Settings, on your phone or the dashboard), or when you stop agents. You then get a summary of what went ahead and what's waiting. If one project has asked you five times in an hour, Urd offers this first.
 
@@ -208,21 +208,43 @@ Your company's rules still come first: what needs its approvers goes to them.
 
 If you don't answer in time, the action doesn't run, and it isn't lost: it's saved under **Waiting** on your phone and the dashboard, and in `urd skipped`. The agent is told to leave it out and carry on with the rest. Your phone rings once for it, not again each time the agent retries, until you're back at your computer, answer something else, or 12 hours have passed.
 
-When you approve it later, **Claude Code hears by itself**, so you don't have to remind it:
+When you approve it later, **the agent hears by itself**, so you don't have to remind it:
 
-- while it's working, with its next action;
-- when it's about to finish, just before it stops;
-- when it has already stopped, Urd wakes the session, as long as it's still open, for up to 16 hours after it stopped.
+- **while it's working**, with its next action;
+- **when it's about to finish**, just before it stops;
+- **when it has already stopped**, for the agents that allow it: Urd wakes the session, as long as it's still open, for up to 16 hours after it stopped.
+
+| | While it works | About to finish | Already stopped |
+| --- | --- | --- | --- |
+| Claude Code, OpenCode | Yes | Yes | Yes, it's woken |
+| Codex, GitHub Copilot CLI, Gemini CLI | Yes | Yes | No: tell it to try again |
+| Cursor, Antigravity | Only along with a no from Urd | Yes | No: tell it to try again |
+
+The first five were tested with the real programs on Linux (December 2026). Cursor and Antigravity follow their documentation. When an agent has stopped and can't be woken, your phone says so when you approve.
 
 If you turn it down, it's told that too, so it doesn't try again. The rules stay strict:
 
 - **One yes is for exactly that action, once, within 2 hours.** A changed command, a different version of a file, or a script that was edited since asks again.
-- **Only the session that asked is told.** If you've closed it, Claude Code hears with your next message in that project.
+- **Only the session that asked is told.** If you've closed it, a new Claude Code session in that project hears with your first message.
 - **The agent decides whether it still needs it.** Urd never runs anything by itself.
 - **Administrator access and moving money can't be approved late.** The agent has to ask again when you're there.
 - Stopped agents aren't told or woken.
 
-Other agents can't be told this way: say "try it again" to them. Plans and requests that go to your company's approvers aren't saved. While a stopped session has something waiting for you, one small `urd hook --wait` process stays open for it; it ends when you decide, when the session carries on, or when you close Claude Code.
+Plans and requests that go to your company's approvers aren't saved. A request is also saved when the agent can't show you Urd's question and no phone is paired. While a stopped Claude Code or OpenCode session has something waiting for you, one small `urd hook --wait` process stays open for it; it ends when you decide, when the session carries on, or when you close the agent.
+
+## Stop and end what's running
+
+A plain stop keeps agents from doing anything new. What they had already started carries on: a build, a test run, a dev server left in the background. After a stop, your phone and the dashboard list what's still running, with a button to end it. You can also do both at once:
+
+- **On your phone:** **Stop agents…**, then **Stop, and end what's running**. For one agent, turn on **Also end what's running** first.
+- **On the dashboard:** **Stop agents…**, then the same switch.
+- **In Terminal:** `urd freeze --end`, or `urd stop … --end`.
+
+**What it ends:** commands Urd let through for the stopped agents, and everything those commands started. They get two seconds to finish cleanly, then they're ended for good. The agent itself, its tool servers, your own terminals and other agents' commands are left alone. Urd then checks whether they're gone and writes that in the record.
+
+**Ending can leave work half done:** a partial install, a half-written file, a leftover git lock. That's why a plain stop doesn't do it.
+
+**What it can't end:** something that has cut its ties with the agent, like a background service or a Docker container; a command running as administrator; and what a tool server is doing. From your phone it goes through Urd's notifier on your computer, because Urd itself runs as a separate user. If the notifier isn't running, you're told. Finding commands was tested with Claude Code, Codex, OpenCode, GitHub Copilot CLI and Gemini CLI on Linux. With Cursor and Antigravity it may miss some.
 
 ## Skills and instruction files
 
@@ -299,7 +321,7 @@ sudo urd resume             # let them run again (needs your password, so an age
 - **Switching back moves what's waiting.** Switch requests to your computer (or come back to it in Automatic) and requests still waiting on your phone are asked on the computer instead. A few can't be asked there: Claude Code in auto or bypass mode (which can skip its own questions), some of Cursor's, agents started with `urd run`, and MCP tools. Those still go to your phone, and the card says why.
 - **No answer means no.** If your phone doesn't answer within 2 minutes (change it with `sudo urd approval-wait <seconds>`), or the relay can't be reached, the call is denied and the agent is told why. Urd never approves on its own: an approval always comes from you.
 - **Approve a plan once.** When Claude Code finishes planning while you're away, your phone shows the plan. **Approve** starts it; **Approve, and let it work on this plan…** also trusts the session for 15, 30 or 60 minutes (up to 40 actions), so its steps don't each ask. Passwords and keys, sending data out, publishing, administrator access and a new plan still ask every time. The trust shows in Settings, under What can run without asking you, ends when you stop agents, and you get a list of what it approved when it ends. At your computer, Claude Code asks you about the plan itself, as usual.
-- **A stop holds from the next action on.** Nothing new an agent asks for runs, a request waiting on your phone is answered no, and Claude Code ends its turn. A command that had already started isn't cut off: it runs to its end, and so does anything it left running in the background, like a dev server. To end one of those, close it on your computer.
+- **A stop holds from the next action on.** Nothing new an agent asks for runs, a request waiting on your phone is answered no, and Claude Code ends its turn. A command that had already started carries on by itself, and so does what it left running in the background, like a dev server. Urd says which ones are still running, and can [end those too](#stop-and-end-whats-running).
 - **Stopping agents sticks.** A freeze survives restarts, denies anything still waiting, and blocks new prompts until you resume from your phone or with `sudo urd resume`.
 - **Only you can pair.** Pairing and resuming need root, and Urd blocks agents that try to run them. Pairing the same phone again offers to remove its earlier pairing, which could otherwise still approve.
 - **Approvals are signed with your fingerprint.** When you pair, the phone makes a key held by its fingerprint or face reader, and it's part of the 6-digit code you compare. Every Approve, and every command that loosens Urd (letting agents run again, muting alerts, trusting a site), is signed with it, and Urd checks the signature on your computer. So even a changed phone app can't approve without your fingerprint. Phones paired before 0.23, or without a fingerprint, don't have the key: `urd doctor` says so, and `sudo urd pair` again turns it on (with the relay on 0.28.2 or later; before that, a phone that was already paired ignored the new link). The fingerprint switch in the phone app isn't this key: on a phone without the key, only the phone checks it.

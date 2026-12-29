@@ -8,7 +8,6 @@ import { TRUST_MINUTES, type Trust } from "./approvals.js";
 import { describeCall } from "./calls.js";
 import type { Daemon } from "./context.js";
 import { who } from "./rules.js";
-import { HEARS } from "./later.js";
 import { exactOf, scopeOf } from "./scope.js";
 import { APPROVED_FOR_MS, type Skipped, type WorkPass, isProject, parseWork, within } from "./work.js";
 
@@ -68,6 +67,7 @@ export function standingYes(core: Daemon): void {
     workable: core.work.recent().filter((r) => isProject(r.cwd, userHome()) && core.link.canSign()).map((r) => ({ agent: r.agent, cwd: r.cwd, project: projectOf(r.cwd) })),
     shadow: core.shadow.active() ? { until: core.shadow.state()!.until, quiet: core.shadow.state()!.quietActions } : null,
     stops: core.state.stops,
+    running: core.runningNow(),
     company: core.companyStatus?.() ?? null,
     allowances: core.approvals.allowanceList(),
     watches: core.watches.list().map((w) => ({ id: w.id, query: w.query, label: w.label })),
@@ -136,7 +136,7 @@ export function standingYes(core: Daemon): void {
     return trust;
   };
   core.startTrust = startTrust;
-  const skippedForPhone = (s: Skipped) => ({ seq: s.seq, at: s.at, agent: s.agent, project: s.project, explain: s.explain, why: s.why.slice(0, 200), what: s.what.slice(0, 300), times: s.times, canApprove: s.canApprove, late: !!s.late, hears: HEARS.has(s.agent) && !!s.session });
+  const skippedForPhone = (s: Skipped) => ({ seq: s.seq, at: s.at, agent: s.agent, project: s.project, explain: s.explain, why: s.why.slice(0, 200), what: s.what.slice(0, 300), times: s.times, canApprove: s.canApprove, late: !!s.late, hears: core.willHear(s), idle: !!s.idle });
   core.skippedForPhone = skippedForPhone;
   /** Work time ended: what went ahead, and what's waiting for you. */
   function workEnded(p: WorkPass, why: string): void {

@@ -79,7 +79,7 @@ test("reads and edits Cursor can't ask about are denied with a reason, not waved
   assert.deepEqual(await cursor({ hook_event_name: "beforeReadFile", file_path: path.join(project, "a.txt") }), {});
   const env = await cursor({ hook_event_name: "beforeReadFile", file_path: path.join(project, ".env") });
   assert.equal(env.permission, "deny");
-  assert.match(env.user_message, /can't ask for approval/);
+  assert.match(env.user_message, /Cursor can't ask the user about this on their computer.*saved for them to decide/);
   const rc = await cursor({ hook_event_name: "preToolUse", tool_name: "Write", tool_input: { file_path: path.join(home, ".zshrc") }, cwd: project });
   assert.equal(rc.permission, "deny");
   const settings = await cursor({ hook_event_name: "preToolUse", tool_name: "Delete", tool_input: { file_path: path.join(home, ".claude", "settings.json") }, cwd: project });

@@ -121,6 +121,8 @@ export function antigravityHooksFor(command: string): AgHookSet {
     PostToolUse: [{ matcher: ".*", hooks: [{ type: "command", command: cmd, timeout: 15 }] }],
     // Events without a matcher take the handlers directly, not wrapped in { hooks: [...] }.
     SessionStart: [{ type: "command", command: cmd, timeout: 15 }],
+    // Something you said yes to since: it hears before it stops, and carries on.
+    Stop: [{ type: "command", command: cmd, timeout: 15 }],
   };
 }
 

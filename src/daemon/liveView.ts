@@ -1,5 +1,4 @@
 /** What the dashboard and the phone draw from what is happening now. */
-import { HEARS } from "./later.js";
 import { projectOf, redactSecrets } from "../explain.js";
 import type { LedgerEntry } from "../ledger.js";
 import { describeCall } from "./calls.js";
@@ -43,7 +42,7 @@ export function liveViews(core: Daemon): void {
       .filter((a) => a.out !== "sent-back")
       .map((a) => {
         const w = asking.find((x) => x.seq === a.seq), s = saved.find((x) => x.seq === a.seq);
-        return { ...a, held: w ? "asking" : s ? "saved" : "blocked", ...(w ? { expires: w.expires, words: w.explain.replace(/\.$/, "") } : {}), ...(s ? { times: s.times, words: s.explain.replace(/\.$/, ""), why: s.why, hears: HEARS.has(s.agent) && !!s.session, canApprove: s.canApprove } : {}) };
+        return { ...a, held: w ? "asking" : s ? "saved" : "blocked", ...(w ? { expires: w.expires, words: w.explain.replace(/\.$/, "") } : {}), ...(s ? { times: s.times, words: s.explain.replace(/\.$/, ""), why: s.why, hears: core.willHear(s), idle: !!s.idle, canApprove: s.canApprove } : {}) };
       });
     for (const [k, p] of passing) if (now - p.at > 60 * 60_000) passing.delete(k);
     return {

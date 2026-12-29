@@ -51,6 +51,11 @@ export class Notices {
     return this.list.filter((n) => n.id > after);
   }
 
+  /** Answer every listener now, though there's no notice: there's something for it to do. */
+  poke(): void {
+    for (const wake of [...this.waiters]) wake();
+  }
+
   /** Wake every listener, for shutting down. */
   close(): void {
     for (const wake of [...this.waiters]) wake();

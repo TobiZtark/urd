@@ -5,12 +5,14 @@ What changed in each version of Urd, newest first.
 ## 0.39.0: answer late, and the agent still hears
 
 - **A request you miss is saved, not lost.** It waits for you under **Waiting**, whether or not you let the agent cook, and the agent carries on with the rest. Your phone rings once for it, not every time the agent tries again.
-- **Claude Code hears your answer by itself.** Approve something hours later and it's told at its next action, just before it stops, or, if it has already stopped, Urd wakes the session. A no is passed on too. One yes still covers exactly that action, once, for 2 hours. [How it works](docs/how-it-works.md#when-you-answer-late). Other agents still need you to say "try it again".
+- **The agent hears your answer by itself.** Approve something hours later and it's told while it works or just before it stops: Claude Code, OpenCode, Codex, GitHub Copilot CLI, Gemini CLI, Cursor and Antigravity. Claude Code and OpenCode are even woken if they had already stopped; for the others your phone says to tell them. A no is passed on too. One yes still covers exactly that action, once, for 2 hours. [How it works, for each agent](docs/how-it-works.md#when-you-answer-late).
+- **Stop, and end what's running.** A stop never cut off a command that had already started. Now you can see what's still running after a stop and end it, or do both at once, from your phone, the dashboard or `urd freeze --end`. [What it ends and what it can't](docs/how-it-works.md#stop-and-end-whats-running).
+- **Where an agent can't show Urd's question and no phone is paired,** the request is saved for you to approve instead of only being refused.
 - **Let it cook is on the first screen** of the phone app, beside each agent at work, with the time left and **End** while one cooks. The dashboard has it too, and shows how to start it: starting still takes your fingerprint or an administrator password.
 - **A later yes to a file change, a website or a tool is for exactly the one you saw.** Before, a yes to a saved file change covered any change to that file.
 - **Fixed: a background task finishing in Claude Code counted as you being at the computer,** so in automatic mode requests could go to the computer while you were away.
-- **The phone now says what a stop does.** Nothing new runs, but a command that had already started may still finish. It used to say that what agents were doing ends, which wasn't true.
-- Update with the installer and restart Claude Code: there's a new hook. Deploy the relay again for the phone app's changes.
+- **The phone now says what a plain stop does.** Nothing new runs, and what had already started carries on. It used to say that what agents were doing ends, which wasn't true.
+- Update with the installer and restart your agents: there are new hooks. Deploy the relay again for the phone app's changes.
 - Stopping Urd just after it was busy could end with an error about the record, once everything was already saved. Fixed.
 
 ## 0.38.1: ready for npm

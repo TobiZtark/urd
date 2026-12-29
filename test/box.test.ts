@@ -201,12 +201,12 @@ test("an agent that stops running commands in the sandbox is noticed", async () 
 
 test("a program Urd can't read: fine in the sandbox, a question outside it, and again when it changes", async () => {
   const unread = (sha: string) => ({ urd_scripts: null, urd_unread: [{ path: path.join(proj, "app"), sha }] });
-  assert.equal((await more("codex", "./app", unread("1"))).decision, "pass");
-  const a = await more("codex", "urd outside ./app", unread("1"));
+  assert.equal((await more("copilot", "./app", unread("1"))).decision, "pass");
+  const a = await more("copilot", "urd outside ./app", unread("1"));
   assert.equal(a.decision, "ask");
-  await post("/hook/more", { agent: "codex", event: "PostToolUse", call: { tool_name: "Bash", tool_input: { command: "./app" }, tool_use_id: a.id, session_id: "s1", cwd: proj } });
-  assert.equal((await more("codex", "urd outside ./app --y", unread("1"))).decision, "pass");
-  assert.equal((await more("codex", "urd outside ./app", unread("2"))).decision, "ask", "rebuilt");
+  await post("/hook/more", { agent: "copilot", event: "PostToolUse", call: { tool_name: "Bash", tool_input: { command: "./app" }, tool_use_id: a.id, session_id: "s1", cwd: proj } });
+  assert.equal((await more("copilot", "urd outside ./app --y", unread("1"))).decision, "pass");
+  assert.equal((await more("copilot", "urd outside ./app", unread("2"))).decision, "ask", "rebuilt");
   // Claude Code, in its own sandbox and out of it.
   const claude = async (out: boolean) => (await post("/hook/claude-code", { hook_event_name: "PreToolUse", tool_name: "Bash", tool_use_id: `c${++n}`, tool_input: { command: "./app", ...(out ? { dangerouslyDisableSandbox: true } : {}) }, cwd: proj, session_id: "c", ...unread("1") })).hookSpecificOutput;
   assert.equal(await claude(false), undefined);
@@ -236,7 +236,7 @@ test("strict: nothing leaves, however it asks. Off: nothing is put in one", asyn
   assert.equal((await more("codex", "npm test")).urd.box, undefined);
   assert.equal((await more("codex", "urd outside npm test")).urd.plain, true);
   const u = await more("codex", "./app", { urd_scripts: null, urd_unread: [{ path: path.join(proj, "app"), sha: "9" }] });
-  assert.equal(u.decision, "ask");
+  assert.equal(u.decision, "deny");
   assert.match(u.reason, /can't read/);
 });
 

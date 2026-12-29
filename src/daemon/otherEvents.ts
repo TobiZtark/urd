@@ -35,7 +35,7 @@ export function otherEvents(core: Daemon): void {
   };
   /** It's about to stop. If you've said yes to something it left out, it hears first, and carries on. */
   core.handleStop = (call: HookInput, caller: Caller | null): Record<string, unknown> => {
-    const news = caller?.check === "other" ? null : core.newsFor(call, "stopping");
+    const news = caller?.check === "other" ? null : core.sessionStops(call, "claude-code");
     return news ? { hookSpecificOutput: { hookEventName: "Stop", additionalContext: news } } : {};
   };
   core.handleUserPromptSubmit = handleUserPromptSubmit;

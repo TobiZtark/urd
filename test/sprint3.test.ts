@@ -1014,3 +1014,49 @@ test("an approval says what was shown: it has to be what was asked, and the reco
   const log = (await request(ep, "GET", "/log?n=10")).json as { entries: Array<{ input: string; summary: string }> };
   assert.ok(log.entries.some((x) => /approved on your phone/.test(x.summary) && JSON.parse(x.input).proof?.shown === shown));
 });
+
+test("stop and end what's running, from the phone: Urd runs as its own user, so your notifier is told which, and does it", async () => {
+  const { spawn } = await import("node:child_process");
+  const { endAll } = await import("../src/running.js");
+  await request(ep, "POST", "/resume", JSON.stringify({ token: fs.readFileSync(path.join(urdDir, "control-token"), "utf8").trim() }));
+  fs.mkdirSync(path.join(tmp, "agentbin"), { recursive: true });
+  const fake = path.join(tmp, "agentbin", "claude"), command = `node -e "setInterval(()=>{},1000)" forever`;
+  fs.writeFileSync(fake, `require("node:child_process").spawn("/bin/bash", ["-c", process.argv[2] + "; true"], { stdio: "ignore" }); setInterval(() => {}, 1000);`);
+  await hook(command);
+  const agent = spawn(process.execPath, [fake, command], { stdio: "ignore" });
+  const real = process.getuid!;
+  process.getuid = () => real.call(process) + 12345;
+  let orders = 0, stop = false;
+  try {
+    const running = async () => ((await request(ep, "GET", "/running", undefined, 10_000)).json as any).running.length as number;
+    // The notifier, as `urd notify` runs it.
+    const notifier = (async () => {
+      let after = ((await request(ep, "GET", "/notices")).json as any).last as number;
+      while (!stop) {
+        const r = (await request(ep, "GET", `/notices?after=${after}&wait=2`, undefined, 10_000)).json as any;
+        after = r.last;
+        if (!r.end) continue;
+        orders++;
+        process.getuid = real;
+        await endAll(r.end);
+        process.getuid = () => real.call(process) + 12345;
+      }
+    })();
+    await sealedReply(phone, "command", { type: "freeze" });
+    let seen = 0;
+    for (let i = 0; i < 60 && !seen; i++) await new Promise((r) => setTimeout(r, 100)), (seen = await running());
+    assert.equal(seen, 1, "a plain stop leaves it running, and says so");
+    assert.equal(orders, 0);
+    await sealedReply(phone, "command", { type: "end-running" });
+    for (let i = 0; i < 80 && seen; i++) await new Promise((r) => setTimeout(r, 100)), (seen = await running());
+    assert.equal(seen, 0);
+    assert.ok(orders >= 1, "the notifier did it");
+    assert.equal(agent.exitCode, null, "the agent itself stays open");
+    stop = true;
+    await notifier;
+  } finally {
+    stop = true;
+    process.getuid = real;
+    agent.kill("SIGKILL");
+  }
+});

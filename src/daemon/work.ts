@@ -157,6 +157,8 @@ export interface Skipped {
   rang?: boolean;
   /** For a change to a file, a website or a tool: exactly which one you were shown. */
   exact?: string;
+  /** The session that asked has stopped working since. */
+  idle?: boolean;
   /** How the agent has been told what you decided. */
   heard?: Heard[];
 }
@@ -342,6 +344,14 @@ export class WorkTime {
       if (how === "prompt") return !heard.some((h) => h !== "woken");
       return !heard.length && (how !== "woken" || !!s.approvedAt);
     });
+  }
+
+  /** That session stopped, or is at work again. Says whether anything on the list changed. */
+  idle(agent: string, session: string, on: boolean): boolean {
+    const list = this.data.skipped.filter((s) => s.agent === agent && s.session === session && !!s.idle !== on && !s.refusedAt);
+    for (const s of list) on ? (s.idle = true) : delete s.idle;
+    if (list.length) this.save();
+    return list.some((s) => !s.approvedAt);
   }
 
   /** Is this session waiting for you to decide something you can say yes to? */

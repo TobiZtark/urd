@@ -25,6 +25,8 @@ export interface Caller {
   agentPid?: number;
   /** Agent processes further up, nearest first: the agents that started this one, if any. */
   ancestors?: number[];
+  /** What ran the hook: the first program above it that isn't a shell. The agent, whatever it's called. */
+  host?: number;
   /** The program that connected, shortened, when it isn't one of Urd's. */
   program?: string;
 }
@@ -175,6 +177,9 @@ export function callerFrom(table: Map<number, Proc>, pid: number): Caller | null
   if (!self) return null;
   if (!URD_CLIENT.test(self.args)) return { check: "other", pid, program: self.args.slice(0, 120) };
   let p = table.get(self.ppid);
+  let up = p;
+  for (let i = 0; up && i < 6 && /^-?(\S*\/)?(ba|z|da|k|fi)?sh(\s|$)/.test(up.args) && up.ppid > 1; i++) up = table.get(up.ppid);
+  const host = up && up.pid > 1 ? { host: up.pid } : {};
   let found: Caller | null = null;
   const ancestors: number[] = [];
   for (let depth = 0; p && depth < 64; depth++) {
@@ -188,8 +193,8 @@ export function callerFrom(table: Map<number, Proc>, pid: number): Caller | null
     if (p.ppid === p.pid || p.ppid <= 1) break;
     p = table.get(p.ppid);
   }
-  if (found) return { ...found, ...(ancestors.length ? { ancestors } : {}) };
-  return { check: "urd-client", pid };
+  if (found) return { ...found, ...host, ...(ancestors.length ? { ancestors } : {}) };
+  return { check: "urd-client", pid, ...host };
 }
 
 /** Is `child` the direct child process of `parent`, both the same agent program (a helper, not a new agent)? */

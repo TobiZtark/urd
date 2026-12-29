@@ -106,7 +106,9 @@ export interface ApprovalRequest {
 
 /** A sealed command from a trusted phone, already checked for freshness and replays. */
 export interface PhoneCommand {
-  type: "freeze" | "resume" | "hello" | "revoke" | "mode" | "stop" | "unstop" | "deny-all" | "remove-allowance" | "trust-site" | "mute" | "watch-add" | "watch-remove" | "end-trust" | "end-shadow" | "work" | "work-end" | "work-allow" | "work-dismiss" | "program-stop" | "program-fine" | "program-forget";
+  type: "freeze" | "resume" | "hello" | "revoke" | "mode" | "stop" | "unstop" | "deny-all" | "remove-allowance" | "trust-site" | "mute" | "watch-add" | "watch-remove" | "end-trust" | "end-shadow" | "work" | "work-end" | "work-allow" | "work-dismiss" | "program-stop" | "program-fine" | "program-forget" | "end-running";
+  /** With a stop: also end what's already running. */
+  end?: boolean;
   /** For work: how long, and whether it may push. */
   work?: { minutes: number; push: boolean };
   /** For watch-add: the search to save. */
@@ -591,7 +593,7 @@ export class PhoneLink {
     // Hours without questions, or a yes ahead of time: only from a phone that proves it was your finger.
     if (m.kind === "command" && (msg.type === "program-stop" || msg.type === "program-fine") && !phone.fp) return "ignored: that needs a phone paired with a fingerprint or face (sudo urd pair)";
     if (m.kind === "command" && (msg.type === "work" || msg.type === "work-allow") && !phone.fp) return "ignored: letting an agent work needs a phone paired with a fingerprint or face (sudo urd pair)";
-    if (m.kind === "command" && ["freeze", "resume", "hello", "revoke", "mode", "stop", "unstop", "deny-all", "remove-allowance", "trust-site", "mute", "watch-add", "watch-remove", "end-trust", "end-shadow", "work", "work-end", "work-allow", "work-dismiss", "program-stop", "program-fine", "program-forget"].includes(String(msg.type))) {
+    if (m.kind === "command" && ["freeze", "resume", "hello", "revoke", "mode", "stop", "unstop", "deny-all", "remove-allowance", "trust-site", "mute", "watch-add", "watch-remove", "end-trust", "end-shadow", "work", "work-end", "work-allow", "work-dismiss", "program-stop", "program-fine", "program-forget", "end-running"].includes(String(msg.type))) {
       const str = (k: string) => (typeof msg[k] === "string" ? (msg[k] as string) : undefined);
       this.opts.onCommand({
         type: msg.type as PhoneCommand["type"],
@@ -604,6 +606,7 @@ export class PhoneLink {
         session: str("session"),
         cwd: str("cwd"),
         id: str("id"),
+        end: msg.end === true,
         host: str("host"),
         work: parseWork(msg.trust) ?? undefined,
         minutes: typeof msg.minutes === "number" ? msg.minutes : undefined,

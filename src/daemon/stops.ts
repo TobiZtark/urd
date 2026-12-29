@@ -102,6 +102,7 @@ export function stopsAndWatches(core: Daemon): void {
     const stop: Stop = { id: crypto.randomUUID().slice(0, 8), scope, agent: scope === "project" ? undefined : t.agent, session: scope === "session" || scope === "family" ? t.session : undefined, cwd: scope === "agent" ? undefined : t.cwd, label, at: new Date().toISOString(), by };
     core.setState({ stops: [...core.state.stops, stop] });
     enactStop(stop, `${label} was stopped`);
+    core.watchRunning();
     const e = core.ledger.appendEvent({ agent: who(by), tool: "Freeze", input: { stop }, tier: "low", decision: "recorded", summary: `Stopped ${label}, by ${by}` });
     core.log(`#${e.seq} ${e.summary}`);
     core.link.notifyStatus(core.state.frozen, core.statusExtra());

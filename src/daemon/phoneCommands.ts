@@ -5,15 +5,25 @@ import { MODES, type Mode, type Stop } from "./state.js";
 import type { Action } from "./view.js";
 
 export function connectPhone(core: Daemon): void {
+  const end = (phone: string) =>
+    void core.endRunning(`phone "${phone}"`, false).then((r) => {
+      if (r.error) core.link.notify("alert", { kind: "still-running", text: r.error, agent: "", project: "", host: null, cwd: null, session: null });
+    }, (e) => core.log(`ending what's running: ${(e as Error).message}`));
   const link = new PhoneLink({
     dir: core.dataDir,
     log: core.log,
     approvalTimeoutMs: core.opts.approvalTimeoutMs,
     onCommand: (c: PhoneCommand) => {
-      if (c.type === "freeze") core.freeze(`phone "${c.phoneName}"`);
+      if (c.type === "freeze") {
+        core.freeze(`phone "${c.phoneName}"`);
+        if (c.end) end(c.phoneName);
+      } else if (c.type === "end-running") end(c.phoneName);
       else if (c.type === "resume") core.resume(`phone "${c.phoneName}"`);
       else if (c.type === "revoke") core.revoke(c.grantId, `phone "${c.phoneName}"`);
-      else if (c.type === "stop") core.addStop(c.scope as Stop["scope"], { agent: c.agent, session: c.session, cwd: c.cwd }, `phone "${c.phoneName}"`);
+      else if (c.type === "stop") {
+        core.addStop(c.scope as Stop["scope"], { agent: c.agent, session: c.session, cwd: c.cwd }, `phone "${c.phoneName}"`);
+        if (c.end) end(c.phoneName);
+      }
       else if (c.type === "unstop") core.removeStops(c.id ?? "", `phone "${c.phoneName}"`);
       else if (c.type === "deny-all") {
         for (const w of core.waitingNow.values()) w.cancel.abort();

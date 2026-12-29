@@ -5,6 +5,7 @@ import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { DEFAULT_POLICY_YAML } from "./defaultPolicy.js";
+import { endAll, type One } from "./running.js";
 import { WAKE_WITHIN_S, commandHandler, hookStatus, httpHandler, installHook, installManagedHook, uninstallHook } from "./hookConfig.js";
 import { describe, endpointFrom, request, type Endpoint } from "./client.js";
 import type { LedgerEntry, VerifyResult } from "./ledger.js";
@@ -13,7 +14,7 @@ import { DEFAULT_PORT, ledgerPath, policyPath, urdHome, userHome } from "./paths
 import { evaluate, loadPolicy, parsePolicy } from "./policy.js";
 import { applySuggestions, SHADOW_DEFAULT_HOURS, type ShadowReport } from "./shadow.js";
 import { agentsAsRoot, findUnconnected, listProcesses, runHint } from "./agents.js";
-import { answerFor, withCommand, installMore, isMoreAgent, MORE_AGENTS, moreInstalled, normalize, uninstallMore, type MoreAgent, type Normal } from "./moreAgents.js";
+import { answerFor, withCommand, installMore, isMoreAgent, MORE_AGENTS, moreInstalled, normalize, telling, uninstallMore, type MoreAgent, type Normal } from "./moreAgents.js";
 import { antigravityHookStatus, antigravityHooksPath, installAntigravityHooks, uninstallAntigravityHooks } from "./antigravity.js";
 import { runMain, shellMain, writeShims } from "./urdShell.js";
 import { lockFiles, lockStatus, secretsIn, unlockFiles } from "./lock.js";
@@ -119,10 +120,10 @@ Usage:
   urd approval-wait [seconds]   How long to wait for your phone (needs sudo to change)
   urd away | here | auto        Send approvals to your phone, keep them in the terminal,
                                 or switch automatically when you stop typing (default)
-  urd freeze                    Stop all agents now
+  urd freeze [--end]            Stop all agents now. --end: also end the commands they had already started
   sudo urd lock [FOLDER|FILE]   Lock secrets files so nothing can delete or change them (--list shows locks)
   sudo urd unlock FILE|FOLDER|--all
-  urd stop --agent NAME | --project DIR | --session ID --agent NAME [--family]
+  urd stop --agent NAME | --project DIR | --session ID --agent NAME [--family] [--end]
   urd tree                      Which agent started which, in the last day
                                 Stop just one agent, project or session
   urd resume [--id ID]          Let agents run again: all, or one stop (needs sudo)
@@ -887,10 +888,11 @@ If something you need stops working: sudo urd sandbox off`);
         console.error("Usage: urd stop --agent claude-code | --project FOLDER | --session ID --agent NAME [--family]\n       --family also stops every agent that session started, now or later (see urd tree)\n       (urd freeze stops everything)");
         return 2;
       }
-      const r = await request(endpointFrom(args), "POST", "/stop", JSON.stringify({ scope, agent, session, cwd: project ? path.resolve(project) : undefined }), 5000);
+      const r = await request(endpointFrom(args), "POST", "/stop", JSON.stringify({ scope, agent, session, cwd: project ? path.resolve(project) : undefined, end: args.includes("--end") }), 10_000);
       if (r.status !== 200) throw new Error((r.json as { error?: string }).error ?? `Urd answered ${r.status}`);
       const stop = (r.json as { stop: { id: string; label: string } }).stop;
       console.log(`Stopped ${stop.label}. Everything else keeps working.`);
+      await sayRunning(endpointFrom(args), (r.json as { ended?: Ended }).ended);
       console.log(`Let it run again from your phone, or with: sudo urd resume --id ${stop.id}`);
       return 0;
     }
@@ -919,8 +921,9 @@ If something you need stops working: sudo urd sandbox off`);
     }
 
     case "freeze": {
-      const r = await request(endpointFrom(args), "POST", "/freeze", "{}", 5000);
-      console.log((r.json as { already?: boolean }).already ? "Agents were already stopped." : "All agents are stopped, and their current tasks end. Nothing runs until: sudo urd resume");
+      const r = await request(endpointFrom(args), "POST", "/freeze", JSON.stringify({ end: args.includes("--end") }), 10_000);
+      console.log((r.json as { already?: boolean }).already ? "Agents were already stopped." : "All agents are stopped. Nothing new runs until: sudo urd resume");
+      await sayRunning(endpointFrom(args), (r.json as { ended?: Ended }).ended);
       return 0;
     }
 
@@ -1200,7 +1203,7 @@ async function antigravityHookCommand(args: string[]): Promise<number> {
     if (r.status !== 200) throw new Error(`Urd answered ${r.status}`);
     response = (r.json ?? {}) as Record<string, unknown>;
   } catch (e) {
-    if (!checks) return 0;
+    if (!checks) return process.stdout.write(input.hookEventName === "Stop" ? '{"decision":"stop"}' : ""), 0;
     process.stdout.write(JSON.stringify({ decision: "deny", reason: `Blocked: Urd could not check this (${(e as Error).message}). Is the Urd daemon running? Check with: urd doctor` }));
     return 0;
   }
@@ -1210,6 +1213,7 @@ async function antigravityHookCommand(args: string[]): Promise<number> {
   const hidden = hiddenText(extra);
   if (hidden && response.decision === "deny") response.reason = hidden;
   if (f.stop && response.decision === "auto_approve") response = { decision: "deny", reason: f.stop };
+  if (input.hookEventName === "Stop") process.stdout.write(JSON.stringify(response.decision ? response : { decision: "stop" }));
   if (checks) process.stdout.write(JSON.stringify(response.decision ? response : { decision: "deny", reason: "Urd gave no answer" }));
   return 0;
 }
@@ -1222,6 +1226,15 @@ async function moreHookCommand(agent: MoreAgent, args: string[]): Promise<number
   const startedAt = Date.now();
   const deadline = hookDeadlineMs(args);
   const say = (decision: string | undefined, reason: string) => process.stdout.write(JSON.stringify(answerFor(agent, decision, reason)));
+  if (args.includes("--wait")) {
+    try {
+      return await waitToWake(ep, JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>, agent);
+    } catch {
+      return 0;
+    }
+  }
+  let later: string | null = null;
+  const withNews = (a: Record<string, unknown>) => (later === null ? a : telling(agent, "PreToolUse", a, later));
   let n: Normal;
   try {
     n = normalize(agent, JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>, flag(args, "--event"));
@@ -1229,8 +1242,10 @@ async function moreHookCommand(agent: MoreAgent, args: string[]): Promise<number
     n = { event: "PreToolUse", calls: [] };
   }
   if (n.event !== "PreToolUse") {
-    if (n.event) await request(ep, "POST", "/hook/more", JSON.stringify({ agent, event: n.event, session: n.session, cwd: n.cwd, call: n.calls[0], response: n.response }), 10_000).catch(() => {});
-    say(undefined, "");
+    const r = n.event ? await request(ep, "POST", "/hook/more", JSON.stringify({ agent, event: n.event, session: n.session, cwd: n.cwd, call: n.calls[0], response: n.response, own: n.own, quiet: n.quiet }), 10_000).catch(() => null) : null;
+    const later = (r?.json as { later?: unknown } | undefined)?.later;
+    const answer = answerFor(agent, undefined, "");
+    process.stdout.write(JSON.stringify(typeof later === "string" ? telling(agent, n.event, answer, later) : answer));
     return 0;
   }
   if (!n.calls.length) {
@@ -1272,6 +1287,7 @@ async function moreHookCommand(agent: MoreAgent, args: string[]): Promise<number
       say("deny", `Blocked: Urd could not check this (${(e as Error).message}). Is the Urd daemon running? Check with: urd doctor`);
       return 0;
     }
+    if (typeof response.later === "string") later = response.later;
     const extra = response.urd as Extra | undefined;
     const f = await finishCall(ep, extra, { ...(body as object), cwd, command }, (l) => process.stderr.write(l + "\n"));
     const out = response.hookSpecificOutput as { permissionDecision?: string; permissionDecisionReason?: string } | undefined;
@@ -1284,24 +1300,24 @@ async function moreHookCommand(agent: MoreAgent, args: string[]): Promise<number
     else if (command !== undefined && extra?.plain) instead = command;
     if (decision === "deny" || decision === "ask") {
       const answer = answerFor(agent, decision, reason);
-      process.stdout.write(JSON.stringify(decision === "ask" && MORE_AGENTS[agent].canAsk && instead !== null ? withCommand(agent, answer, n.args ?? {}, instead) : answer));
+      process.stdout.write(JSON.stringify(withNews(decision === "ask" && MORE_AGENTS[agent].canAsk && instead !== null ? withCommand(agent, answer, n.args ?? {}, instead) : answer)));
       return 0;
     }
     if (decision === "allow") allowed = reason;
     else if (n.calls.length > 1) allowed = null;
   }
   const answer = answerFor(agent, allowed === null ? undefined : "allow", allowed ?? "");
-  process.stdout.write(JSON.stringify(instead === null ? answer : withCommand(agent, answer, n.args ?? {}, instead)));
+  process.stdout.write(JSON.stringify(withNews(instead === null ? answer : withCommand(agent, answer, n.args ?? {}, instead))));
   return 0;
 }
 
 /**
- * What Claude Code leaves running after a session stops with something waiting for you. When you say
- * yes, it ends with code 2, which is how Claude Code is told to wake the session, and what it prints is
- * what Claude hears. Every other way it ends does nothing.
+ * What Claude Code, and Urd's OpenCode plugin, leave running after a session stops with something
+ * waiting for you. When you say yes, it ends with code 2, which means "wake the session", and what it
+ * prints is what the agent hears. Every other way it ends does nothing.
  */
-async function waitToWake(ep: ReturnType<typeof endpointFrom>, input: Record<string, unknown>): Promise<number> {
-  const call = { session_id: input.session_id, cwd: input.cwd, agent_id: input.agent_id, ...(input.cursor_version !== undefined ? { cursor_version: input.cursor_version } : {}) };
+async function waitToWake(ep: ReturnType<typeof endpointFrom>, input: Record<string, unknown>, agent = "claude-code"): Promise<number> {
+  const call = { agent, session_id: input.session_id, cwd: input.cwd, agent_id: input.agent_id, ...(input.cursor_version !== undefined ? { cursor_version: input.cursor_version } : {}) };
   // The hook that runs just before a session stops may have told it already: let that one go first.
   await new Promise((r) => setTimeout(r, 1500));
   // Nobody left to wake once Claude Code has gone: the programs that started this one.
@@ -1923,6 +1939,24 @@ async function checkSessions(ep: Endpoint, r: unknown): Promise<void> {
   }
 }
 
+/** You chose "Stop, and end what's running" on your phone. Urd runs as its own user, so this does it, as you. */
+const endWhatsAsked = async (r: unknown): Promise<void> => {
+  const ones = (r as { end?: One[] }).end;
+  if (Array.isArray(ones) && ones.length) await endAll(ones.slice(0, 2000));
+};
+interface Ended { found: number; ones?: One[]; error?: string }
+/** After a stop: end what was already running, if asked, and say what still is. */
+async function sayRunning(ep: ReturnType<typeof endpointFrom>, ended?: Ended): Promise<void> {
+  if (ended?.ones?.length) await endAll(ended.ones);
+  const left = ((await request(ep, "GET", "/running", undefined, 10_000)).json as { running?: Array<{ explain: string; agent: string; project: string }> }).running ?? [];
+  if (ended?.found) console.log(left.length ? `Ended ${Math.max(0, ended.found - left.length)} of ${ended.found} commands that were running.` : `Ended ${ended.found === 1 ? "the command that was" : `${ended.found} commands that were`} running. Work it was in the middle of may be half done.`);
+  else if (ended) console.log("Nothing they had started was still running.");
+  if (!left.length) return;
+  console.log(`Still running, because ${left.length === 1 ? "it had" : "they had"} already started:`);
+  for (const x of left) console.log(`  ${x.explain} (${agentLabel(x.agent)} in ${x.project})`);
+  if (!ended) console.log("End what's running too: urd freeze --end, or urd stop … --end");
+}
+
 async function notifyCommand(args: string[]): Promise<number> {
   const ep = endpointFrom(args);
   // For the Mac notifier app: wait a little for new notices and print them, one per line, for it to
@@ -1934,6 +1968,7 @@ async function notifyCommand(args: string[]): Promise<number> {
       return 0;
     }
     const r = (await request(ep, "GET", `/notices?after=${after}&wait=15`, undefined, 25_000)).json as { notices: Array<{ id: number; kind: string; where?: string; agent: string; project: string; text: string }>; last: number };
+    await endWhatsAsked(r);
     await checkSessions(ep, r);
     const lines = [String(r.last < after ? 0 : Math.max(after, r.last))];
     const clean = (t: string) => t.replace(/[\t\r\n]+/g, " ").slice(0, 300);
@@ -1976,6 +2011,7 @@ async function notifyCommand(args: string[]): Promise<number> {
       };
       // A restarted daemon counts from 1 again.
       if (r.last < after) after = 0;
+      await endWhatsAsked(r);
       await checkSessions(ep, r);
       failures = 0;
       for (const n of r.notices) {

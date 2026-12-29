@@ -24,7 +24,7 @@ import type { DecidedBy } from "./decisionLog.js";
 import { type LineageNode, lineageKey } from "./lineage.js";
 import { sharedFiles } from "./notes.js";
 import { UNATTENDED_MODES } from "./rules.js";
-import { HEARS } from "./later.js";
+import { HEARS, WAKES } from "./later.js";
 import { exactOf, scopeOf, scopeWords } from "./scope.js";
 import { OFFER_AT, isProject, onlyLeavesSandbox, onlyUnclear } from "./work.js";
 
@@ -557,7 +557,7 @@ export function checkCalls(core: Daemon): void {
       const g = core.ledger.appendEvent({ agent: "user", tool: "Approval", input: { of: entry.seq, answer: "later" }, tier: "low", decision: "recorded", summary: `#${entry.seq} not run: ${why}, so it's saved for you to decide`, session_id: call.session_id ?? null, cwd: call.cwd ?? null });
       core.log(`#${g.seq} ${g.summary}`);
       core.noteDecision({ seq: entry.seq, at: Date.now(), explain: explainCall(call, verdict), outcome: "saved for you", agent, project: projectOf(call.cwd) });
-      const next = !s.canApprove ? "This kind of thing can't be approved ahead of time, so ask again once the user is back. " : hears ? "It's saved for them to decide, and Urd tells you if they approve it, so don't try it again before then. " : "It's saved for them to decide; try it again once the user says it's approved. ";
+      const next = !s.canApprove ? "This kind of thing can't be approved ahead of time, so ask again once the user is back. " : hears ? `It's saved for them to decide, and Urd tells you if they approve it${WAKES.has(agent) ? "" : " while you're working"}, so don't try it again before then. ` : "It's saved for them to decide; try it again once the user says it's approved. ";
       response = { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: `Not now (Urd #${entry.seq}): ${verdict.summary}. Not run: ${why}. ${next}Leave it out and carry on with the rest of the task. Don't look for another way to do the same thing. When you finish, tell the user what was left out and why it matters.` } };
       core.link.notifyStatus(core.state.frozen, core.statusExtra());
       core.glanceSoon();
@@ -715,7 +715,10 @@ export function checkCalls(core: Daemon): void {
     // Some agent modes may skip approval prompts. Urd can't count on "ask" there, so it says no.
     const mode = (call as { permission_mode?: unknown }).permission_mode;
     const prompted = (response.hookSpecificOutput as { permissionDecision?: string } | undefined)?.permissionDecision === "ask";
-    if (prompted && UNATTENDED_MODES.has(String(mode ?? ""))) {
+    // The same where the agent can't show Urd's question at all, and no phone could be asked instead.
+    if (prompted && opts.phoneEvenIfHere && opts.phoneBecause && !UNATTENDED_MODES.has(String(mode ?? "")) && asksYou && planText === null) {
+      saveForLater(`${opts.phoneBecause.replace(/\.$/, "").replace(/\byou\b/g, "the user").replace(/\byour\b/g, "their")}${core.link.paired() ? "" : " (with a phone paired, Urd asks there: urd pair)"}`);
+    } else if (prompted && UNATTENDED_MODES.has(String(mode ?? ""))) {
       allowedToRun = false;
       decidedBy = "unattended-mode";
       if (asksYou && planText === null) saveForLater(`Claude Code is in ${mode} mode, where a question on screen may be answered without the user${core.link.paired() ? "" : ", and no phone is paired with Urd"}`);
@@ -766,6 +769,8 @@ export function checkCalls(core: Daemon): void {
       if (secret) core.sessionTaint.mark(agent, call, secret, entry.seq, { everything: verdict.matches.some((m) => m.ruleId === "keychain-read" || m.ruleId === "cloud-secret-read") });
       if (browses) core.sessionTaint.visited(agent, call, taints);
     }
+    // In case you stop the agent while it runs, and want it ended too.
+    if (told !== "deny" && call.tool_name === "Bash" && typeof cmd === "string") core.sawCommand({ seq: entry.seq, at: started, agent, session: call.session_id ?? null, cwd: call.cwd ?? null, project: projectOf(call.cwd), explain: "", words: cmd, ...(caller?.host ? { host: caller.host } : {}) });
     // What you'd said yes to has been used. Asked on screen instead: if it runs, you said yes there.
     if (told === "allow" || told === "pass") core.work.done(scope, agent, exact);
     else if (told === "ask" && elsewhere) core.work.askedAgain(call.tool_use_id, elsewhere);

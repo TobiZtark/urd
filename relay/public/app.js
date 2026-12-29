@@ -563,13 +563,14 @@ function renderCook(st, now) {
   ]);
 }
 
+const minuteOf = (t) => Math.floor(t / 60_000);
 // --- Now ---
 function renderNow(st, now, silent) {
   const ask = [...approvals.values()].sort((a, b) => a.expires - b.expires), wait = saved(), n = wait.length, working = st.glance?.working || [];
   const alerts = state.alerts || [], bad = alerts.filter((x) => SERIOUS.includes(x.kind));
   const stops = (st.stops || []).length;
   let title, sub;
-  if (state.frozen) [title, sub] = ["All agents are stopped", "Nothing runs until you let them run again."];
+  if (state.frozen) [title, sub] = ["All agents are stopped", "Nothing new runs until you let them run again."];
   else if (ask.length) [title, sub] = [ask.length === 1 ? `${agentName(ask[0].agent || ask[0].tool)} is asking you now` : `${ask.length} agents are asking you now`, "No answer means no."];
   else if (n) [title, sub] = [`${things(n)} ${n === 1 ? "is" : "are"} waiting for you`, `${n === 1 ? "It hasn't run." : n === 2 ? "Neither has run." : "None of them has run."} ${bad.length ? "Look at the alert first." : "Nothing else needs you."}`];
   else if (bad.length) [title, sub] = ["Nothing is waiting for you", "But there's an alert to look at."];
@@ -593,6 +594,22 @@ function renderNow(st, now, silent) {
   }));
   for (const c of $("asking").querySelectorAll(".count")) c.textContent = mmss(c.dataset.until - now);
   for (const b of $("asking").querySelectorAll(".time")) b.style.width = `${Math.max(0, Math.min(100, ((b.dataset.until - now) / b.dataset.total) * 100))}%`;
+
+  // Stopped, but what had already started carries on until it's done, or you end it.
+  const run_ = st.running || [];
+  swap($("running"), [run_.map((r) => r.seq), minuteOf(now)], () => {
+    if (!run_.length) return [];
+    const s = el("section", "strip plain"), p = el("p"), acts = el("div", "acts"), n = run_.length, b = button(n === 1 ? "End it" : `End all ${n}`, "danger", async () => {
+      b.disabled = true;
+      b.textContent = "Ending…";
+      setTimeout(() => { b.disabled = false; b.textContent = n === 1 ? "End it" : `End all ${n}`; }, 15000);
+      await command({ type: "end-running" });
+    });
+    p.append(el("strong", "", `${n === 1 ? "One command" : `${n} commands`} had already started and ${n === 1 ? "is" : "are"} still running. `), "Ending can leave work half done.");
+    s.append(p, ...run_.slice(0, 4).map((r) => { const q = el("p", "going"); q.append(el("code", "", r.explain), el("small", "", `${agentName(r.agent)} in ${r.project}, started ${ago(r.since)}`)); return q; }), n > 4 ? el("small", "", `And ${n - 4} more.`) : "", acts);
+    acts.append(b);
+    return [keyed(s, "running")];
+  });
 
   // Alerts: the serious ones first, in red. The rest are worth knowing, not worth alarm.
   const minor = alerts.filter((x) => !bad.includes(x)), dg = state.digest && now - state.digest.at < 86_400_000 && state.digestSeen !== state.digest.at ? state.digest : null, minute = Math.floor(now / 60_000);
@@ -1135,7 +1152,7 @@ function openAction(a, keep) {
       const b = answering(true);
       try {
         if (!(await confirmIdentity())) return b.no();
-        await command({ type: "work-allow", id: String(s.seq) }, s.hears ? `Approved. Urd tells ${agentName(s.agent)}, and it can run once in the next 2 hours.` : "Approved. Tell the agent to try it again.");
+        await command({ type: "work-allow", id: String(s.seq) }, s.hears ? `Approved. Urd tells ${agentName(s.agent)}, and it can run once in the next 2 hours.` : `Approved. ${s.idle ? `${agentName(s.agent)} has stopped, so tell it to try again.` : "Tell the agent to try it again."}`);
         await b.done();
       } catch (e) {
         b.no();
@@ -1376,8 +1393,12 @@ function openStopAll() {
   $("sheet-title").textContent = "Stop agents";
   const all = el("button", "option all");
   all.type = "button";
-  all.append(el("b", "", "Stop every agent"), el("span", "", "Nothing new they ask for runs until you let them run again. A command that had already started may still finish."));
+  all.append(el("b", "", "Stop every agent"), el("span", "", "Nothing new they ask for runs until you let them run again. What had already started carries on."));
   all.onclick = () => { closeSheet(); freeze().catch((e) => error(e.message)); };
+  const end = el("button", "option");
+  end.type = "button";
+  end.append(el("b", "", "Stop, and end what's running"), el("span", "", "Also ends commands they've already started, like a build or a dev server. Work can be left half done."));
+  end.onclick = () => { closeSheet(); freeze(true).catch((e) => error(e.message)); };
   const seen = new Set(), list = live ? live.agents.filter((a) => a.state !== "stopped") : (state.status?.glance?.working || []);
   const one = list.filter((a) => { const k = `${a.agent}|${a.project}|${a.session || ""}`; return !seen.has(k) && seen.add(k); }).slice(0, 12).map((a) => {
     const b = el("button", "option");
@@ -1386,13 +1407,19 @@ function openStopAll() {
     b.onclick = () => openStopSheet({ agent: a.agent, session: a.session, cwd: a.cwd });
     return b;
   });
-  $("sheet-options").replaceChildren(all, ...(one.length ? [el("h3", "", "Or only one"), ...one] : []));
+  $("sheet-options").replaceChildren(all, end, ...(one.length ? [el("h3", "", "Or only one"), ...one] : []));
   openSheet();
 }
 
 function openStopSheet(ref) {
   $("sheet-title").textContent = `Stop ${agentName(ref.agent)}`;
-  const opts = [];
+  const too = el("label", "switch"), box = el("input"), opts = [];
+  box.type = "checkbox";
+  box.className = "sw";
+  box.setAttribute("role", "switch");
+  const words = el("span", "", "Also end what's running");
+  words.append(el("small", "", "Otherwise a command that had already started carries on. Ending it can leave work half done."));
+  too.append(words, box);
   const opt = (title, hint, body) => {
     const b = el("button", "option");
     b.type = "button";
@@ -1400,7 +1427,7 @@ function openStopSheet(ref) {
     b.onclick = async () => {
       closeSheet();
       try {
-        await command({ type: "stop", ...body }, "Stop sent. It shows in Settings, under Stopped agents, once your computer confirms.");
+        await command({ type: "stop", ...body, ...(box.checked ? { end: true } : {}) }, "Stop sent. It shows in Settings, under Stopped agents, once your computer confirms.");
       } catch (e) {
         error(e.message);
       }
@@ -1411,7 +1438,7 @@ function openStopSheet(ref) {
   if (ref.session) opt("This session and every agent it started", "Also any agent it starts later. Others carry on.", { scope: "family", agent: ref.agent, session: ref.session, cwd: ref.cwd });
   if (ref.agent) opt(`${agentName(ref.agent)}, everywhere`, "Nothing new it asks for runs, in any session.", { scope: "agent", agent: ref.agent });
   if (ref.cwd) opt(`Every agent in ${projectOf(ref.cwd)}`, "Agents in other projects carry on.", { scope: "project", cwd: ref.cwd });
-  $("sheet-options").replaceChildren(...opts, el("p", "note", "A command that had already started may still finish."));
+  $("sheet-options").replaceChildren(too, ...opts);
   openSheet();
 }
 
@@ -1496,8 +1523,8 @@ function waitForComputer(kind) {
   render();
 }
 
-async function freeze() {
-  await reply("command", { type: "freeze" });
+async function freeze(end) {
+  await reply("command", { type: "freeze", ...(end ? { end: true } : {}) });
   waitForComputer("stopping");
 }
 

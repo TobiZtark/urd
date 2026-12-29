@@ -8,6 +8,7 @@
  * a few read-only questions to the daemon. What it can change only ever makes things safer:
  * stop agents, end or turn down approvals, and put files back.
  */
+import { endAll, type One } from "./running.js";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -37,6 +38,15 @@ const READ_ONLY = new Set(["/log", "/status", "/verify", "/entry", "/snapshots",
 export interface RunningDashboard {
   url: string;
   close(): Promise<void>;
+}
+
+/** The dashboard runs as you, so it can end your agents' commands. Urd's daemon, as its own user, only says which. */
+function endHere(answer: unknown): void {
+  const a = answer as { ones?: One[]; ended?: { ones?: One[] } } | null, ones = a?.ones ?? a?.ended?.ones;
+  if (!ones?.length) return;
+  void endAll(ones).catch(() => {});
+  if (a?.ones) delete a.ones;
+  if (a?.ended) delete a.ended.ones;
 }
 
 export function startDashboard(ep: Endpoint, port = 0): Promise<RunningDashboard> {
@@ -98,7 +108,13 @@ export function startDashboard(ep: Endpoint, port = 0): Promise<RunningDashboard
         if (origin !== `http://127.0.0.1:${(server.address() as { port: number }).port}`) return send(403, { error: "wrong origin" });
         if (req.headers["sec-fetch-site"] && req.headers["sec-fetch-site"] !== "same-origin") return send(403, { error: "wrong origin" });
         if (rest === "/api/freeze") {
-          const r = await request(ep, "POST", "/freeze", "{}", 10_000);
+          const body = await new Promise<string>((resolve) => {
+            let b = "";
+            req.on("data", (c) => (b += c));
+            req.on("end", () => resolve(b));
+          });
+          const r = await request(ep, "POST", "/freeze", body || "{}", 15_000);
+          endHere(r.json);
           return send(r.status, r.json as object);
         }
         if (rest === "/api/grants/revoke") {
@@ -120,14 +136,15 @@ export function startDashboard(ep: Endpoint, port = 0): Promise<RunningDashboard
           if (!ref.agent) return send(400, { error: "which session?" });
           return send(200, await rollbackSession(ep, { agent: ref.agent, session: ref.session ?? null, cwd: ref.cwd ?? null }));
         }
-        for (const [path_, daemonPath] of [["/api/stop", "/stop"], ["/api/deny-all", "/deny-all"], ["/api/allowances/remove", "/allowances/remove"], ["/api/watches/add", "/watches/add"], ["/api/trust/end", "/trust/end"], ["/api/shadow/end", "/shadow/end"], ["/api/work/end", "/work/end"], ["/api/work/dismiss", "/work/dismiss"]] as const) {
+        for (const [path_, daemonPath] of [["/api/stop", "/stop"], ["/api/deny-all", "/deny-all"], ["/api/allowances/remove", "/allowances/remove"], ["/api/watches/add", "/watches/add"], ["/api/trust/end", "/trust/end"], ["/api/shadow/end", "/shadow/end"], ["/api/work/end", "/work/end"], ["/api/work/dismiss", "/work/dismiss"], ["/api/end-running", "/end-running"]] as const) {
           if (rest !== path_) continue;
           const body = await new Promise<string>((resolve) => {
             let b = "";
             req.on("data", (c) => (b += c));
             req.on("end", () => resolve(b));
           });
-          const r = await request(ep, "POST", daemonPath, body || "{}", 10_000);
+          const r = await request(ep, "POST", daemonPath, body || "{}", 15_000);
+          endHere(r.json);
           return send(r.status, r.json as object);
         }
         if (rest === "/api/undo") {

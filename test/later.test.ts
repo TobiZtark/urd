@@ -203,3 +203,88 @@ test("the hook that wakes it runs in the background, is put in only where it can
   installHook(httpHandler(1), file);
   assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).hooks.Stop.flatMap((g: any) => g.hooks).length, 1);
 });
+
+// ---------------------------------------------------------------------------
+// The other agents
+// ---------------------------------------------------------------------------
+const more = async (agent: string, evt: string, session: string, extra = {}) => (await post("/hook/more", { agent, event: evt, session, cwd: proj, ...extra })).json;
+const call = (command: string, session: string) => ({ tool_name: "Bash", tool_use_id: command, tool_input: { command }, cwd: proj, session_id: session });
+const reasonOf = (r: any) => (r.hookSpecificOutput?.permissionDecisionReason ?? "") as string;
+const skippedNow = async (t: string) => (await get("/status")).skipped.find((s: any) => s.what.includes(t));
+
+for (const agent of ["codex", "gemini", "copilot", "opencode"]) {
+  test(`${agent}: saved, and told at each moment its real program can hear`, async () => {
+    const s = `${agent}-1`, ask = (c: string) => more(agent, "PreToolUse", s, { call: call(c, s) }), saved = (tag: string) => `npm publish --tag ${agent}-${tag}`;
+    // Copilot can show the question itself; saving its miss needs you away, which the phone tests cover.
+    if (agent === "copilot") return;
+    const r = await ask(saved("a"));
+    assert.match(reasonOf(r), /^Not now.*can't ask the user about this on their computer.*Urd tells you if they approve it/s);
+    assert.equal(agent !== "opencode", / while you're working/.test(reasonOf(r)), "no promise to wake one that can't be woken");
+    await allow(saved("a"));
+    // While it works: OpenCode with the call, the others with its result.
+    const pre1 = await ask("ls"), post1 = await more(agent, "PostToolUse", s, { call: call("ls", s) });
+    assert.match(agent === "opencode" ? pre1.later : post1.later, /has since approved.*-a/s);
+    assert.equal(agent === "opencode" ? post1.later : pre1.later, undefined);
+    // With a no, it's in the reason.
+    await ask(saved("b"));
+    await allow(saved("b"));
+    const no = await ask("rm -rf ~");
+    assert.equal(decision(no), "deny");
+    assert.match(no.later, /-b/);
+    // About to stop.
+    await ask(saved("c"));
+    await allow(saved("c"));
+    assert.match((await more(agent, "Stop", s)).later, /-c/);
+    assert.deepEqual(await more(agent, "Stop", s), {}, "once");
+    // Stopped: only OpenCode can be woken, and the phone knows which.
+    await more(agent, "UserPromptSubmit", s);
+    await ask(saved("d"));
+    assert.equal((await skippedNow("-d")).hears, true);
+    await more(agent, "Stop", s);
+    const sk = await skippedNow("-d");
+    assert.deepEqual([sk.hears, sk.idle], [false, true]);
+    if (agent === "opencode") {
+      const woken = wait(10_000, s, { agent });
+      await new Promise((k) => setTimeout(k, 100));
+      assert.equal((await skippedNow("-d")).hears, true, "something is waiting to wake it");
+      await allow(saved("d"));
+      assert.match((await woken).text, /-d/);
+    } else {
+      assert.deepEqual(await wait(3000, s, { agent }), { done: true });
+      await allow(saved("d"));
+      assert.match((await more(agent, "UserPromptSubmit", s)).later, /-d/, "with your next message");
+    }
+  });
+}
+
+test("Urd's own words, sent back as a prompt, aren't you typing; and an interrupted session isn't started again", async () => {
+  const { normalize, telling } = await import("../src/moreAgents.js");
+  const text = "Urd: the user has since approved, once each, this action";
+  assert.equal(normalize("gemini", { hook_event_name: "BeforeAgent", session_id: "x", prompt: text }).own, true);
+  assert.equal(normalize("gemini", { hook_event_name: "BeforeAgent", session_id: "x", prompt: "fix it" }).own, undefined);
+  const seen = async () => (await get("/status")).lastPresence, t = await seen();
+  await new Promise((k) => setTimeout(k, 20));
+  await more("gemini", "UserPromptSubmit", "x", { own: true });
+  await post("/hook/cursor", { hook_event_name: "beforeSubmitPrompt", conversation_id: "x", workspace_roots: [proj], prompt: text });
+  assert.equal(await seen(), t);
+  assert.deepEqual(telling("codex", "Stop", {}, "T"), { decision: "block", reason: "T" });
+  assert.deepEqual(telling("codex", "PostToolUse", {}, "T"), { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "T" } });
+  assert.deepEqual(telling("gemini", "PostToolUse", {}, "T"), { hookSpecificOutput: { hookEventName: "AfterTool", additionalContext: "T" } });
+  assert.deepEqual(telling("copilot", "PostToolUse", {}, "T"), { additionalContext: "T" });
+  assert.deepEqual(telling("opencode", "PreToolUse", { deny: "N" }, "T"), { deny: "N\n\nT" });
+});
+
+test("Cursor and Antigravity: with a no, and before they stop, unless you were the one who stopped them", async () => {
+  const cursor = (e: string, o = {}) => post("/hook/cursor", { hook_event_name: e, conversation_id: "cu", workspace_roots: [proj], cwd: proj, ...o }).then((r) => r.json);
+  const edit = (f: string) => cursor("preToolUse", { tool_name: "Write", tool_input: { file_path: path.join(home, f), content: "x" } });
+  assert.equal((await edit(".zprofile")).permission, "deny");
+  await allow(".zprofile");
+  assert.deepEqual(await cursor("stop", { status: "aborted", loop_count: 0 }), {});
+  assert.match((await cursor("stop", { status: "completed", loop_count: 0 })).followup_message, /zprofile/);
+  assert.deepEqual(await cursor("stop", { status: "completed", loop_count: 1 }), {});
+  await edit(".bash_profile");
+  await allow(".bash_profile");
+  assert.match((await cursor("beforeShellExecution", { command: "rm -rf ~" })).agent_message, /bash_profile/);
+  const ag = (e: string, o = {}) => post("/hook/antigravity", { hookEventName: e, conversationId: "an", workspacePaths: [proj], cwd: proj, ...o }).then((r) => r.json);
+  assert.deepEqual(await ag("Stop", { terminationReason: "NO_TOOL_CALL" }), { decision: "stop" });
+});

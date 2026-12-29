@@ -59,10 +59,12 @@ export async function readRoutes(core: Daemon, { req, res, url, gone }: Asked): 
         core.lastNotifierPoll = Date.now();
         if (after === null) return send(res, 200, { notices: [], last: core.notices.last() });
         const wait = Math.min(Math.max(Number(url.searchParams.get("wait") ?? 25) || 0, 0), 30) * 1000;
-        const list = await core.notices.after(Number(after) || 0, wait, gone.signal);
+        const order = core.endOrder();
+        const list = await core.notices.after(Number(after) || 0, order ? 0 : wait, gone.signal);
+        const end = order ?? core.endOrder();
         const checkSessions = Date.now() - core.lastSessionCheck > 30 * 60_000;
         if (checkSessions) core.lastSessionCheck = Date.now();
-        return send(res, 200, { notices: list, last: core.notices.last(), ...(checkSessions ? { checkSessions } : {}) });
+        return send(res, 200, { notices: list, last: core.notices.last(), ...(checkSessions ? { checkSessions } : {}), ...(end ? { end } : {}) });
       }
       case "/trusts":
         return send(res, 200, { trusts: core.approvals.trustList() });
@@ -133,6 +135,7 @@ export async function readRoutes(core: Daemon, { req, res, url, gone }: Asked): 
       work: core.work.list(),
       leaving: core.work.leaving(),
         skipped: core.work.waiting().slice(0, 50).map(core.skippedForPhone),
+          running: core.runningNow(),
           shadow: core.statusExtra().shadow,
           allowances: core.approvals.allowanceList(),
           watches: core.watches.list().map((w) => ({ id: w.id, query: w.query, label: w.label })),
